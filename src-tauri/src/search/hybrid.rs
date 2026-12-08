@@ -1,12 +1,13 @@
 //! Hybrid search engine
 //!
 //! Combines:
-//! 1. Vector similarity search (semantic)
-//! 2. FTS5 full-text search (filename/path)
+//! 1. Vector similarity search (semantic, when a text model is available)
+//! 2. Keyword matching against filename / relative path
 //! 3. Metadata filtering (date, source, type)
-//! 4. Recency and quality scoring
 //!
-//! Final score = 0.65 * Semantic + 0.15 * Metadata + 0.10 * Quality + 0.10 * Recency
+//! Ranking deliberately excludes recency and resolution bonuses: an old photo
+//! is not less relevant just because it is old. Those can be used as tie
+//! breakers later, but they must not suppress semantic/keyword matches.
 
 use crate::ai::embedding::cosine_similarity;
 use crate::ai::model::ModelManager;
@@ -74,59 +75,50 @@ impl HybridSearchEngine {
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<SearchResult>, MediaMindError> {
         let parsed = parse_query(&query.text);
 
-        // Step 1: Build candidate set from metadata filters
-        let candidates = self.filter_candidates(query, &parsed)?;
+        // Try semantic text embedding first. When no text model is available we
+        // fall back to keyword matching, but we never pretend semantic ran.
+        let text_embedding = self.compute_text_embedding(&parsed.semantic_text);
+
+        // Step 1: Build candidate set from metadata + (if no semantic) keywords.
+        let candidates = self.filter_candidates(query, &parsed, text_embedding.is_none())?;
 
         if candidates.is_empty() {
             return Ok(vec![]);
         }
 
-        // Step 2: Get embeddings for candidates
         let emb_repo = EmbeddingRepository::new(&self.db);
-        let text_embedding = self.compute_text_embedding(&parsed.semantic_text);
 
         // Step 3: Score each candidate
         let mut results: Vec<SearchResult> = Vec::new();
 
         for asset in &candidates {
-            let mut semantic_score = 0.0f64;
+            // Keyword score from filename/path. Works immediately after a scan
+            // and does not depend on the optional FTS index being rebuilt.
+            let keyword_score = self.compute_metadata_score(asset, &parsed);
 
-            // Semantic scoring
-            if let Some(text_emb) = &text_embedding {
-                if let Ok(embeddings) = emb_repo.get_by_asset(asset.id.unwrap_or(0)) {
-                    for emb in &embeddings {
-                        let sim = cosine_similarity(text_emb, &emb.vector) as f64;
-                        if sim > semantic_score {
-                            semantic_score = sim;
-                        }
-
-                        // If this is a frame embedding, include timestamp
-                        if emb.frame_id.is_some() {
-                            // Will be handled in search results
-                        }
+            // Semantic score (best matching embedding for this asset).
+            let semantic_score = match &text_embedding {
+                Some(text_emb) => {
+                    let asset_id = asset.id.unwrap_or(0);
+                    match emb_repo.get_by_asset(asset_id) {
+                        Ok(embeddings) => embeddings
+                            .iter()
+                            .filter(|e| e.vector.len() == text_emb.len())
+                            .map(|e| cosine_similarity(text_emb, &e.vector) as f64)
+                            .fold(0.0f64, f64::max),
+                        Err(_) => 0.0,
                     }
                 }
-            }
+                None => 0.0,
+            };
 
-            // Keyword score from filename/path. This works immediately after a
-            // scan and does not depend on the optional FTS index being rebuilt.
-            let text_score = self.compute_metadata_score(asset, &parsed);
-
-            // Metadata score
-            let metadata_score = text_score;
-
-            // Recency score (newer = higher, but decays over 5 years)
-            let recency_score = self.compute_recency_score(asset);
-
-            // Quality score (higher resolution = slightly better)
-            let quality_score = self.compute_quality_score(asset);
-
-            // Combined score with weights
-            let combined = 0.65 * semantic_score
-                + 0.15 * text_score
-                + 0.10 * metadata_score
-                + 0.05 * quality_score
-                + 0.05 * recency_score;
+            // Ranking: semantic leads when available; otherwise keyword only.
+            // Recency/quality are intentionally excluded (see module docs).
+            let combined = if text_embedding.is_some() {
+                0.8 * semantic_score + 0.2 * keyword_score
+            } else {
+                keyword_score
+            };
 
             if let Some(min) = query.min_score {
                 if combined < min {
@@ -134,9 +126,11 @@ impl HybridSearchEngine {
                 }
             }
 
-            let match_type = if semantic_score > 0.1 {
+            let match_type = if semantic_score > 0.1 && keyword_score > 0.1 {
                 MatchType::Hybrid
-            } else if text_score > 0.1 {
+            } else if semantic_score > 0.1 {
+                MatchType::Semantic
+            } else if keyword_score > 0.1 {
                 MatchType::Text
             } else {
                 MatchType::Metadata
@@ -164,14 +158,18 @@ impl HybridSearchEngine {
         Ok(results)
     }
 
-    /// Filter candidates based on query parameters
+    /// Filter candidates based on query parameters.
+    ///
+    /// `apply_keyword_filter` restricts candidates to those whose filename or
+    /// path contains a keyword. This is used when semantic search is
+    /// unavailable; when a text embedding exists, all metadata-filtered
+    /// candidates are ranked semantically instead of being pre-filtered.
     fn filter_candidates(
         &self,
         query: &SearchQuery,
         parsed: &ParsedQuery,
+        apply_keyword_filter: bool,
     ) -> Result<Vec<MediaAsset>, MediaMindError> {
-        let asset_repo = MediaAssetRepository::new(&self.db);
-
         // Start building filter conditions
         let mut sql = String::from("SELECT * FROM media_asset WHERE 1=1");
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -244,7 +242,7 @@ impl HybridSearchEngine {
         // Match keywords against the filename or relative path. Without this,
         // every query returned the same most-recent assets even when nothing
         // matched. Any keyword may match; scoring below ranks the best ones.
-        if !parsed.keywords.is_empty() {
+        if apply_keyword_filter && !parsed.keywords.is_empty() {
             sql.push_str(" AND (");
             for (index, keyword) in parsed.keywords.iter().enumerate() {
                 if index > 0 {
@@ -296,9 +294,25 @@ impl HybridSearchEngine {
 
     /// Compute text embedding if model is available
     fn compute_text_embedding(&self, text: &str) -> Option<Vec<f32>> {
-        // This would use the EmbeddingGenerator when models are available
-        // For now, return None - semantic search requires model setup
-        None
+        #[cfg(feature = "ai")]
+        {
+            use crate::ai::embedding::EmbeddingGenerator;
+            if text.trim().is_empty() {
+                return None;
+            }
+            let generator = EmbeddingGenerator::new(self.model_manager.clone());
+            if !generator.can_generate_text_embeddings() {
+                return None;
+            }
+            generator.generate_text_embedding(text).ok()
+        }
+        #[cfg(not(feature = "ai"))]
+        {
+            let _ = text;
+            let _ = &self.model_manager;
+            // No ONNX inference compiled in; keyword search is the fallback.
+            None
+        }
     }
 
     /// Compute metadata matching score
@@ -319,29 +333,6 @@ impl HybridSearchEngine {
         }
 
         score.min(1.0)
-    }
-
-    /// Compute recency score (0-1)
-    fn compute_recency_score(&self, asset: &MediaAsset) -> f64 {
-        let now = chrono::Utc::now().timestamp();
-        let asset_time = asset.captured_at.or(asset.modified_at).unwrap_or(now);
-
-        let age_days = (now - asset_time) as f64 / 86400.0;
-
-        // Exponential decay over 5 years (1825 days)
-        let score = (-age_days / 1825.0).exp();
-        score.max(0.0)
-    }
-
-    /// Compute quality score based on resolution
-    fn compute_quality_score(&self, asset: &MediaAsset) -> f64 {
-        if let (Some(w), Some(h)) = (asset.width, asset.height) {
-            let megapixels = (w * h) as f64 / 1_000_000.0;
-            // Sigmoid: 1MP -> 0.3, 10MP -> 0.9, 20MP -> 0.98
-            1.0 / (1.0 + (-megapixels / 5.0).exp())
-        } else {
-            0.5
-        }
     }
 
     /// Quick search for autocomplete suggestions

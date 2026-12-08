@@ -223,13 +223,23 @@ AI 模型需要单独下载放到 `~/.local/share/MediaMind-AI/models/`:
 # 创建目录
 mkdir -p ~/.local/share/MediaMind-AI/models
 
-# 下载 OpenCLIP ViT-B/32 ONNX 转换版本
-# (待发布：我们会提供转换好的 .onnx 文件下载链接)
+# 下载 OpenCLIP ViT-B/32 ONNX 转换版本 + 对应 tokenizer
+# (待发布：我们会提供转换好的 .onnx 文件下载链接与 SHA-256)
 # - clip_vit_b32_image.onnx  (~330MB)
 # - clip_vit_b32_text.onnx   (~260MB)
+# - tokenizer.json
 ```
 
-没有模型时，应用正常运行，只是语义搜索不可用。搜索会退化为全文 + 元数据匹配。
+模型放到目录后，使用 `ai` feature 构建以启用本地推理：
+
+```bash
+# 开发
+npm run tauri:dev -- --features ai
+# 生产构建
+npm run tauri:build -- --features ai
+```
+
+未启用 `ai` feature 或缺少模型时，应用正常运行，只是语义搜索不可用。搜索会退化为关键词 + 元数据匹配。
 
 ---
 
@@ -312,8 +322,13 @@ README 其余章节描述的是产品目标与规划。为避免把规划当成�
 
 | 能力 | 状态 |
 |---|---|
-| 图片 CLIP 向量生成与语义搜索 | 🚧 规划中（模型尚未随包发布） |
-| 中文自然语言语义检索 | 🚧 规划中 |
+| AI 模型注册与版本管理（`ai_model` 表、model_id/embedding_dim/预处理版本） | ✅ |
+| 模型文件 SHA-256 校验与防覆盖安装 | ✅ |
+| 向量存储抽象 + SQLite 暴力检索（按 model_id 隔离） | ✅ |
+| 混合检索打分（语义 + 关键词，老照片不降权） | ✅ |
+| Recall@K 评测工具（离线标注集） | ✅ |
+| CLIP ONNX 推理（图片/文本向量） | 🚧 代码就绪，需 `--features ai` + 模型文件 |
+| 中文自然语言语义检索（真实模型效果） | 🚧 待模型与评测集验证 |
 | 视频关键帧语义搜索 + 时间点跳转 | 🚧 规划中 |
 | 100,000+ 素材性能验证 | ⏳ 未压测 |
 | 人脸/OCR/ASR/云同步 | ❌ 暂不开发 |

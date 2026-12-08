@@ -1,13 +1,11 @@
 //! Search commands
 
-use crate::ai::model::ModelManager;
-use crate::db::database::Database;
-use crate::db::models::SearchResult;
+use crate::ai::model::{default_model_dir, ModelManager};
+use crate::db::models::{MatchType, SearchResult};
 use crate::error::MediaMindError;
 use crate::search::hybrid::{HybridSearchEngine, SearchQuery};
 use crate::AppState;
 use serde::Serialize;
-use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
 
@@ -32,8 +30,7 @@ pub async fn search(
 ) -> Result<SearchResponse, MediaMindError> {
     let db = state.db.read().await.clone();
 
-    let model_dir = PathBuf::from("models");
-    let model_manager = Arc::new(ModelManager::new(&model_dir));
+    let model_manager = Arc::new(ModelManager::new(&default_model_dir()));
 
     let engine = HybridSearchEngine::new(db, model_manager);
 
@@ -49,12 +46,15 @@ pub async fn search(
 
     let results = engine.search(&query)?;
     let total = results.len() as i64;
+    let used_semantic = results
+        .iter()
+        .any(|r| matches!(r.match_type, MatchType::Semantic | MatchType::Hybrid));
 
     Ok(SearchResponse {
         results,
         total,
         query: text,
-        used_semantic: false, // No local text embedding model is configured yet
+        used_semantic,
     })
 }
 
@@ -66,8 +66,7 @@ pub async fn suggest(
     limit: Option<i64>,
 ) -> Result<Vec<String>, MediaMindError> {
     let db = state.db.read().await.clone();
-    let model_dir = PathBuf::from("models");
-    let model_manager = Arc::new(ModelManager::new(&model_dir));
+    let model_manager = Arc::new(ModelManager::new(&default_model_dir()));
 
     let engine = HybridSearchEngine::new(db, model_manager);
     engine.suggest(&prefix, limit.unwrap_or(10))

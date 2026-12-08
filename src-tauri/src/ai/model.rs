@@ -37,6 +37,8 @@ pub struct ModelVersion {
     pub model_type: ModelType,
     pub vector_dim: usize,
     pub download_url: Option<String>,
+    /// Expected SHA-256 (lowercase hex) of the model file, if published.
+    pub sha256: Option<String>,
     pub filename: String,
     pub file_size_bytes: u64,
     pub license: Option<String>,
@@ -51,6 +53,7 @@ pub static CLIP_VIT_B32_IMAGE: Lazy<ModelVersion> = Lazy::new(|| ModelVersion {
     model_type: ModelType::ClipImage,
     vector_dim: 512,
     download_url: None, // Will be populated from model zoo
+    sha256: None,       // Populated when a model build is published
     filename: "clip_vit_b32_image.onnx".to_string(),
     file_size_bytes: 0,
     license: Some("MIT".to_string()),
@@ -64,6 +67,7 @@ pub static CLIP_VIT_B32_TEXT: Lazy<ModelVersion> = Lazy::new(|| ModelVersion {
     model_type: ModelType::ClipText,
     vector_dim: 512,
     download_url: None,
+    sha256: None,
     filename: "clip_vit_b32_text.onnx".to_string(),
     file_size_bytes: 0,
     license: Some("MIT".to_string()),
@@ -154,4 +158,97 @@ pub fn default_model_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("MediaMind-AI")
         .join("models")
+}
+
+/// Compute the SHA-256 checksum of a file as lowercase hex.
+pub fn sha256_file(path: &Path) -> Result<String, MediaMindError> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Verify that a file matches an expected SHA-256 checksum.
+pub fn verify_checksum(path: &Path, expected: &str) -> Result<bool, MediaMindError> {
+    Ok(sha256_file(path)?.eq_ignore_ascii_case(expected))
+}
+
+/// Install a downloaded model file into the model directory after verifying its
+/// checksum.
+///
+/// Never overwrites an existing different file: an already-correct install is a
+/// no-op, and a mismatch with an existing file is an error. This prevents model
+/// versions from being silently swapped under existing embeddings.
+pub fn install_verified_model(
+    src: &Path,
+    model_dir: &Path,
+    filename: &str,
+    expected_sha256: &str,
+) -> Result<PathBuf, MediaMindError> {
+    if !verify_checksum(src, expected_sha256)? {
+        return Err(MediaMindError::Inference(format!(
+            "Checksum mismatch for {}, refusing to install",
+            filename
+        )));
+    }
+
+    std::fs::create_dir_all(model_dir)?;
+    let dest = model_dir.join(filename);
+
+    if dest.exists() {
+        if verify_checksum(&dest, expected_sha256).unwrap_or(false) {
+            return Ok(dest);
+        }
+        return Err(MediaMindError::Inference(format!(
+            "Model {} already exists with a different checksum; refusing to overwrite",
+            filename
+        )));
+    }
+
+    match std::fs::rename(src, &dest) {
+        Ok(_) => Ok(dest),
+        Err(_) => {
+            std::fs::copy(src, &dest)?;
+            let _ = std::fs::remove_file(src);
+            Ok(dest)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_of_empty_file_is_known_value() {
+        let dir = std::env::temp_dir().join("mediamind_sha_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("empty.bin");
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(
+            sha256_file(&path).unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn install_rejects_bad_checksum() {
+        let dir = std::env::temp_dir().join("mediamind_install_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("model.tmp");
+        std::fs::write(&src, b"not the model").unwrap();
+        let result = install_verified_model(&src, &dir, "m.onnx", "deadbeef");
+        assert!(result.is_err());
+    }
 }

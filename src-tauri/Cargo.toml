@@ -44,6 +44,14 @@ kamadak-exif = "0.5"
 
 # Hashing
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+sha2 = "0.10"
+
+# AI inference (optional). Enable with `--features ai` after adding the CLIP
+# model files. Kept optional so the default build has no native/ONNX runtime
+# dependency and still compiles on every platform.
+ort = { version = "2.0.0-rc.10", optional = true }
+ndarray = { version = "0.16", optional = true }
+tokenizers = { version = "0.20", optional = true }
 
 # Utilities
 anyhow = "1"
@@ -63,6 +71,8 @@ percent-encoding = "2"
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+# Local CLIP inference (image + text embeddings) via ONNX Runtime.
+ai = ["dep:ort", "dep:ndarray", "dep:tokenizers"]
 
 [profile.release]
 codegen-units = 1

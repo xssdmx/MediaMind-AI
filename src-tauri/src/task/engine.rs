@@ -3,9 +3,10 @@
 //! Manages async processing of indexing tasks: thumbnails, embeddings, etc.
 
 use crate::db::database::Database;
-use crate::db::models::{IndexProgress, MediaAsset, MediaTask, TaskType};
-use crate::db::repository::TaskRepository;
+use crate::db::models::{AiModel, IndexProgress, MediaTask};
+use crate::db::repository::{AiModelRepository, MediaSourceRepository, TaskRepository};
 use crate::error::MediaMindError;
+use crate::search::vector_store::{SqliteVectorStore, VectorStore};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::broadcast;
@@ -145,6 +146,14 @@ impl TaskEngine {
         let asset_repo = crate::db::repository::MediaAssetRepository::new(&self.db);
         let task_repo = TaskRepository::new(&self.db);
 
+        // Only queue embedding work when a usable image model exists. Otherwise
+        // every photo would fail, which is noisy and misleading.
+        let model_manager = Arc::new(crate::ai::model::ModelManager::new(
+            &crate::ai::model::default_model_dir(),
+        ));
+        let can_embed = crate::ai::embedding::EmbeddingGenerator::new(model_manager)
+            .can_generate_image_embeddings();
+
         let unindexed = asset_repo.get_unindexed(i64::MAX)?;
         let mut queued = 0i64;
 
@@ -157,7 +166,10 @@ impl TaskEngine {
             }
 
             // Queue embedding task for photos
-            if asset.media_type == "photo" && !task_repo.active_exists(asset_id, "embedding")? {
+            if can_embed
+                && asset.media_type == "photo"
+                && !task_repo.active_exists(asset_id, "embedding")?
+            {
                 let _ = task_repo.create("embedding", Some(asset_id), Some(&asset.source_id));
             }
 
@@ -170,7 +182,7 @@ impl TaskEngine {
                         Some(&asset.source_id),
                     );
                 }
-                if !task_repo.active_exists(asset_id, "embedding")? {
+                if can_embed && !task_repo.active_exists(asset_id, "embedding")? {
                     let _ = task_repo.create("embedding", Some(asset_id), Some(&asset.source_id));
                 }
             }
@@ -327,25 +339,70 @@ impl TaskEngine {
         Ok(())
     }
 
-    /// Process embedding task
+    /// Process embedding task: generate a CLIP image vector and persist it.
     async fn process_embedding(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
         let asset_id = task
             .asset_id
             .ok_or_else(|| MediaMindError::Task("No asset_id for embedding task".to_string()))?;
 
-        // This requires the AI embedding model to be loaded
-        // In a full implementation, this would:
-        // 1. Get the asset path
-        // 2. Generate image embedding using CLIP
-        // 3. Save to media_embedding table
+        let asset_repo = crate::db::repository::MediaAssetRepository::new(db);
+        let source_repo = MediaSourceRepository::new(db);
 
-        // For now, we'll mark it as completed to demonstrate the flow
-        // Actual embedding generation requires model setup
-        tracing::info!(
-            "Embedding task for asset {} skipped (model not ready)",
-            asset_id
-        );
+        let asset = asset_repo
+            .get(asset_id)?
+            .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
 
+        // Only photos are embedded here; video frames are handled separately.
+        if asset.media_type != "photo" {
+            return Ok(());
+        }
+
+        let source = source_repo.get(&asset.source_id)?.ok_or_else(|| {
+            MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
+        })?;
+
+        let full_path = crate::fs::join_path(&source.root_path, &asset.relative_path);
+        let path = std::path::Path::new(&full_path);
+        if !path.exists() {
+            return Err(MediaMindError::Task(format!(
+                "File not found: {}",
+                full_path
+            )));
+        }
+
+        let model_manager = Arc::new(crate::ai::model::ModelManager::new(
+            &crate::ai::model::default_model_dir(),
+        ));
+        let generator = crate::ai::embedding::EmbeddingGenerator::new(model_manager);
+
+        if !generator.can_generate_image_embeddings() {
+            return Err(MediaMindError::Inference(
+                "Image embedding model not available. Add clip_vit_b32_image.onnx to the models \
+                 directory and rebuild with `--features ai`."
+                    .to_string(),
+            ));
+        }
+
+        let vector = generator.generate_image_embedding(path)?;
+
+        // Persist the vector under the model id so future model upgrades never
+        // mix incompatible vectors.
+        SqliteVectorStore::new(db).upsert(asset_id, None, generator.model_id(), &vector)?;
+
+        // Record the producing model in the registry.
+        let _ = AiModelRepository::new(db).upsert(&AiModel {
+            id: generator.model_id().to_string(),
+            model_name: "OpenCLIP ViT-B/32".to_string(),
+            model_version: "1.0.0".to_string(),
+            embedding_dim: vector.len() as i64,
+            preprocessing_version: generator.preprocessing_version().to_string(),
+            model_path: None,
+            checksum: None,
+            status: "ready".to_string(),
+            created_at: chrono::Utc::now().timestamp(),
+        });
+
+        tracing::info!("Embedded asset {} ({} dims)", asset_id, vector.len());
         Ok(())
     }
 
