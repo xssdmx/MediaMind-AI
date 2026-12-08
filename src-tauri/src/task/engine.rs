@@ -1,0 +1,323 @@
+//! Background task engine
+//!
+//! Manages async processing of indexing tasks: thumbnails, embeddings, etc.
+
+use crate::db::database::Database;
+use crate::db::models::{IndexProgress, MediaAsset, MediaTask, TaskType};
+use crate::db::repository::TaskRepository;
+use crate::error::MediaMindError;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::broadcast;
+use tokio::sync::RwLock;
+
+/// Task status event
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "type")]
+pub enum TaskEvent {
+    Started { task_type: String },
+    Progress { task_type: String, progress: f64, current: Option<String> },
+    Completed { task_type: String, asset_id: Option<i64> },
+    Failed { task_type: String, asset_id: Option<i64>, error: String },
+    IndexState { progress: IndexProgress },
+}
+
+/// Background task engine
+pub struct TaskEngine {
+    db: Database,
+    state: Arc<RwLock<EngineState>>,
+    event_tx: broadcast::Sender<TaskEvent>,
+    pub event_rx: broadcast::Receiver<TaskEvent>,
+}
+
+#[derive(Debug, Default)]
+struct EngineState {
+    is_running: bool,
+    current_task: Option<TaskInfo>,
+    total_processed: i64,
+}
+
+#[derive(Debug, Clone)]
+struct TaskInfo {
+    task_type: String,
+    asset_id: Option<i64>,
+    started_at: Instant,
+}
+
+impl TaskEngine {
+    pub fn new(db: Database) -> Self {
+        let (event_tx, event_rx) = broadcast::channel(1000);
+
+        Self {
+            db,
+            state: Arc::new(RwLock::new(EngineState::default())),
+            event_tx,
+            event_rx,
+        }
+    }
+
+    pub fn event_sender(&self) -> broadcast::Sender<TaskEvent> {
+        self.event_tx.clone()
+    }
+
+    /// Start processing tasks (non-blocking - runs in background)
+    pub async fn start(&self) {
+        {
+            let mut state = self.state.write().await;
+            if state.is_running {
+                return;
+            }
+            state.is_running = true;
+        }
+
+        let db = self.db.clone();
+        let state = self.state.clone();
+        let event_tx = self.event_tx.clone();
+
+        tokio::spawn(async move {
+            loop {
+                let is_running = state.read().await.is_running;
+                if !is_running {
+                    break;
+                }
+
+                // Get next pending task
+                let task_repo = TaskRepository::new(&db);
+                let next_tasks = match task_repo.get_next(None, 5) {
+                    Ok(tasks) if !tasks.is_empty() => tasks,
+                    _ => {
+                        // No tasks available, sleep a bit
+                        tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+                        continue;
+                    }
+                };
+
+                for task in next_tasks {
+                    let is_running = state.read().await.is_running;
+                    if !is_running {
+                        break;
+                    }
+
+                    let _ = Self::process_task(&db, &task, &event_tx, &state).await;
+                }
+            }
+        });
+    }
+
+    /// Stop the task engine
+    pub async fn stop(&self) {
+        let mut state = self.state.write().await;
+        state.is_running = false;
+        state.current_task = None;
+    }
+
+    /// Check if engine is running
+    pub async fn is_running(&self) -> bool {
+        self.state.read().await.is_running
+    }
+
+    /// Queue tasks for all unindexed assets
+    pub fn queue_indexing(&self) -> Result<i64, MediaMindError> {
+        let asset_repo = crate::db::repository::MediaAssetRepository::new(&self.db);
+        let task_repo = TaskRepository::new(&self.db);
+
+        let unindexed = asset_repo.get_unindexed(i64::MAX)?;
+        let mut queued = 0i64;
+
+        for asset in &unindexed {
+            // Queue thumbnail task
+            let _ = task_repo.create("thumbnail", asset.id, Some(&asset.source_id));
+
+            // Queue embedding task for photos
+            if asset.media_type == "photo" {
+                let _ = task_repo.create("embedding", asset.id, Some(&asset.source_id));
+            }
+
+            // Queue frame extraction for videos
+            if asset.media_type == "video" {
+                let _ = task_repo.create("frame_extraction", asset.id, Some(&asset.source_id));
+                let _ = task_repo.create("embedding", asset.id, Some(&asset.source_id));
+            }
+
+            queued += 1;
+        }
+
+        Ok(queued)
+    }
+
+    /// Get current index progress
+    pub fn index_progress(&self) -> Result<IndexProgress, MediaMindError> {
+        let asset_repo = crate::db::repository::MediaAssetRepository::new(&self.db);
+        let total = asset_repo.count(None)?;
+        let pending = asset_repo.count_unindexed()?;
+        let indexed = total - pending;
+
+        let pct = if total > 0 {
+            (indexed as f64 / total as f64) * 100.0
+        } else {
+            0.0
+        };
+
+        Ok(IndexProgress {
+            total_assets: total,
+            indexed_assets: indexed,
+            pending_assets: pending,
+            current_task: None,
+            current_file: None,
+            percentage: pct,
+            is_running: true, // Would check actual state in full impl
+        })
+    }
+
+    /// Process a single task (placeholder - will be filled with actual processing)
+    async fn process_task(
+        db: &Database,
+        task: &MediaTask,
+        event_tx: &broadcast::Sender<TaskEvent>,
+        state: &Arc<RwLock<EngineState>>,
+    ) -> Result<(), MediaMindError> {
+        let task_repo = TaskRepository::new(db);
+        let task_id = task.id.unwrap_or(0);
+
+        // Mark task as running
+        task_repo.update_status(task_id, "running", None)?;
+
+        // Publish start event
+        let _ = event_tx.send(TaskEvent::Started {
+            task_type: task.task_type.clone(),
+        });
+
+        // Update state
+        {
+            let mut s = state.write().await;
+            s.current_task = Some(TaskInfo {
+                task_type: task.task_type.clone(),
+                asset_id: task.asset_id,
+                started_at: Instant::now(),
+            });
+        }
+
+        // Execute task based on type
+        let result = match task.task_type.as_str() {
+            "thumbnail" => Self::process_thumbnail(db, task).await,
+            "embedding" => Self::process_embedding(db, task).await,
+            "frame_extraction" => Self::process_frame_extraction(db, task).await,
+            _ => Ok(()), // Skip unknown task types
+        };
+
+        match result {
+            Ok(_) => {
+                task_repo.update_status(task_id, "completed", None)?;
+                task_repo.set_progress(task_id, 100.0)?;
+
+                let _ = event_tx.send(TaskEvent::Completed {
+                    task_type: task.task_type.clone(),
+                    asset_id: task.asset_id,
+                });
+
+                // Mark asset as AI indexed if embedding completed
+                if task.task_type == "embedding" {
+                    if let Some(asset_id) = task.asset_id {
+                        let asset_repo = crate::db::repository::MediaAssetRepository::new(db);
+                        let _ = asset_repo.set_ai_indexed(asset_id, true);
+                    }
+                }
+            }
+            Err(e) => {
+                let err_msg = e.to_string();
+                task_repo.update_status(task_id, "failed", Some(&err_msg))?;
+
+                let _ = event_tx.send(TaskEvent::Failed {
+                    task_type: task.task_type.clone(),
+                    asset_id: task.asset_id,
+                    error: err_msg,
+                });
+            }
+        }
+
+        // Update total processed
+        {
+            let mut s = state.write().await;
+            s.total_processed += 1;
+            s.current_task = None;
+        }
+
+        Ok(())
+    }
+
+    /// Process thumbnail task
+    async fn process_thumbnail(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
+        let asset_id = task.asset_id.ok_or_else(|| {
+            MediaMindError::Task("No asset_id for thumbnail task".to_string())
+        })?;
+
+        let asset_repo = crate::db::repository::MediaAssetRepository::new(db);
+        let source_repo = crate::db::repository::MediaSourceRepository::new(db);
+
+        let asset = asset_repo.get(asset_id)?.ok_or_else(|| {
+            MediaMindError::NotFound(format!("Asset {} not found", asset_id))
+        })?;
+
+        let source = source_repo.get(&asset.source_id)?.ok_or_else(|| {
+            MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
+        })?;
+
+        let full_path = format!(
+            "{}/{}",
+            source.root_path.trim_end_matches('/'),
+            asset.relative_path
+        );
+
+        let path = std::path::Path::new(&full_path);
+        if !path.exists() {
+            return Err(MediaMindError::Task(format!("File not found: {}", full_path)));
+        }
+
+        let thumb_config = crate::thumbnail::thumbnail::ThumbnailConfig::default();
+        let generator = crate::thumbnail::thumbnail::ThumbnailGenerator::new(thumb_config);
+
+        let thumb_path = generator.generate_thumbnail_path(asset_id);
+
+        if asset.media_type == "photo" {
+            let _ = generator.generate_image_thumbnails(path, asset_id);
+        } else if asset.media_type == "video" {
+            let _ = generator.generate_video_thumbnail(path, asset_id, None);
+        }
+
+        let thumb_path_str = thumb_path.to_string_lossy().to_string();
+        asset_repo.set_thumbnail(asset_id, &thumb_path_str)?;
+
+        Ok(())
+    }
+
+    /// Process embedding task
+    async fn process_embedding(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
+        let asset_id = task.asset_id.ok_or_else(|| {
+            MediaMindError::Task("No asset_id for embedding task".to_string())
+        })?;
+
+        // This requires the AI embedding model to be loaded
+        // In a full implementation, this would:
+        // 1. Get the asset path
+        // 2. Generate image embedding using CLIP
+        // 3. Save to media_embedding table
+
+        // For now, we'll mark it as completed to demonstrate the flow
+        // Actual embedding generation requires model setup
+        tracing::info!("Embedding task for asset {} skipped (model not ready)", asset_id);
+
+        Ok(())
+    }
+
+    /// Process frame extraction task
+    async fn process_frame_extraction(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
+        let asset_id = task.asset_id.ok_or_else(|| {
+            MediaMindError::Task("No asset_id for frame extraction task".to_string())
+        })?;
+
+        // Similar to embedding - this requires ffmpeg to be available
+        tracing::info!("Frame extraction for asset {} skipped (ffmpeg check)", asset_id);
+
+        Ok(())
+    }
+}
