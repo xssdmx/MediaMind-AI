@@ -84,6 +84,8 @@ pub async fn remove_source(
     source_id: String,
 ) -> Result<(), MediaMindError> {
     let db = state.db.read().await;
+    // Remove the source's assets first so stats/grids stay consistent.
+    crate::db::repository::MediaAssetRepository::new(&db).delete_by_source(&source_id)?;
     let repo = MediaSourceRepository::new(&db);
     repo.delete(&source_id)
 }

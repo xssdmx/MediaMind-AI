@@ -26,6 +26,7 @@ import {
 } from './api';
 import { MediaAsset } from './types';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { listen } from '@tauri-apps/api/event';
 
 // Layout component shared across pages
 const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -45,6 +46,29 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       }
     };
     loadData();
+  }, [setSources, setStats]);
+
+  // Refresh library data when a background scan finishes. Adding a source
+  // triggers an async scan, so the source list / counts / grid are stale
+  // until this event arrives.
+  useEffect(() => {
+    const unlisten = listen('scan-completed', async () => {
+      try {
+        const [sourcesData, statsData, assetsData] = await Promise.all([
+          listSources(),
+          getStats(),
+          getAssets({ limit: 100, offset: 0 }),
+        ]);
+        setSources(sourcesData);
+        setStats(statsData);
+        useAssetsStore.getState().setAssets(assetsData);
+      } catch (err) {
+        console.error('Failed to refresh after scan:', err);
+      }
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
   }, [setSources, setStats]);
 
   // Load asset detail when selected

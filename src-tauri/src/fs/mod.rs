@@ -2,24 +2,17 @@
 
 pub mod volume;
 
-/// Join a root directory and a relative path into a normalized path string.
+/// Join a root directory and a relative path using the OS-native separator.
 ///
-/// Always emits forward-slash (`/`) separators so the result can be embedded
-/// directly in `file://` URLs on every platform. On Windows, native paths use
-/// backslashes, and concatenating a backslash root with a forward slash (or
-/// vice-versa) produced invalid URLs that the webview could not load, breaking
-/// image previews. Both `/` and `\` are accepted on input.
+/// The result keeps the platform's own separators (backslashes on Windows,
+/// forward slashes elsewhere) so it can be used directly for filesystem
+/// operations and shown to the user as a native path. Callers that need a URL
+/// must convert separators themselves (the frontend `fileUrl` helper does this).
+/// Both `/` and `\` are accepted as separators on input.
 pub fn join_path(root: &str, relative: &str) -> String {
-    let root = root.trim_end_matches(|c| c == '/' || c == '\\');
     let rel = relative.trim_start_matches(|c| c == '/' || c == '\\');
-
-    let joined = if root.is_empty() {
-        rel.to_string()
-    } else if rel.is_empty() {
-        root.to_string()
-    } else {
-        format!("{}/{}", root, rel)
-    };
-
-    joined.replace('\\', "/")
+    std::path::Path::new(root)
+        .join(rel)
+        .to_string_lossy()
+        .to_string()
 }

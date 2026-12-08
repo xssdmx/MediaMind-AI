@@ -11,7 +11,8 @@ import {
   Plus,
   HardDrive,
 } from 'lucide-react';
-import { useSourcesStore, useUIStore } from '../stores';
+import { useSourcesStore, useUIStore, useAssetsStore } from '../stores';
+import { removeSource, listSources, getStats, getAssets } from '../api';
 import clsx from 'clsx';
 
 const NavItem: React.FC<{
@@ -45,8 +46,32 @@ const NavItem: React.FC<{
 };
 
 const Sidebar: React.FC = () => {
-  const { sources } = useSourcesStore();
-  const { stats, toggleAddSource, sidebarCollapsed } = useUIStore();
+  const { sources, setSources } = useSourcesStore();
+  const { stats, toggleAddSource, sidebarCollapsed, setStats } = useUIStore();
+
+  const handleRemoveSource = async (
+    e: React.MouseEvent,
+    sourceId: string,
+    name: string,
+  ) => {
+    e.stopPropagation();
+    if (
+      !window.confirm(
+        `Remove source "${name}" from the library?\n\nFiles on disk are not deleted.`,
+      )
+    ) {
+      return;
+    }
+    await removeSource(sourceId);
+    const [sourcesData, statsData, assetsData] = await Promise.all([
+      listSources(),
+      getStats(),
+      getAssets({ limit: 100, offset: 0 }),
+    ]);
+    setSources(sourcesData);
+    setStats(statsData);
+    useAssetsStore.getState().setAssets(assetsData);
+  };
 
   if (sidebarCollapsed) {
     return (
@@ -179,6 +204,20 @@ const Sidebar: React.FC = () => {
                       : 'bg-surface-600',
                   )}
                 />
+                <button
+                  onClick={(e) =>
+                    handleRemoveSource(
+                      e,
+                      source.source.id,
+                      source.source.display_name ||
+                        getSourceName(source.source.root_path),
+                    )
+                  }
+                  className="p-1 rounded text-surface-500 hover:text-red-400 hover:bg-surface-700 opacity-0 group-hover:opacity-100 transition-opacity"
+                  title="Remove source"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             ))}
             {sources.length === 0 && (
