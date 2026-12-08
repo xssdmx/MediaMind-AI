@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+src-tauri/target/
+
+# Frontend
+*.local
+.vscode/*
+!.vscode/extensions.json
+
+# Rust
+Cargo.lock
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+*.swp
+*.swo
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# Thumbnails
+thumbnails/
+
+# Models (downloaded at runtime)
+models/
+
+# User data
+data/
+config.json
+
+# Temp
+*.tmp
+*.bak
+.cache/
