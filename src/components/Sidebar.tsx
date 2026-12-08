@@ -1,0 +1,218 @@
+import React from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import {
+  FolderOpen,
+  Search,
+  Clock,
+  Layers,
+  Settings,
+  Heart,
+  Trash2,
+  Plus,
+  HardDrive,
+} from 'lucide-react';
+import { useSourcesStore, useUIStore } from '../stores';
+import clsx from 'clsx';
+
+const NavItem: React.FC<{
+  to: string;
+  icon: React.ReactNode;
+  label: string;
+  count?: number;
+}> = ({ to, icon, label, count }) => {
+  const location = useLocation();
+  const isActive = location.pathname === to;
+
+  return (
+    <Link
+      to={to}
+      className={clsx(
+        'flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all',
+        isActive
+          ? 'bg-primary-600/20 text-primary-400'
+          : 'text-surface-400 hover:text-surface-100 hover:bg-surface-800/50',
+      )}
+    >
+      {icon}
+      <span className="flex-1">{label}</span>
+      {count !== undefined && count > 0 && (
+        <span className="bg-surface-700 text-surface-300 px-2 py-0.5 rounded-full text-xs">
+          {count}
+        </span>
+      )}
+    </Link>
+  );
+};
+
+const Sidebar: React.FC = () => {
+  const { sources } = useSourcesStore();
+  const { stats, toggleAddSource, sidebarCollapsed } = useUIStore();
+
+  if (sidebarCollapsed) {
+    return (
+      <div className="w-16 bg-surface-900 border-r border-surface-800 flex flex-col items-center py-4 gap-2">
+        <div className="w-10 h-10 rounded-lg bg-primary-600 flex items-center justify-center mb-4">
+          <Search className="w-5 h-5 text-white" />
+        </div>
+        <Link to="/" className="p-2 rounded-lg hover:bg-surface-800" title="All Media">
+          <FolderOpen className="w-5 h-5 text-surface-400" />
+        </Link>
+        <Link to="/search" className="p-2 rounded-lg hover:bg-surface-800" title="Search">
+          <Search className="w-5 h-5 text-surface-400" />
+        </Link>
+        <Link to="/timeline" className="p-2 rounded-lg hover:bg-surface-800" title="Timeline">
+          <Clock className="w-5 h-5 text-surface-400" />
+        </Link>
+        <Link to="/collections" className="p-2 rounded-lg hover:bg-surface-800" title="Collections">
+          <Layers className="w-5 h-5 text-surface-400" />
+        </Link>
+        <div className="flex-1" />
+        <Link to="/settings" className="p-2 rounded-lg hover:bg-surface-800" title="Settings">
+          <Settings className="w-5 h-5 text-surface-400" />
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-64 bg-surface-900 border-r border-surface-800 flex flex-col h-full">
+      {/* Logo */}
+      <div className="p-4 flex items-center gap-3 border-b border-surface-800">
+        <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center">
+          <Search className="w-5 h-5 text-white" />
+        </div>
+        <div>
+          <h1 className="text-white font-semibold text-sm">MediaMind AI</h1>
+          <p className="text-surface-500 text-xs">Local-first Search</p>
+        </div>
+      </div>
+
+      {/* Stats Overview */}
+      {stats && (
+        <div className="p-4 border-b border-surface-800">
+          <div className="grid grid-cols-2 gap-3 text-center">
+            <div>
+              <div className="text-xl font-semibold text-white">
+                {formatCount(stats.asset_count)}
+              </div>
+              <div className="text-xs text-surface-500">Assets</div>
+            </div>
+            <div>
+              <div className="text-xl font-semibold text-white">
+                {stats.indexed_count}
+              </div>
+              <div className="text-xs text-surface-500">Indexed</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Navigation */}
+      <nav className="p-3 space-y-1">
+        <NavItem
+          to="/"
+          icon={<FolderOpen className="w-4 h-4" />}
+          label="All Media"
+          count={stats?.asset_count}
+        />
+        <NavItem
+          to="/search"
+          icon={<Search className="w-4 h-4" />}
+          label="AI Search"
+        />
+        <NavItem
+          to="/timeline"
+          icon={<Clock className="w-4 h-4" />}
+          label="Timeline"
+        />
+        <NavItem
+          to="/favorites"
+          icon={<Heart className="w-4 h-4" />}
+          label="Favorites"
+        />
+        <NavItem
+          to="/collections"
+          icon={<Layers className="w-4 h-4" />}
+          label="Collections"
+        />
+        <NavItem
+          to="/duplicates"
+          icon={<Trash2 className="w-4 h-4" />}
+          label="Duplicates"
+        />
+      </nav>
+
+      {/* Sources Section */}
+      <div className="flex-1 overflow-auto">
+        <div className="px-3 py-2">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-xs font-semibold text-surface-500 uppercase tracking-wider">
+              Sources
+            </h3>
+            <button
+              onClick={() => toggleAddSource()}
+              className="p-1 rounded hover:bg-surface-800 text-surface-500 hover:text-primary-400 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="space-y-1">
+            {sources.map((source) => (
+              <div
+                key={source.source.id}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-surface-800/50 cursor-pointer group"
+              >
+                <HardDrive className="w-4 h-4 text-surface-500" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-surface-300 truncate">
+                    {source.source.display_name || getSourceName(source.source.root_path)}
+                  </p>
+                  <p className="text-xs text-surface-500">
+                    {source.asset_count} files
+                  </p>
+                </div>
+                <span
+                  className={clsx(
+                    'w-2 h-2 rounded-full',
+                    source.source.status === 'online'
+                      ? 'bg-green-500'
+                      : 'bg-surface-600',
+                  )}
+                />
+              </div>
+            ))}
+            {sources.length === 0 && (
+              <p className="text-xs text-surface-600 px-3 py-2">
+                No sources added yet
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Settings */}
+      <div className="p-3 border-t border-surface-800">
+        <Link
+          to="/settings"
+          className="flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium text-surface-400 hover:text-surface-100 hover:bg-surface-800/50 transition-all"
+        >
+          <Settings className="w-4 h-4" />
+          <span>Settings</span>
+        </Link>
+      </div>
+    </div>
+  );
+};
+
+function formatCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toString();
+}
+
+function getSourceName(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+export default Sidebar;

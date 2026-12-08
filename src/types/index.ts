@@ -1,0 +1,136 @@
+// MediaMind AI Type Definitions
+
+export interface MediaSource {
+  id: string;
+  root_path: string;
+  volume_id: string | null;
+  display_name: string | null;
+  source_type: string;
+  status: string;
+  created_at: number;
+  last_scan_at: number | null;
+}
+
+export interface MediaSourceInfo {
+  source: MediaSource;
+  asset_count: number;
+  photo_count: number;
+  video_count: number;
+  total_size: number;
+  indexed_count: number;
+}
+
+export interface MediaAsset {
+  id: number | null;
+  source_id: string;
+  relative_path: string;
+  filename: string;
+  extension: string | null;
+  media_type: string;
+  file_size: number | null;
+  modified_at: number | null;
+  captured_at: number | null;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  file_hash: string | null;
+  perceptual_hash: string | null;
+  thumbnail_path: string | null;
+  status: string;
+  ai_indexed: boolean;
+}
+
+export interface SearchQuery {
+  text: string;
+  media_type?: string;
+  source_id?: string;
+  start_date?: number;
+  end_date?: number;
+  limit?: number;
+}
+
+export type MatchType = 'semantic' | 'metadata' | 'text' | 'hybrid';
+
+export interface SearchResult {
+  asset_id: number;
+  score: number;
+  asset: MediaAsset | null;
+  frame_timestamp_ms: number | null;
+  match_type: MatchType;
+}
+
+export interface SearchResponse {
+  results: SearchResult[];
+  total: number;
+  query: string;
+  used_semantic: boolean;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  description: string | null;
+  created_at: number;
+}
+
+export interface CollectionWithCount {
+  collection: Collection;
+  item_count: number;
+}
+
+export interface TimelineGroup {
+  date: string;
+  asset_ids: number[];
+  count: number;
+}
+
+export interface IndexProgress {
+  total_assets: number;
+  indexed_assets: number;
+  pending_assets: number;
+  current_task: string | null;
+  current_file: string | null;
+  percentage: number;
+  is_running: boolean;
+}
+
+export interface ScanProgress {
+  source_id: string;
+  total_files: number;
+  processed: number;
+  new_files: number;
+  updated_files: number;
+  skipped_files: number;
+  failed_files: number;
+  current_file: string | null;
+  phase: string;
+  percentage: number;
+}
+
+export interface DbStats {
+  asset_count: number;
+  photo_count: number;
+  video_count: number;
+  source_count: number;
+  indexed_count: number;
+}
+
+export interface ExportResult {
+  exported: number;
+  failed: number;
+  errors: string[];
+}
+
+export interface ModelInfo {
+  model_dir: string;
+  missing_models: string[];
+  models_available: boolean;
+}
+
+export interface DirEntry {
+  name: string;
+  full_path: string;
+  is_dir: boolean;
+  size: number;
+  modified: number | null;
+}

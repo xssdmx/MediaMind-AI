@@ -1,0 +1,282 @@
+import React from 'react';
+import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock } from 'lucide-react';
+import { MediaAsset, MediaSourceInfo } from '../types';
+import { openInShell, toggleFavorite, getAssetPath, getFavorites } from '../api';
+import { useUIStore } from '../stores';
+
+interface AssetDetailProps {
+  asset: MediaAsset;
+  source?: MediaSourceInfo;
+}
+
+const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source }) => {
+  const { closeAssetDetail } = useUIStore();
+  const [isFav, setIsFav] = React.useState(false);
+  const [filePath, setFilePath] = React.useState<string>('');
+
+  React.useEffect(() => {
+    if (asset.id) {
+      getAssetPath(asset.id).then(setFilePath).catch(() => {});
+      getFavorites().then((favs) => setIsFav(favs.includes(asset.id!))).catch(() => {});
+    }
+  }, [asset.id]);
+
+  const handleToggleFavorite = async () => {
+    if (asset.id) {
+      setIsFav(await toggleFavorite(asset.id));
+    }
+  };
+
+  const handleOpenFile = async () => {
+    if (filePath) {
+      await openInShell(filePath);
+    }
+  };
+
+  const isVideo = asset.media_type === 'video';
+
+  return (
+    <div className="fixed inset-0 z-50 flex">
+      {/* Backdrop */}
+      <div
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        onClick={closeAssetDetail}
+      />
+
+      {/* Side panel */}
+      <div className="relative ml-auto w-full max-w-xl h-full bg-surface-900 border-l border-surface-800 flex flex-col shadow-2xl animate-in slide-in-from-right">
+        {/* Header */}
+        <div className="flex items-center justify-between p-4 border-b border-surface-800">
+          <div className="flex items-center gap-2">
+            {isVideo ? (
+              <FileVideo className="w-5 h-5 text-primary-400" />
+            ) : (
+              <FileImage className="w-5 h-5 text-primary-400" />
+            )}
+            <span className="text-white font-medium truncate max-w-xs">
+              {asset.filename}
+            </span>
+          </div>
+          <button
+            onClick={closeAssetDetail}
+            className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Preview area */}
+        <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
+          {asset.thumbnail_path ? (
+            <img
+              src={`file://${asset.thumbnail_path}`}
+              alt={asset.filename}
+              className="max-w-full max-h-full object-contain"
+            />
+          ) : (
+            <div
+              className="w-full h-full flex items-center justify-center"
+              style={{
+                background:
+                  'linear-gradient(135deg, hsl(220, 40%, 15%), hsl(280, 30%, 12%))',
+              }}
+            >
+              {isVideo ? (
+                <div className="w-20 h-20 rounded-full bg-white/10 flex items-center justify-center">
+                  <Play className="w-10 h-10 text-white ml-2" />
+                </div>
+              ) : (
+                <div className="text-surface-600 text-sm">No preview available</div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Actions */}
+        <div className="flex items-center gap-2 p-4 border-b border-surface-800">
+          <button
+            onClick={handleOpenFile}
+            className="flex-1 flex items-center justify-center gap-2 bg-surface-800 hover:bg-surface-700 text-white py-2.5 rounded-lg font-medium transition-colors"
+          >
+            <ExternalLink className="w-4 h-4" />
+            Open in Explorer
+          </button>
+          <button
+            onClick={handleToggleFavorite}
+            className={
+              'p-2.5 rounded-lg transition-colors ' +
+              (isFav
+                ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                : 'bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700')
+            }
+          >
+            <Heart className={'w-5 h-5 ' + (isFav ? 'fill-current' : '')} />
+          </button>
+          <button
+            className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors"
+            title="Download"
+          >
+            <Download className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Info panel */}
+        <div className="flex-1 overflow-auto p-4 space-y-4">
+          {/* File path */}
+          <div className="bg-surface-800/50 rounded-lg p-3">
+            <p className="text-xs text-surface-500 mb-1 flex items-center gap-1">
+              <Folder className="w-3 h-3" />
+              Location
+            </p>
+            <p className="text-sm text-surface-300 break-all">{filePath}</p>
+          </div>
+
+          {/* Details grid */}
+          <div className="grid grid-cols-2 gap-3">
+            <DetailItem
+              icon={<FileImage className="w-4 h-4" />}
+              label="Format"
+              value={asset.extension?.toUpperCase() || 'Unknown'}
+            />
+            <DetailItem
+              icon={<Maximize className="w-4 h-4" />}
+              label="Dimensions"
+              value={
+                asset.width && asset.height
+                  ? `${asset.width} × ${asset.height}`
+                  : 'Unknown'
+              }
+            />
+            <DetailItem
+              icon={<Clock className="w-4 h-4" />}
+              label="Size"
+              value={formatFileSize(asset.file_size)}
+            />
+            {isVideo && asset.duration_ms && (
+              <DetailItem
+                icon={<Play className="w-4 h-4" />}
+                label="Duration"
+                value={formatDuration(asset.duration_ms)}
+              />
+            )}
+            <DetailItem
+              icon={<Calendar className="w-4 h-4" />}
+              label="Taken"
+              value={formatTimestamp(asset.captured_at || asset.modified_at)}
+            />
+            <DetailItem
+              icon={<Hash className="w-4 h-4" />}
+              label="Indexed"
+              value={asset.ai_indexed ? 'Yes' : 'Pending'}
+              valueClass={asset.ai_indexed ? 'text-green-400' : 'text-yellow-400'}
+            />
+          </div>
+
+          {/* Source info */}
+          {source && (
+            <div className="bg-surface-800/50 rounded-lg p-3">
+              <p className="text-xs text-surface-500 mb-2">Source</p>
+              <div className="flex items-center gap-2">
+                <div
+                  className={
+                    'w-2 h-2 rounded-full ' +
+                    (source.source.status === 'online'
+                      ? 'bg-green-500'
+                      : 'bg-surface-500')
+                  }
+                />
+                <span className="text-sm text-surface-300">
+                  {source.source.display_name || source.source.root_path}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Metadata tags section (placeholder for future implementation) */}
+          <div className="bg-surface-800/30 rounded-lg p-3 border border-dashed border-surface-700">
+            <p className="text-xs text-surface-500 mb-1">AI Tags</p>
+            <div className="flex flex-wrap gap-2 mt-2">
+              {asset.ai_indexed ? (
+                <>
+                  <Tag color="primary">photo</Tag>
+                  <Tag color="success">indexed</Tag>
+                </>
+              ) : (
+                <p className="text-xs text-surface-600">
+                  Run AI indexing to generate automatic tags
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const DetailItem: React.FC<{
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  valueClass?: string;
+}> = ({ icon, label, value, valueClass = 'text-surface-200' }) => (
+  <div className="bg-surface-800/50 rounded-lg p-3">
+    <div className="flex items-center gap-1.5 text-surface-500 text-xs mb-1">
+      {icon}
+      {label}
+    </div>
+    <p className={'text-sm font-medium truncate ' + valueClass}>{value}</p>
+  </div>
+);
+
+const Tag: React.FC<{
+  children: React.ReactNode;
+  color?: 'primary' | 'success' | 'warning';
+}> = ({ children, color = 'primary' }) => {
+  const colors = {
+    primary: 'bg-primary-500/20 text-primary-400 border-primary-500/30',
+    success: 'bg-green-500/20 text-green-400 border-green-500/30',
+    warning: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+  };
+  return (
+    <span
+      className={
+        'text-xs px-2 py-0.5 rounded-full border ' + colors[color]
+      }
+    >
+      {children}
+    </span>
+  );
+};
+
+function formatFileSize(bytes: number | null): string {
+  if (!bytes) return 'Unknown';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let size = bytes;
+  let idx = 0;
+  while (size >= 1024 && idx < units.length - 1) {
+    size /= 1024;
+    idx++;
+  }
+  return idx === 0 ? `${size} B` : `${size.toFixed(1)} ${units[idx]}`;
+}
+
+function formatDuration(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+  if (hours > 0) return `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return `${minutes}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatTimestamp(ts: number | null): string {
+  if (!ts) return 'Unknown';
+  try {
+    return new Date(ts * 1000).toLocaleString();
+  } catch {
+    return 'Unknown';
+  }
+}
+
+export default AssetDetail;

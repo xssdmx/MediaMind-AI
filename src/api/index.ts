@@ -1,0 +1,197 @@
+// API Layer for Tauri IPC Commands
+import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
+import {
+  MediaSourceInfo,
+  MediaAsset,
+  SearchResponse,
+  SearchQuery,
+  Collection,
+  CollectionWithCount,
+  TimelineGroup,
+  IndexProgress,
+  DbStats,
+  ModelInfo,
+  DirEntry,
+  ExportResult,
+} from '../types';
+
+// Source Management
+export async function addSource(path: string, displayName?: string) {
+  return invoke<{ success: boolean; source_id: string | null; message: string }>(
+    'add_source',
+    { path, displayName },
+  );
+}
+
+export async function listSources(): Promise<MediaSourceInfo[]> {
+  return invoke('list_sources');
+}
+
+export async function removeSource(sourceId: string) {
+  return invoke('remove_source', { sourceId });
+}
+
+export async function scanSource(sourceId: string) {
+  return invoke('scan_source', { sourceId });
+}
+
+export async function checkPath(path: string): Promise<boolean> {
+  return invoke('check_path', { path });
+}
+
+export async function listDirectory(path: string): Promise<DirEntry[]> {
+  return invoke('list_directory', { path });
+}
+
+export async function pickDirectory(): Promise<string | null> {
+  return open({ directory: true, multiple: false }) as Promise<string | null>;
+}
+
+// Asset Management
+export async function getAssets(params: {
+  sourceId?: string;
+  mediaType?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<MediaAsset[]> {
+  return invoke('get_assets', {
+    sourceId: params.sourceId ?? null,
+    mediaType: params.mediaType ?? null,
+    limit: params.limit ?? 100,
+    offset: params.offset ?? 0,
+  });
+}
+
+export async function getAsset(assetId: number): Promise<MediaAsset | null> {
+  return invoke('get_asset', { assetId });
+}
+
+export async function getAssetPath(assetId: number): Promise<string> {
+  return invoke('get_asset_path', { assetId });
+}
+
+export async function getAssetCount(sourceId?: string): Promise<number> {
+  return invoke('get_asset_count', { sourceId: sourceId ?? null });
+}
+
+export async function getDuplicates(): Promise<MediaAsset[][]> {
+  return invoke('get_duplicates');
+}
+
+export async function toggleFavorite(assetId: number): Promise<boolean> {
+  return invoke('toggle_favorite', { assetId });
+}
+
+export async function isFavorite(assetId: number): Promise<boolean> {
+  return invoke('is_favorite', { assetId });
+}
+
+export async function getFavorites(): Promise<number[]> {
+  return invoke('get_favorites');
+}
+
+export async function getTimeline(sourceId?: string, limit?: number): Promise<TimelineGroup[]> {
+  return invoke('get_timeline', { sourceId: sourceId ?? null, limit: limit ?? 1000 });
+}
+
+export async function getAssetsByIds(ids: number[]): Promise<MediaAsset[]> {
+  return invoke('get_assets_by_ids', { ids });
+}
+
+// Search
+export async function search(params: SearchQuery): Promise<SearchResponse> {
+  return invoke('search', {
+    text: params.text,
+    mediaType: params.media_type ?? null,
+    sourceId: params.source_id ?? null,
+    startDate: params.start_date ?? null,
+    endDate: params.end_date ?? null,
+    limit: params.limit ?? 50,
+  });
+}
+
+export async function suggest(prefix: string, limit?: number): Promise<string[]> {
+  return invoke('suggest', { prefix, limit: limit ?? 10 });
+}
+
+export async function findSimilar(assetId: number, limit?: number): Promise<any[]> {
+  return invoke('find_similar', { assetId, limit: limit ?? 20 });
+}
+
+// Indexing Tasks
+export async function startIndexing(): Promise<number> {
+  return invoke('start_indexing');
+}
+
+export async function stopIndexing() {
+  return invoke('stop_indexing');
+}
+
+export async function getIndexProgress(): Promise<IndexProgress> {
+  return invoke('get_index_progress');
+}
+
+export async function isIndexing(): Promise<boolean> {
+  return invoke('is_indexing');
+}
+
+// Collections
+export async function createCollection(name: string, description?: string): Promise<Collection> {
+  return invoke('create_collection', { name, description: description ?? null });
+}
+
+export async function listCollections(): Promise<CollectionWithCount[]> {
+  return invoke('list_collections');
+}
+
+export async function deleteCollection(collectionId: string) {
+  return invoke('delete_collection', { collectionId });
+}
+
+export async function addToCollection(collectionId: string, assetId: number) {
+  return invoke('add_to_collection', { collectionId, assetId });
+}
+
+export async function removeFromCollection(collectionId: string, assetId: number) {
+  return invoke('remove_from_collection', { collectionId, assetId });
+}
+
+export async function getCollectionItems(collectionId: string): Promise<number[]> {
+  return invoke('get_collection_items', { collectionId });
+}
+
+export async function exportAssets(assetIds: number[], targetDir: string): Promise<ExportResult> {
+  return invoke('export_assets', { assetIds, targetDir });
+}
+
+// System
+export async function getStats(): Promise<DbStats> {
+  return invoke('get_stats');
+}
+
+export async function getAppDataDir(): Promise<string> {
+  return invoke('get_app_data_dir');
+}
+
+export async function checkFfmpeg(): Promise<boolean> {
+  return invoke('check_ffmpeg');
+}
+
+export async function checkFfprobe(): Promise<boolean> {
+  return invoke('check_ffprobe');
+}
+
+export async function getModelInfo(): Promise<ModelInfo> {
+  return invoke('get_model_info');
+}
+
+export async function backupDatabase(backupPath: string) {
+  return invoke('backup_database', { backupPath });
+}
+
+// Open file/shell
+export async function openInShell(path: string) {
+  const { openPath } = await import('@tauri-apps/plugin-opener');
+  await openPath(path);
+}

@@ -1,0 +1,162 @@
+import React from 'react';
+import { Search, X, Loader2, Sparkles } from 'lucide-react';
+import { useSearchStore } from '../stores';
+import { search } from '../api';
+import { useDebouncedCallback } from '../hooks/useDebounce';
+
+const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inline' }) => {
+  const { query, setQuery, setResults, setLoading, loading } = useSearchStore();
+  const [suggestions, setSuggestions] = React.useState<string[]>([]);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  const isHero = variant === 'hero';
+
+  const performSearch = React.useCallback(
+    async (text: string) => {
+      if (!text.trim()) {
+        setResults([]);
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const response = await search({ text, limit: 50 });
+        setResults(response.results);
+      } catch (err) {
+        console.error('Search failed:', err);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [setResults, setLoading],
+  );
+
+  const debouncedSearch = useDebouncedCallback(performSearch, 300);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    performSearch(query);
+    setSuggestions([]);
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    setQuery(value);
+    if (value.trim()) {
+      debouncedSearch(value);
+    } else {
+      setResults([]);
+    }
+  };
+
+  const handleClear = () => {
+    setQuery('');
+    setResults([]);
+    inputRef.current?.focus();
+  };
+
+  return (
+    <div className={isHero ? 'w-full max-w-3xl mx-auto' : 'flex-1 max-w-2xl'}>
+      <form onSubmit={handleSubmit} className="relative">
+        <div
+          className={
+            'flex items-center gap-3 bg-surface-800 rounded-xl border border-surface-700 focus-within:border-primary-500 transition-all ' +
+            (isHero ? 'px-5 py-4 shadow-2xl shadow-primary-900/20' : 'px-4 py-2.5')
+          }
+        >
+          {loading ? (
+            <Loader2 className="w-5 h-5 text-surface-500 animate-spin shrink-0" />
+          ) : (
+            <Search
+              className={
+                'shrink-0 ' +
+                (isHero ? 'w-6 h-6 text-surface-400' : 'w-4 h-4 text-surface-500')
+              }
+            />
+          )}
+
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={handleChange}
+            placeholder={
+              isHero
+                ? 'Search for photos, videos, people, places...\nTry: sunset at the beach, my child playing in 2023'
+                : 'Search your media library...'
+            }
+            className={
+              'flex-1 bg-transparent outline-none text-white placeholder-surface-500 ' +
+              (isHero ? 'text-lg leading-7 whitespace-pre-line' : 'text-sm')
+            }
+          />
+
+          {query && (
+            <button
+              type="button"
+              onClick={handleClear}
+              className="p-1 rounded hover:bg-surface-700 text-surface-500 hover:text-white transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+
+          {isHero && (
+            <button
+              type="submit"
+              className="flex items-center gap-2 bg-primary-600 hover:bg-primary-500 text-white px-5 py-2.5 rounded-lg font-medium transition-colors"
+            >
+              <Sparkles className="w-4 h-4" />
+              Search
+            </button>
+          )}
+        </div>
+
+        {/* Search suggestions */}
+        {suggestions.length > 0 && query && (
+          <div className="absolute top-full left-0 right-0 mt-2 bg-surface-800 border border-surface-700 rounded-xl shadow-xl overflow-hidden z-50">
+            {suggestions.map((s, i) => (
+              <button
+                key={i}
+                onClick={() => {
+                  setQuery(s);
+                  performSearch(s);
+                  setSuggestions([]);
+                }}
+                className="w-full px-4 py-2.5 text-left text-sm text-surface-300 hover:bg-surface-700 transition-colors"
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+      </form>
+
+      {/* Quick suggestions (hero variant) */}
+      {isHero && (
+        <div className="flex flex-wrap gap-2 mt-4 justify-center">
+          {[
+            'sunset at the beach',
+            'photos from 2023',
+            'videos of my child',
+            'travel memories',
+            'dog running in snow',
+          ].map((suggestion) => (
+            <button
+              key={suggestion}
+              onClick={() => {
+                setQuery(suggestion);
+                performSearch(suggestion);
+              }}
+              className="px-3 py-1.5 bg-surface-800/60 hover:bg-surface-700 text-surface-300 text-xs rounded-full border border-surface-700 transition-colors"
+            >
+              {suggestion}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default SearchBar;

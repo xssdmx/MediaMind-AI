@@ -1,0 +1,159 @@
+import React from 'react';
+import { Play, Heart, ExternalLink, Clock } from 'lucide-react';
+import { MediaAsset } from '../types';
+import { isFavorite } from '../api';
+import clsx from 'clsx';
+
+interface MediaCardProps {
+  asset: MediaAsset;
+  onClick?: () => void;
+  compact?: boolean;
+}
+
+const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }) => {
+  const [favorite, setFavorite] = React.useState(false);
+
+  React.useEffect(() => {
+    if (asset.id) {
+      isFavorite(asset.id).then(setFavorite).catch(() => {});
+    }
+  }, [asset.id]);
+
+  const isVideo = asset.media_type === 'video';
+  const aspectRatio = asset.width && asset.height ? asset.width / asset.height : 16 / 9;
+
+  // Generate gradient placeholder color based on asset ID/hash
+  const placeholderColor = getPlaceholderColor(asset);
+
+  return (
+    <div
+      onClick={onClick}
+      className="media-card relative rounded-lg overflow-hidden bg-surface-800 cursor-pointer group"
+      style={{ aspectRatio: compact ? 'auto' : aspectRatio }}
+    >
+      {/* Thumbnail or placeholder */}
+      {asset.thumbnail_path ? (
+        <img
+          src={`file://${asset.thumbnail_path}`}
+          alt={asset.filename}
+          className="w-full h-full object-cover"
+          loading="lazy"
+          onError={(e) => {
+            (e.target as HTMLImageElement).style.display = 'none';
+          }}
+        />
+      ) : (
+        <div
+          className="w-full h-full flex items-center justify-center"
+          style={{ background: placeholderColor }}
+        >
+          {isVideo ? (
+            <div className="w-12 h-12 rounded-full bg-black/40 flex items-center justify-center backdrop-blur-sm">
+              <Play className="w-6 h-6 text-white ml-1" />
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {/* Video indicator overlay */}
+      {isVideo && (
+        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+      )}
+
+      {/* Video play button */}
+      {isVideo && (
+        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="w-12 h-12 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center">
+            <Play className="w-6 h-6 text-white ml-1" />
+          </div>
+        </div>
+      )}
+
+      {/* Duration badge for videos */}
+      {isVideo && asset.duration_ms && (
+        <div className="absolute bottom-2 right-2 bg-black/70 text-white text-xs px-2 py-0.5 rounded backdrop-blur-sm flex items-center gap-1">
+          <Clock className="w-3 h-3" />
+          {formatDuration(asset.duration_ms)}
+        </div>
+      )}
+
+      {/* Favorite button */}
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          setFavorite(!favorite);
+        }}
+        className="absolute top-2 right-2 p-1.5 rounded-full bg-black/40 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all hover:bg-black/60"
+      >
+        <Heart
+          className={clsx(
+            'w-4 h-4 transition-colors',
+            favorite
+              ? 'fill-red-500 text-red-500 opacity-100'
+              : 'text-white',
+          )}
+        />
+      </button>
+
+      {/* File indicator */}
+      <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/40 backdrop-blur-sm text-xs text-white/80 uppercase tracking-wide">
+        {asset.media_type === 'video' ? 'Video' : 'Photo'}
+      </div>
+
+      {/* Bottom info bar */}
+      {!compact && (
+        <div className="absolute bottom-0 left-0 right-0 p-2 bg-gradient-to-t from-black/80 to-transparent">
+          <p className="text-xs text-white/90 truncate">{asset.filename}</p>
+          <p className="text-xs text-white/60">
+            {asset.captured_at
+              ? formatDate(asset.captured_at)
+              : asset.modified_at
+                ? formatDate(asset.modified_at)
+                : 'Unknown date'}
+          </p>
+        </div>
+      )}
+
+      {/* Offline indicator */}
+      {asset.status === 'offline' && (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-black/70 text-white text-xs px-3 py-1.5 rounded-lg backdrop-blur-sm flex items-center gap-1.5">
+          <ExternalLink className="w-3.5 h-3.5" />
+          Offline
+        </div>
+      )}
+    </div>
+  );
+};
+
+function formatDuration(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatDate(timestamp: number): string {
+  try {
+    const date = new Date(timestamp * 1000);
+    return date.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function getPlaceholderColor(asset: MediaAsset): string {
+  const hash = asset.id ?? asset.filename.length * 13;
+  const hue = (hash * 37) % 360;
+  return `linear-gradient(135deg, hsl(${hue}, 40%, 20%), hsl(${(hue + 60) % 360}, 40%, 15%))`;
+}
+
+export default MediaCard;
