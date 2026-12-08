@@ -1,0 +1,383 @@
+<p align="center">
+  <img src="src-tauri/icons/icon.png" alt="MediaMind AI" width="80" />
+</p>
+
+# MediaMind AI
+
+> Local-first AI Media Search & Management
+> 本地优先的 AI 图片/视频搜索与管理桌面软件
+
+[![Tauri](https://img.shields.io/badge/Tauri-2.12-blue)](https://tauri.app/)
+[![React](https://img.shields.io/badge/React-19-cyan)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://www.typescriptlang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.92-orange)](https://www.rust-lang.org/)
+[![SQLite](https://img.shields.io/badge/SQLite-FTS5-green)](https://www.sqlite.org/)
+[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+
+## 一句话定位
+
+**在你所有硬盘里，用自然语言找到任何一张照片或视频。**
+
+> "找我 2023 年在海滩看日落的照片"
+> "帮我放孩子在草地上跑的视频"
+
+MediaMind AI 是一款完全本地运行的桌面应用。你的素材、元数据和 AI 索引 **永远不会上传到任何服务器**。
+
+---
+
+## ✨ 核心特性
+
+### 🔍 AI 搜索
+- **自然语言搜索**: 用一句话描述你想找的内容
+- **混合检索**: 向量相似度 + 元数据过滤 + FTS5 全文搜索
+- **日期/类型/来源过滤**: `2023 beach photo` / `videos from my trip`
+- **More-like-this**: 找相似照片/视频
+
+### 💾 多硬盘管理
+- 加一块硬盘就能搜一块硬盘
+- 拔掉的硬盘自动标记 offline，重新插入恢复
+- 硬盘 ID 稳定识别，不丢失索引
+
+### 🏗️ 零侵入索引
+- **原始文件永不移动、永不复制、永不删除**
+- 只存 SQLite 索引 + 缩略图
+- 支持 100,000+ 图片 / 10,000+ 视频
+- 增量扫描：只处理新文件
+
+### 📸 元数据 & 去重
+- EXIF: 相机型号/ISO/光圈/快门/焦距/GPS
+- 感知哈希: 精确去重 (SHA-256) + 相似图 (pHash/dHash)
+- 视频: ffprobe 分辨率/时长/帧率/编码
+- 关键帧提取: 视频自动抽帧用于语义搜索
+
+### 🎯 界面
+- **时间轴**: 按日期瀑布流浏览
+- **收藏 & 集合**: 打星 / 自建素材集合
+- **重复检测**: 一键清理重复文件
+- **批量导出**: 复制选中素材到目标目录
+
+### 🛡️ 隐私优先
+- **100% 本地运行** — 无云端依赖
+- **AI 模型本地推理** — ONNX Runtime 跑在你的机器上
+- **纯开源栈** — Tauri/Rust/SQLite，不藏黑盒
+
+---
+
+## 🧱 技术架构
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                   Frontend (React 19)                   │
+│  ┌───────────┐ ┌──────────┐ ┌────────────────────┐    │
+│  │ Zustand   │ │ Router   │ │ 7 Pages + 13 Cmp    │    │
+│  │ Stores    │ │ v7       │ │ (Tailwind + Lucide)│    │
+│  └───────────┘ └──────────┘ └────────────────────┘    │
+│            Tauri IPC (invoke)           Window Events  │
+├─────────────────────────────────────────────────────────┤
+│                Backend (Rust / Tauri 2)                 │
+│  ┌───────────────────────────────────────────────────┐ │
+│  │                   Commands (30+)                    │ │
+│  │ sources / assets / search / tasks / collections    │ │
+│  └─────────────┬─────────────────────────────────────┘ │
+│                │                                        │
+│  ┌─────────────▼────┐  ┌──────────────┐  ┌───────────┐ │
+│  │    HybridSearch  │  │  TaskEngine  │  │  Scanner  │ │
+│  │  vec+fts+meta+   │  │ queue+worker │  │ walkdir+  │ │
+│  │  recency+quality │  │ progress+pause│  │ increment │ │
+│  └─────────────┬────┘  └──────┬───────┘  └─────┬─────┘ │
+│                │              │                  │       │
+│  ┌─────────────▼──────────────▼──────────────────▼─────┐│
+│  │                 ai / metadata / thumbnail            ││
+│  │  CLIP ONNX Runtime (image + text)                   ││
+│  │  EXIF / pHash / dHash / FFmpeg keyframe             ││
+│  └────────────────────────┬───────────────────────────┘│
+│                           │                             │
+│  ┌────────────────────────▼───────────────────────────┐│
+│  │           SQLite (WAL + FTS5 + index)               ││
+│  │  media_source / media_asset / media_frame          ││
+│  │  media_embedding / media_transcript / media_task    ││
+│  │  collection / favorite / tag                        ││
+│  └────────────────────────────────────────────────────┘│
+└─────────────────────────────────────────────────────────┘
+```
+
+### 技术栈
+
+| 层 | 技术 | 说明 |
+|---|---|---|
+| 前端框架 | React 19 + Vite 8 | SPA + Hot Module Reload |
+| UI | Tailwind CSS 3 | 深色主题 + 响应式网格 |
+| 图标 | lucide-react | 现代线框风格 |
+| 状态管理 | Zustand 5 | 零 boilerplate |
+| 路由 | react-router-dom v7 | 7 个页面 |
+| Rust 框架 | Tauri 2.12 | 单二进制 / 体积 < 20MB |
+| 异步 | Tokio | 任务引擎 + 文件扫描 |
+| 数据库 | SQLite + rusqlite | WAL + 事务 + FTS5 |
+| 图片处理 | image 0.25 + exif 0.5 | EXIF + resize + pHash |
+| AI 推理 | ONNX Runtime (预留) | CLIP ViT-B/32 |
+| 视频 | FFmpeg (CLI sidecar) | 关键帧抽取 |
+
+---
+
+## 📂 目录结构
+
+```
+MediaMind-AI/
+├── src-tauri/                   # Rust 后端
+│   ├── src/
+│   │   ├── lib.rs               # Tauri 入口 + AppState + invoke_handler
+│   │   ├── main.rs              # main 二进制入口
+│   │   ├── error.rs             # MediaMindError 统一错误
+│   │   ├── db/                  # SQLite 层
+│   │   │   ├── schema.rs        # 建表 SQL (8+ 表)
+│   │   │   ├── models.rs        # 类型定义
+│   │   │   ├── database.rs      # 连接/事务/备份
+│   │   │   └── repository.rs    # Repository 数据访问
+│   │   ├── scanner/             # 文件扫描
+│   │   ├── metadata/            # EXIF + 感知哈希
+│   │   ├── thumbnail/           # 缩略图生成
+│   │   ├── fs/                  # 多硬盘卷管理
+│   │   ├── ai/                  # CLIP embedding
+│   │   ├── search/              # 混合搜索引擎
+│   │   ├── task/                # 后台任务队列
+│   │   └── commands/            # Tauri IPC (30+)
+│   ├── Cargo.toml
+│   ├── tauri.conf.json
+│   └── capabilities/default.json
+│
+├── src/                         # React 前端
+│   ├── App.tsx                  # 主路由 + 7 页面
+│   ├── api/index.ts             # 30+ Tauri invoke 封装
+│   ├── stores/index.ts          # Zustand 状态 (5 个 store)
+│   ├── types/index.ts           # TypeScript 类型
+│   ├── components/              # 13 UI 组件
+│   ├── hooks/                   # 自定义 hooks
+│   └── main.tsx
+│
+├── public/                      # 静态资源
+├── LICENSE                      # MIT
+└── README.md
+```
+
+---
+
+## 🚀 快速开始
+
+### 前置条件
+
+| 项目 | 最低版本 | 安装方式 |
+|---|---|---|
+| Node.js | ≥ 18 | [nodejs.org](https://nodejs.org/) |
+| npm | ≥ 9 | 随 Node.js |
+| Rust | ≥ 1.77 | [rustup.rs](https://rustup.rs/) |
+| FFmpeg | 可选（视频支持） | 见下方 |
+
+**Linux (Debian/Ubuntu)** — Tauri 必需:
+```bash
+sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
+```
+
+**macOS**: 自动安装 WebKit，只需 Xcode Tools
+```bash
+xcode-select --install
+```
+
+**Windows**: WebView2 Runtime (Win11 已预装，Win10 需手动安装)
+
+### 安装
+
+```bash
+# 1. Clone
+git clone https://github.com/xssdmx/MediaMind-AI.git
+cd MediaMind-AI
+
+# 2. 安装前端依赖
+npm install
+
+# 3. 开发模式 (同时启动前端 + 后端)
+npm run tauri:dev
+
+# 4. 生产构建
+npm run tauri:build
+```
+
+### 启用视频支持 (可选)
+
+```bash
+# macOS
+brew install ffmpeg
+
+# Ubuntu/Debian
+sudo apt-get install ffmpeg
+
+# Windows (winget)
+winget install Gyan.FFmpeg
+```
+
+### 启用 AI 搜索 (可选)
+
+AI 模型需要单独下载放到 `~/.local/share/MediaMind-AI/models/`:
+
+```bash
+# 创建目录
+mkdir -p ~/.local/share/MediaMind-AI/models
+
+# 下载 OpenCLIP ViT-B/32 ONNX 转换版本
+# (待发布：我们会提供转换好的 .onnx 文件下载链接)
+# - clip_vit_b32_image.onnx  (~330MB)
+# - clip_vit_b32_text.onnx   (~260MB)
+```
+
+没有模型时，应用正常运行，只是语义搜索不可用。搜索会退化为全文 + 元数据匹配。
+
+---
+
+## 📦 数据库 schema 概览
+
+```
+media_source ──┬── media_asset ──┬── media_embedding
+                │                 ├── media_frame ── media_embedding
+                │                 ├── media_transcript
+                │                 └── media_asset_tag ── tag
+                │
+                ├── collection ── collection_item ── asset_id
+                └── favorite ── asset_id
+
+media_task ─── (后台队列: scan/thumbnail/embedding/frame_extraction)
+asset_fts ─── FTS5 全文 (filename + relative_path)
+app_config ── key-value
+schema_migration ── 版本追踪
+```
+
+**默认路径**: `~/.local/share/MediaMind-AI/mediamind.db`
+**WAL 模式**: 支持多线程读写，断电安全
+
+---
+
+## 🎯 搜索算法 (混合检索)
+
+```
+最终得分 = 0.65 × 语义相似度 (CLIP cosine)
+        + 0.15 × 全文匹配 (BM25 rank)
+        + 0.10 × 元数据匹配 (关键词/扩展名)
+        + 0.05 × 质量分 (分辨率 megapixels sigmoid)
+        + 0.05 × 新旧分 (5 年指数衰减)
+```
+
+**Filter 解析**:
+- `2023` → 自动添加 YEAR(2023) filter
+- `video` / `photos` → MEDIA_TYPE filter
+- `before: 2024-01-01` → 范围 filter
+- `after: 2022` → 范围 filter
+
+---
+
+## 📊 性能指标 (目标)
+
+| 指标 | 目标 |
+|---|---|
+| 支持资产数 | 100,000+ 图片 / 10,000+ 视频 |
+| 索引方式 | 不复制原始文件 |
+| 搜索 P95 | < 2s |
+| Top-10 命中率 | ≥ 80% (模型就绪后) |
+| 增量扫描 | 只处理修改时间变化的文件 |
+| 应用体积 | < 20MB (Tauri release) |
+| 内存占用 | < 200MB 空闲 |
+
+---
+
+## 🗺️ 开发路线图
+
+```
+v0.1.0 ✅ MVP (当前)
+├── 基础 UI + 7 页面
+├── SQLite + FTS5
+├── 文件扫描 + 增量检测
+├── 缩略图 + EXIF
+├── Repository 数据访问层
+├── 30+ Tauri commands
+└── 混合搜索引擎 (接口就绪)
+
+v0.2.0 🚧 AI 索引
+├── OpenCLIP ViT-B/32 模型集成 (ONNX Runtime)
+├── 图片 embedding 生成
+├── 视频关键帧 + 每帧 embedding
+├── 向量数据库 (sqlite-vec 或自建 FAISS-Lite)
+└── more-like-this 相似推荐
+
+v0.3.0 🔍 增强搜索
+├── 文本分词优化 (Jieba 中英文混合)
+├── Re-ranking 模型 (Reranker Tiny)
+├── 时间/地理/相机维度聚合视图
+└── 搜索历史 + 收藏查询
+
+v0.4.0 🎨 生产力
+├── 人脸识别 (商业许可模型)
+├── OCR 文字识别 (PaddleOCR)
+├── 语音转文字 (Whisper / FunASR)
+├── 场景分类 (food/sunset/indoor...)
+└── 智能相册自动分组
+
+v0.5.0 ☁️ 跨设备
+├── 可选 iCloud / S3 同步 (加密)
+├── 远程预览 (局域网)
+└── 轻量 Web UI
+```
+
+---
+
+## 🤝 贡献
+
+欢迎 Issue / PR / 讨论方向。
+
+### Git 提交规范
+
+本仓库按功能模块分步提交 (atomic commits)，每个 commit 覆盖一个可独立理解的功能单元：
+
+```
+d368090 chore: 项目骨架初始化
+7d577be feat(db): SQLite 数据库层 (FTS5 + Repository 模式)
+79ba17c feat(core): 文件扫描 + 元数据提取 + 缩略图生成 + 多硬盘支持
+bc19368 feat(ai): CLIP 模型管理 + 混合搜索引擎 + 后台任务队列
+22d59fd feat(commands): Tauri lib.rs + 30+ IPC commands 暴露前端 API
+e9e2eab feat(ui): React 19 + Tailwind 前端 UI (7 个页面 + 13 个组件)
+```
+
+---
+
+## 🔒 隐私 & 安全
+
+- **无任何网络请求**: 核心功能不连外网
+- **数据库本地**: `~/.local/share/MediaMind-AI/`
+- **原始文件不变**: 只读扫描，永不移动/复制/删除
+- **AI 推理本地**: ONNX Runtime 跑在你的 CPU
+- **透明可审计**: 全开源代码
+
+如果未来加入可选同步功能 (v0.5)，会采用 **端到端加密 + 用户密钥**，密钥永远不上传。
+
+---
+
+## 📄 License
+
+[MIT](LICENSE)
+
+```
+Copyright (c) 2025 MediaMind AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+```
+
+---
+
+Made with ❤️ — **Find anything in your media library.**
