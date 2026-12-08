@@ -1,7 +1,7 @@
 import React from 'react';
 import { Play, Heart, ExternalLink, Clock } from 'lucide-react';
 import { MediaAsset } from '../types';
-import { isFavorite, fileUrl } from '../api';
+import { isFavorite, fileUrl, getAssetPath } from '../api';
 import clsx from 'clsx';
 
 interface MediaCardProps {
@@ -12,6 +12,7 @@ interface MediaCardProps {
 
 const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }) => {
   const [favorite, setFavorite] = React.useState(false);
+  const [originalPath, setOriginalPath] = React.useState('');
 
   React.useEffect(() => {
     if (asset.id) {
@@ -20,6 +21,16 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }
   }, [asset.id]);
 
   const isVideo = asset.media_type === 'video';
+
+  // Scans do not generate thumbnails yet. Fall back to the original image so
+  // photos are still visible instead of rendering an empty placeholder.
+  React.useEffect(() => {
+    if (!asset.thumbnail_path && !isVideo && asset.id) {
+      getAssetPath(asset.id).then(setOriginalPath).catch(() => {});
+    }
+  }, [asset.id, asset.thumbnail_path, isVideo]);
+
+  const previewPath = asset.thumbnail_path || originalPath;
   const aspectRatio = asset.width && asset.height ? asset.width / asset.height : 16 / 9;
 
   // Generate gradient placeholder color based on asset ID/hash
@@ -32,9 +43,9 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }
       style={{ aspectRatio: compact ? 'auto' : aspectRatio }}
     >
       {/* Thumbnail or placeholder */}
-      {asset.thumbnail_path ? (
+      {previewPath ? (
         <img
-          src={fileUrl(asset.thumbnail_path)}
+          src={fileUrl(previewPath)}
           alt={asset.filename}
           className="w-full h-full object-cover"
           loading="lazy"

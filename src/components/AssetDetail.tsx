@@ -34,6 +34,8 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source }) => {
   };
 
   const isVideo = asset.media_type === 'video';
+  // Use a thumbnail when available, otherwise preview the original file.
+  const previewPath = isVideo ? filePath : asset.thumbnail_path || filePath;
 
   return (
     <div className="fixed inset-0 z-50 flex">
@@ -67,12 +69,20 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source }) => {
 
         {/* Preview area */}
         <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
-          {asset.thumbnail_path ? (
-            <img
-              src={fileUrl(asset.thumbnail_path)}
-              alt={asset.filename}
-              className="max-w-full max-h-full object-contain"
-            />
+          {previewPath ? (
+            isVideo ? (
+              <video
+                src={fileUrl(previewPath)}
+                controls
+                className="max-w-full max-h-full object-contain"
+              />
+            ) : (
+              <img
+                src={fileUrl(previewPath)}
+                alt={asset.filename}
+                className="max-w-full max-h-full object-contain"
+              />
+            )
           ) : (
             <div
               className="w-full h-full flex items-center justify-center"

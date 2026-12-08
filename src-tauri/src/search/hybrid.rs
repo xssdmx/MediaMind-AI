@@ -90,8 +90,6 @@ impl HybridSearchEngine {
 
         for asset in &candidates {
             let mut semantic_score = 0.0f64;
-            let mut text_score = 0.0f64;
-            let mut metadata_score = 0.0f64;
 
             // Semantic scoring
             if let Some(text_emb) = &text_embedding {
@@ -110,12 +108,12 @@ impl HybridSearchEngine {
                 }
             }
 
-            // Full-text score (BM25 rank inverted)
-            let fts_score = self.compute_fts_score(&query.text, asset);
-            text_score = fts_score;
+            // Keyword score from filename/path. This works immediately after a
+            // scan and does not depend on the optional FTS index being rebuilt.
+            let text_score = self.compute_metadata_score(asset, &parsed);
 
             // Metadata score
-            metadata_score = self.compute_metadata_score(asset, &parsed);
+            let metadata_score = text_score;
 
             // Recency score (newer = higher, but decays over 5 years)
             let recency_score = self.compute_recency_score(asset);
@@ -240,6 +238,23 @@ impl HybridSearchEngine {
             }
         }
 
+        // Match keywords against the filename or relative path. Without this,
+        // every query returned the same most-recent assets even when nothing
+        // matched. Any keyword may match; scoring below ranks the best ones.
+        if !parsed.keywords.is_empty() {
+            sql.push_str(" AND (");
+            for (index, keyword) in parsed.keywords.iter().enumerate() {
+                if index > 0 {
+                    sql.push_str(" OR ");
+                }
+                sql.push_str("(LOWER(filename) LIKE ? OR LOWER(relative_path) LIKE ?)");
+                let pattern = format!("%{}%", like_keyword(keyword));
+                params.push(Box::new(pattern.clone()));
+                params.push(Box::new(pattern));
+            }
+            sql.push_str(")");
+        }
+
         // Limit initial candidate pool
         let limit = 5000; // Initial candidate limit for reranking
         sql.push_str(" ORDER BY COALESCE(captured_at, modified_at) DESC LIMIT ?");
@@ -281,20 +296,6 @@ impl HybridSearchEngine {
         // This would use the EmbeddingGenerator when models are available
         // For now, return None - semantic search requires model setup
         None
-    }
-
-    /// Compute FTS5 full-text search score
-    fn compute_fts_score(&self, query: &str, asset: &MediaAsset) -> f64 {
-        let fts_repo = FullTextRepository::new(&self.db);
-        if let Ok(results) = fts_repo.search(query, 100) {
-            for r in results {
-                if r.asset_id == asset.id.unwrap_or(0) {
-                    // Invert rank to score
-                    return 1.0 / (r.rank + 1.0);
-                }
-            }
-        }
-        0.0
     }
 
     /// Compute metadata matching score
@@ -361,6 +362,16 @@ impl HybridSearchEngine {
 
         Ok(suggestions)
     }
+}
+
+/// Normalize a user keyword for a parameterized LIKE expression. Percent and
+/// underscore are removed so user input cannot act as a SQL wildcard.
+fn like_keyword(keyword: &str) -> String {
+    keyword
+        .to_lowercase()
+        .chars()
+        .filter(|c| *c != '%' && *c != '_')
+        .collect()
 }
 
 /// Parse search query into components

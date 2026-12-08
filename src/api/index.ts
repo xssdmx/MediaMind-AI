@@ -1,5 +1,5 @@
 // API Layer for Tauri IPC Commands
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   MediaSourceInfo,
@@ -17,24 +17,16 @@ import {
 } from '../types';
 
 /**
- * Convert a filesystem path into a valid `file://` URL for the webview.
+ * Convert a native filesystem path into a URL the Tauri webview can load.
  *
- * On Windows, native paths use backslashes (e.g. `C:\Users\me\a.webp`).
- * Concatenating such a path with the `file://` scheme — or mixing backslashes
- * with forward-slash roots — yields an invalid URL that the webview refuses to
- * load, so thumbnails/previews render blank. Normalizing separators to `/`
- * (and adding the extra leading slash for drive-letter paths) makes the URL
- * loadable across platforms.
+ * `file://` URLs are blocked by Tauri v2's webview security model. The asset
+ * protocol (enabled in tauri.conf.json) serves local files through
+ * `asset://localhost` / `http://asset.localhost`, and convertFileSrc handles
+ * Windows backslashes and drive letters correctly.
  */
 export function fileUrl(path: string | null | undefined): string {
   if (!path) return '';
-  if (path.startsWith('file://')) return path;
-  const normalized = path.replace(/\\/g, '/');
-  // Windows drive-letter paths (e.g. C:/...) need a triple-slash file URL.
-  if (/^[a-zA-Z]:/.test(normalized)) {
-    return `file:///${normalized}`;
-  }
-  return `file://${normalized}`;
+  return convertFileSrc(path);
 }
 
 // Source Management

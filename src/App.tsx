@@ -14,6 +14,7 @@ import {
   getStats,
   getTimeline,
   getAsset,
+  getAssetPath,
   getAssetsByIds,
   getFavorites,
   listCollections,
@@ -105,6 +106,9 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 const AllMediaPage: React.FC = () => {
   const { assets, setAssets, loading, setLoading, filter } = useAssetsStore();
   const { openAssetDetail } = useUIStore();
+  const { query, results } = useSearchStore();
+  const isSearching = query.trim().length > 0;
+  const displayedAssets = isSearching ? (results as MediaAsset[]) : assets;
 
   useEffect(() => {
     const load = async () => {
@@ -125,11 +129,18 @@ const AllMediaPage: React.FC = () => {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-semibold text-white">All Media</h1>
-          <p className="text-surface-500 text-sm">{assets.length} items loaded</p>
+          <p className="text-surface-500 text-sm">
+            {isSearching ? `${displayedAssets.length} search results` : `${assets.length} items loaded`}
+          </p>
         </div>
         <SearchBar />
       </div>
-      <MediaGrid assets={assets} loading={loading} onAssetClick={(a) => a.id && openAssetDetail(a.id)} />
+      <MediaGrid
+        assets={displayedAssets}
+        loading={loading}
+        onAssetClick={(a) => a.id && openAssetDetail(a.id)}
+        emptyMessage={isSearching ? 'No media matches your search.' : undefined}
+      />
     </div>
   );
 };
@@ -260,18 +271,26 @@ const TimelinePage: React.FC = () => {
 
 const TimelineThumb: React.FC<{ assetId: number; onClick: () => void }> = ({ assetId, onClick }) => {
   const [asset, setAsset] = useState<MediaAsset | null>(null);
+  const [originalPath, setOriginalPath] = useState('');
   useEffect(() => {
     getAsset(assetId).then(setAsset).catch(() => {});
   }, [assetId]);
+  useEffect(() => {
+    if (asset && !asset.thumbnail_path && asset.media_type === 'photo') {
+      getAssetPath(assetId).then(setOriginalPath).catch(() => {});
+    }
+  }, [asset, assetId]);
 
   if (!asset) {
     return <div className="aspect-square rounded-lg shimmer" />;
   }
 
+  const previewPath = asset.thumbnail_path || originalPath;
+
   return (
     <div onClick={onClick} className="aspect-square rounded-lg overflow-hidden bg-surface-800 cursor-pointer hover:ring-2 hover:ring-primary-500 transition-all">
-      {asset.thumbnail_path ? (
-        <img src={fileUrl(asset.thumbnail_path)} alt="" className="w-full h-full object-cover" />
+      {previewPath ? (
+        <img src={fileUrl(previewPath)} alt="" className="w-full h-full object-cover" />
       ) : null}
     </div>
   );

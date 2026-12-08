@@ -54,7 +54,7 @@ pub async fn search(
         results,
         total,
         query: text,
-        used_semantic: true, // Always try semantic if available
+        used_semantic: false, // No local text embedding model is configured yet
     })
 }
 
