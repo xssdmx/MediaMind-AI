@@ -24,8 +24,7 @@ pub fn get_volume_id(path: &Path) -> Option<String> {
     #[cfg(target_os = "windows")]
     {
         // Get volume serial number from path
-        use std::os::windows::ffi::OsStrExt;
-        let path_utf16: Vec<u16> = path
+        let path_id: String = path
             .components()
             .next()
             .and_then(|c| c.as_os_str().to_str())
@@ -35,7 +34,7 @@ pub fn get_volume_id(path: &Path) -> Option<String> {
             })
             .unwrap_or_default();
 
-        Some(path_utf16)
+        Some(path_id)
     }
 
     #[cfg(target_os = "macos")]
