@@ -6,6 +6,11 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# Allow creating GitHub Releases with default GITHUB_TOKEN
+permissions:
+  contents: write
+  actions: read
+
 env:
   NODE_VERSION: '20'
 
