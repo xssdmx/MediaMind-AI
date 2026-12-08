@@ -15,11 +15,26 @@ use tokio::sync::RwLock;
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type")]
 pub enum TaskEvent {
-    Started { task_type: String },
-    Progress { task_type: String, progress: f64, current: Option<String> },
-    Completed { task_type: String, asset_id: Option<i64> },
-    Failed { task_type: String, asset_id: Option<i64>, error: String },
-    IndexState { progress: IndexProgress },
+    Started {
+        task_type: String,
+    },
+    Progress {
+        task_type: String,
+        progress: f64,
+        current: Option<String>,
+    },
+    Completed {
+        task_type: String,
+        asset_id: Option<i64>,
+    },
+    Failed {
+        task_type: String,
+        asset_id: Option<i64>,
+        error: String,
+    },
+    IndexState {
+        progress: IndexProgress,
+    },
 }
 
 /// Background task engine
@@ -70,6 +85,12 @@ impl TaskEngine {
             state.is_running = true;
         }
 
+        // Recover any work left `running` by a previous crash/shutdown so it is
+        // picked up again instead of being stranded.
+        if let Err(e) = TaskRepository::new(&self.db).reset_running() {
+            tracing::warn!("Failed to reset running tasks: {}", e);
+        }
+
         let db = self.db.clone();
         let state = self.state.clone();
         let event_tx = self.event_tx.clone();
@@ -116,7 +137,10 @@ impl TaskEngine {
         self.state.read().await.is_running
     }
 
-    /// Queue tasks for all unindexed assets
+    /// Queue tasks for all unindexed assets.
+    ///
+    /// Skips assets that already have a pending/running task of the same type so
+    /// repeated "start indexing" does not create duplicates.
     pub fn queue_indexing(&self) -> Result<i64, MediaMindError> {
         let asset_repo = crate::db::repository::MediaAssetRepository::new(&self.db);
         let task_repo = TaskRepository::new(&self.db);
@@ -125,18 +149,30 @@ impl TaskEngine {
         let mut queued = 0i64;
 
         for asset in &unindexed {
-            // Queue thumbnail task
-            let _ = task_repo.create("thumbnail", asset.id, Some(&asset.source_id));
+            let Some(asset_id) = asset.id else { continue };
 
-            // Queue embedding task for photos
-            if asset.media_type == "photo" {
-                let _ = task_repo.create("embedding", asset.id, Some(&asset.source_id));
+            // Queue thumbnail task
+            if !task_repo.active_exists(asset_id, "thumbnail")? {
+                let _ = task_repo.create("thumbnail", Some(asset_id), Some(&asset.source_id));
             }
 
-            // Queue frame extraction for videos
+            // Queue embedding task for photos
+            if asset.media_type == "photo" && !task_repo.active_exists(asset_id, "embedding")? {
+                let _ = task_repo.create("embedding", Some(asset_id), Some(&asset.source_id));
+            }
+
+            // Queue frame extraction + embedding for videos
             if asset.media_type == "video" {
-                let _ = task_repo.create("frame_extraction", asset.id, Some(&asset.source_id));
-                let _ = task_repo.create("embedding", asset.id, Some(&asset.source_id));
+                if !task_repo.active_exists(asset_id, "frame_extraction")? {
+                    let _ = task_repo.create(
+                        "frame_extraction",
+                        Some(asset_id),
+                        Some(&asset.source_id),
+                    );
+                }
+                if !task_repo.active_exists(asset_id, "embedding")? {
+                    let _ = task_repo.create("embedding", Some(asset_id), Some(&asset.source_id));
+                }
             }
 
             queued += 1;
@@ -146,7 +182,7 @@ impl TaskEngine {
     }
 
     /// Get current index progress
-    pub fn index_progress(&self) -> Result<IndexProgress, MediaMindError> {
+    pub async fn index_progress(&self) -> Result<IndexProgress, MediaMindError> {
         let asset_repo = crate::db::repository::MediaAssetRepository::new(&self.db);
         let total = asset_repo.count(None)?;
         let pending = asset_repo.count_unindexed()?;
@@ -158,14 +194,16 @@ impl TaskEngine {
             0.0
         };
 
+        let state = self.state.read().await;
+
         Ok(IndexProgress {
             total_assets: total,
             indexed_assets: indexed,
             pending_assets: pending,
-            current_task: None,
+            current_task: state.current_task.as_ref().map(|t| t.task_type.clone()),
             current_file: None,
             percentage: pct,
-            is_running: true, // Would check actual state in full impl
+            is_running: state.is_running,
         })
     }
 
@@ -247,16 +285,16 @@ impl TaskEngine {
 
     /// Process thumbnail task
     async fn process_thumbnail(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
-        let asset_id = task.asset_id.ok_or_else(|| {
-            MediaMindError::Task("No asset_id for thumbnail task".to_string())
-        })?;
+        let asset_id = task
+            .asset_id
+            .ok_or_else(|| MediaMindError::Task("No asset_id for thumbnail task".to_string()))?;
 
         let asset_repo = crate::db::repository::MediaAssetRepository::new(db);
         let source_repo = crate::db::repository::MediaSourceRepository::new(db);
 
-        let asset = asset_repo.get(asset_id)?.ok_or_else(|| {
-            MediaMindError::NotFound(format!("Asset {} not found", asset_id))
-        })?;
+        let asset = asset_repo
+            .get(asset_id)?
+            .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
 
         let source = source_repo.get(&asset.source_id)?.ok_or_else(|| {
             MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
@@ -266,7 +304,10 @@ impl TaskEngine {
 
         let path = std::path::Path::new(&full_path);
         if !path.exists() {
-            return Err(MediaMindError::Task(format!("File not found: {}", full_path)));
+            return Err(MediaMindError::Task(format!(
+                "File not found: {}",
+                full_path
+            )));
         }
 
         let thumb_config = crate::thumbnail::thumbnail::ThumbnailConfig::default();
@@ -288,9 +329,9 @@ impl TaskEngine {
 
     /// Process embedding task
     async fn process_embedding(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
-        let asset_id = task.asset_id.ok_or_else(|| {
-            MediaMindError::Task("No asset_id for embedding task".to_string())
-        })?;
+        let asset_id = task
+            .asset_id
+            .ok_or_else(|| MediaMindError::Task("No asset_id for embedding task".to_string()))?;
 
         // This requires the AI embedding model to be loaded
         // In a full implementation, this would:
@@ -300,19 +341,28 @@ impl TaskEngine {
 
         // For now, we'll mark it as completed to demonstrate the flow
         // Actual embedding generation requires model setup
-        tracing::info!("Embedding task for asset {} skipped (model not ready)", asset_id);
+        tracing::info!(
+            "Embedding task for asset {} skipped (model not ready)",
+            asset_id
+        );
 
         Ok(())
     }
 
     /// Process frame extraction task
-    async fn process_frame_extraction(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
+    async fn process_frame_extraction(
+        db: &Database,
+        task: &MediaTask,
+    ) -> Result<(), MediaMindError> {
         let asset_id = task.asset_id.ok_or_else(|| {
             MediaMindError::Task("No asset_id for frame extraction task".to_string())
         })?;
 
         // Similar to embedding - this requires ffmpeg to be available
-        tracing::info!("Frame extraction for asset {} skipped (ffmpeg check)", asset_id);
+        tracing::info!(
+            "Frame extraction for asset {} skipped (ffmpeg check)",
+            asset_id
+        );
 
         Ok(())
     }

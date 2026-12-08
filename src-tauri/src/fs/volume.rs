@@ -31,7 +31,10 @@ pub fn get_volume_id(path: &Path) -> Option<String> {
             .and_then(|c| c.as_os_str().to_str())
             .map(|s| {
                 let wide: Vec<u16> = std::ffi::OsString::from(s).encode_wide().collect();
-                format!("{:08X}", wide.iter().fold(0u32, |acc, &w| acc.wrapping_add(w as u32)))
+                format!(
+                    "{:08X}",
+                    wide.iter().fold(0u32, |acc, &w| acc.wrapping_add(w as u32))
+                )
             })
             .unwrap_or_default();
 
@@ -41,17 +44,13 @@ pub fn get_volume_id(path: &Path) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         // Use statfs to get device id
-        path.to_str().map(|s| {
-            format!("mac-volume-{}", s)
-        })
+        path.to_str().map(|s| format!("mac-volume-{}", s))
     }
 
     #[cfg(target_os = "linux")]
     {
         // Read /proc/mounts or use stat
-        path.to_str().map(|s| {
-            format!("linux-path-{}", s)
-        })
+        path.to_str().map(|s| format!("linux-path-{}", s))
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]

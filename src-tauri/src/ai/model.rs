@@ -120,9 +120,10 @@ impl ModelManager {
 
     /// Get the path to a model file
     pub fn model_path(&self, model_id: &str) -> Result<PathBuf, MediaMindError> {
-        let model = self.models.get(model_id).ok_or_else(|| {
-            MediaMindError::Inference(format!("Model not found: {}", model_id))
-        })?;
+        let model = self
+            .models
+            .get(model_id)
+            .ok_or_else(|| MediaMindError::Inference(format!("Model not found: {}", model_id)))?;
 
         let path = self.model_dir.join(&model.filename);
         if !path.exists() {

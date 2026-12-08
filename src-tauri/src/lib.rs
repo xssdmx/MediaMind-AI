@@ -40,6 +40,13 @@ pub struct AppState {
 impl AppState {
     pub fn new(db_path: &str, config_path: &str) -> Result<Self, MediaMindError> {
         let db = db::database::Database::new(db_path)?;
+
+        // Crash recovery: any task left `running` by a previous session goes
+        // back to `pending` so it can be resumed on the next start.
+        if let Err(e) = db::repository::TaskRepository::new(&db).reset_running() {
+            tracing::warn!("Failed to reset running tasks on startup: {}", e);
+        }
+
         let task_engine = task::engine::TaskEngine::new(db.clone());
 
         Ok(Self {
@@ -115,7 +122,6 @@ pub fn run() {
             commands::sources::scan_source,
             commands::sources::check_path,
             commands::sources::list_directory,
-
             // Asset management
             commands::assets::get_assets,
             commands::assets::get_asset,
@@ -127,18 +133,15 @@ pub fn run() {
             commands::assets::get_favorites,
             commands::assets::get_timeline,
             commands::assets::get_assets_by_ids,
-
             // Search
             commands::search::search,
             commands::search::suggest,
             commands::search::find_similar,
-
             // Tasks
             commands::tasks::start_indexing,
             commands::tasks::stop_indexing,
             commands::tasks::get_index_progress,
             commands::tasks::is_indexing,
-
             // Collections
             commands::collections::create_collection,
             commands::collections::list_collections,
@@ -147,7 +150,6 @@ pub fn run() {
             commands::collections::remove_from_collection,
             commands::collections::get_collection_items,
             commands::collections::export_assets,
-
             // System
             commands::system::get_stats,
             commands::system::get_app_data_dir,

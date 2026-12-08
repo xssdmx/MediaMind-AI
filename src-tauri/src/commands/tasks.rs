@@ -23,8 +23,10 @@ pub async fn stop_indexing(state: State<'_, Arc<AppState>>) -> Result<(), MediaM
 
 /// Get current indexing progress
 #[tauri::command]
-pub async fn get_index_progress(state: State<'_, Arc<AppState>>) -> Result<IndexProgress, MediaMindError> {
-    state.task_engine.index_progress()
+pub async fn get_index_progress(
+    state: State<'_, Arc<AppState>>,
+) -> Result<IndexProgress, MediaMindError> {
+    state.task_engine.index_progress().await
 }
 
 /// Check if indexing is currently running

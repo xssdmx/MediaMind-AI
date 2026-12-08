@@ -81,7 +81,8 @@ pub fn extract_image_metadata(path: &Path) -> Result<ImageMetadata, MediaMindErr
             }
 
             // Camera settings
-            if let Some(iso) = exif.get_field(exif::Tag::PhotographicSensitivity, exif::In::PRIMARY) {
+            if let Some(iso) = exif.get_field(exif::Tag::PhotographicSensitivity, exif::In::PRIMARY)
+            {
                 if let Some(val) = iso.value.get_uint(0) {
                     meta.iso = Some(val as i64);
                 }
@@ -147,7 +148,10 @@ fn parse_exif_rational(value: &exif::Value) -> Option<f64> {
     // Try float representation from value string
     let s = format!("{:?}", value);
     // Handle rational format like "Rational([33/10])"
-    if let Some(inner) = s.strip_prefix("Rational(").and_then(|s| s.strip_suffix(")")) {
+    if let Some(inner) = s
+        .strip_prefix("Rational(")
+        .and_then(|s| s.strip_suffix(")"))
+    {
         // inner looks like "0 + 33/10" or just "33/10"
         let cleaned: String = inner.chars().filter(|c| *c != ' ').collect();
         for part in cleaned.split('+') {
@@ -205,8 +209,10 @@ pub fn extract_video_metadata(path: &Path) -> Result<VideoMetadata, MediaMindErr
     // Try to use ffprobe via subprocess
     if let Ok(output) = std::process::Command::new("ffprobe")
         .args([
-            "-v", "quiet",
-            "-print_format", "json",
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
             "-show_format",
             "-show_streams",
             path.to_string_lossy().as_ref(),
@@ -214,8 +220,8 @@ pub fn extract_video_metadata(path: &Path) -> Result<VideoMetadata, MediaMindErr
         .output()
     {
         if output.status.success() {
-            let json: serde_json::Value = serde_json::from_slice(&output.stdout)
-                .unwrap_or_default();
+            let json: serde_json::Value =
+                serde_json::from_slice(&output.stdout).unwrap_or_default();
 
             // Duration from format
             if let Some(duration) = json.pointer("/format/duration") {
@@ -276,8 +282,8 @@ fn parse_fraction(s: &str) -> Option<f64> {
 /// Calculate perceptual hash (pHash) for similarity detection
 pub fn compute_perceptual_hash(path: &Path) -> Result<String, MediaMindError> {
     // Load and resize to 8x8 grayscale
-    let img = image::open(path)
-        .map_err(|e| MediaMindError::Image(format!("Failed to open: {}", e)))?;
+    let img =
+        image::open(path).map_err(|e| MediaMindError::Image(format!("Failed to open: {}", e)))?;
 
     let small = img.resize_exact(8, 8, image::imageops::FilterType::Lanczos3);
     let gray = small.to_luma8();
@@ -300,8 +306,8 @@ pub fn compute_perceptual_hash(path: &Path) -> Result<String, MediaMindError> {
 
 /// Calculate average hash (aHash) - simpler perceptual hash
 pub fn compute_average_hash(path: &Path) -> Result<String, MediaMindError> {
-    let img = image::open(path)
-        .map_err(|e| MediaMindError::Image(format!("Failed to open: {}", e)))?;
+    let img =
+        image::open(path).map_err(|e| MediaMindError::Image(format!("Failed to open: {}", e)))?;
 
     let small = img.resize_exact(8, 8, image::imageops::FilterType::Triangle);
     let gray = small.to_luma8();
@@ -320,8 +326,8 @@ pub fn compute_average_hash(path: &Path) -> Result<String, MediaMindError> {
 
 /// Calculate difference hash (dHash)
 pub fn compute_difference_hash(path: &Path) -> Result<String, MediaMindError> {
-    let img = image::open(path)
-        .map_err(|e| MediaMindError::Image(format!("Failed to open: {}", e)))?;
+    let img =
+        image::open(path).map_err(|e| MediaMindError::Image(format!("Failed to open: {}", e)))?;
 
     // Resize to 9x8 for dHash (one extra column for differences)
     let small = img.resize_exact(9, 8, image::imageops::FilterType::Triangle);

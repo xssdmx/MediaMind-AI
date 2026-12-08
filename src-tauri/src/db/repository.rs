@@ -36,8 +36,13 @@ impl<'a> MediaSourceRepository<'a> {
                 r#"UPDATE media_source SET root_path=?2, volume_id=?3, display_name=?4,
                    source_type=?5, status=?6, last_scan_at=?7 WHERE id=?1"#,
                 rusqlite::params![
-                    source.id, source.root_path, source.volume_id, source.display_name,
-                    source.source_type, source.status, source.last_scan_at
+                    source.id,
+                    source.root_path,
+                    source.volume_id,
+                    source.display_name,
+                    source.source_type,
+                    source.status,
+                    source.last_scan_at
                 ],
             )?;
             Ok(())
@@ -106,7 +111,10 @@ impl<'a> MediaSourceRepository<'a> {
 
     pub fn delete(&self, id: &str) -> Result<(), MediaMindError> {
         self.db.with_conn(|conn| {
-            conn.execute("DELETE FROM media_source WHERE id = ?1", rusqlite::params![id])?;
+            conn.execute(
+                "DELETE FROM media_source WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
             Ok(())
         })
     }
@@ -135,6 +143,83 @@ impl<'a> MediaSourceRepository<'a> {
     }
 }
 
+/// Repository for the AI model registry
+pub struct AiModelRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> AiModelRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    /// Insert or update a model record. Existing `created_at` is preserved.
+    pub fn upsert(&self, model: &AiModel) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"INSERT INTO ai_model
+                   (id, model_name, model_version, embedding_dim, preprocessing_version,
+                    model_path, checksum, status, created_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                   ON CONFLICT(id) DO UPDATE SET
+                       model_name = excluded.model_name,
+                       model_version = excluded.model_version,
+                       embedding_dim = excluded.embedding_dim,
+                       preprocessing_version = excluded.preprocessing_version,
+                       model_path = excluded.model_path,
+                       checksum = excluded.checksum,
+                       status = excluded.status"#,
+                rusqlite::params![
+                    model.id,
+                    model.model_name,
+                    model.model_version,
+                    model.embedding_dim,
+                    model.preprocessing_version,
+                    model.model_path,
+                    model.checksum,
+                    model.status,
+                    model.created_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn get(&self, id: &str) -> Result<Option<AiModel>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM ai_model WHERE id = ?1")?;
+            let model = stmt
+                .query_row(rusqlite::params![id], |row| Self::read_model(row))
+                .ok();
+            Ok(model)
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<AiModel>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM ai_model ORDER BY created_at")?;
+            let models = stmt
+                .query_map([], |row| Self::read_model(row))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(models)
+        })
+    }
+
+    fn read_model(row: &rusqlite::Row) -> rusqlite::Result<AiModel> {
+        Ok(AiModel {
+            id: row.get(0)?,
+            model_name: row.get(1)?,
+            model_version: row.get(2)?,
+            embedding_dim: row.get(3)?,
+            preprocessing_version: row.get(4)?,
+            model_path: row.get(5)?,
+            checksum: row.get(6)?,
+            status: row.get(7)?,
+            created_at: row.get(8)?,
+        })
+    }
+}
+
 /// Repository for media assets
 pub struct MediaAssetRepository<'a> {
     db: &'a Database,
@@ -154,10 +239,22 @@ impl<'a> MediaAssetRepository<'a> {
                     perceptual_hash, thumbnail_path, status, ai_indexed)
                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"#,
                 rusqlite::params![
-                    asset.source_id, asset.relative_path, asset.filename, asset.extension,
-                    asset.media_type, asset.file_size, asset.modified_at, asset.captured_at,
-                    asset.width, asset.height, asset.duration_ms, asset.file_hash,
-                    asset.perceptual_hash, asset.thumbnail_path, asset.status, asset.ai_indexed
+                    asset.source_id,
+                    asset.relative_path,
+                    asset.filename,
+                    asset.extension,
+                    asset.media_type,
+                    asset.file_size,
+                    asset.modified_at,
+                    asset.captured_at,
+                    asset.width,
+                    asset.height,
+                    asset.duration_ms,
+                    asset.file_hash,
+                    asset.perceptual_hash,
+                    asset.thumbnail_path,
+                    asset.status,
+                    asset.ai_indexed
                 ],
             )?;
             Ok(conn.last_insert_rowid())
@@ -177,10 +274,22 @@ impl<'a> MediaAssetRepository<'a> {
             let mut total_inserted = 0i64;
             for asset in assets {
                 let affected = stmt.execute(rusqlite::params![
-                    asset.source_id, asset.relative_path, asset.filename, asset.extension,
-                    asset.media_type, asset.file_size, asset.modified_at, asset.captured_at,
-                    asset.width, asset.height, asset.duration_ms, asset.file_hash,
-                    asset.perceptual_hash, asset.thumbnail_path, asset.status, asset.ai_indexed
+                    asset.source_id,
+                    asset.relative_path,
+                    asset.filename,
+                    asset.extension,
+                    asset.media_type,
+                    asset.file_size,
+                    asset.modified_at,
+                    asset.captured_at,
+                    asset.width,
+                    asset.height,
+                    asset.duration_ms,
+                    asset.file_hash,
+                    asset.perceptual_hash,
+                    asset.thumbnail_path,
+                    asset.status,
+                    asset.ai_indexed
                 ])?;
                 total_inserted += affected as i64;
             }
@@ -198,13 +307,18 @@ impl<'a> MediaAssetRepository<'a> {
         })
     }
 
-    pub fn get_by_path(&self, source_id: &str, relative_path: &str) -> Result<Option<MediaAsset>, MediaMindError> {
+    pub fn get_by_path(
+        &self,
+        source_id: &str,
+        relative_path: &str,
+    ) -> Result<Option<MediaAsset>, MediaMindError> {
         self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT * FROM media_asset WHERE source_id = ?1 AND relative_path = ?2",
-            )?;
+            let mut stmt = conn
+                .prepare("SELECT * FROM media_asset WHERE source_id = ?1 AND relative_path = ?2")?;
             let asset = stmt
-                .query_row(rusqlite::params![source_id, relative_path], |row| Self::read_asset(row))
+                .query_row(rusqlite::params![source_id, relative_path], |row| {
+                    Self::read_asset(row)
+                })
                 .ok();
             Ok(asset)
         })
@@ -217,9 +331,18 @@ impl<'a> MediaAssetRepository<'a> {
                    width=?5, height=?6, duration_ms=?7, file_hash=?8, perceptual_hash=?9,
                    thumbnail_path=?10, status=?11, ai_indexed=?12 WHERE id=?1"#,
                 rusqlite::params![
-                    asset.id, asset.file_size, asset.modified_at, asset.captured_at,
-                    asset.width, asset.height, asset.duration_ms, asset.file_hash,
-                    asset.perceptual_hash, asset.thumbnail_path, asset.status, asset.ai_indexed
+                    asset.id,
+                    asset.file_size,
+                    asset.modified_at,
+                    asset.captured_at,
+                    asset.width,
+                    asset.height,
+                    asset.duration_ms,
+                    asset.file_hash,
+                    asset.perceptual_hash,
+                    asset.thumbnail_path,
+                    asset.status,
+                    asset.ai_indexed
                 ],
             )?;
             Ok(())
@@ -277,7 +400,9 @@ impl<'a> MediaAssetRepository<'a> {
                 .collect();
             let mut stmt = conn.prepare(&sql)?;
             let assets = stmt
-                .query_map(rusqlite::params_from_iter(all_params.iter()), |row| Self::read_asset(row))?
+                .query_map(rusqlite::params_from_iter(all_params.iter()), |row| {
+                    Self::read_asset(row)
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(assets)
         })
@@ -477,7 +602,11 @@ impl<'a> FrameRepository<'a> {
         })
     }
 
-    pub fn insert_many(&self, asset_id: i64, frames: &[(i64, Option<String>)]) -> Result<(), MediaMindError> {
+    pub fn insert_many(
+        &self,
+        asset_id: i64,
+        frames: &[(i64, Option<String>)],
+    ) -> Result<(), MediaMindError> {
         self.db.with_tx(|tx| {
             let mut stmt = tx.prepare(
                 "INSERT INTO media_frame (asset_id, timestamp_ms, thumbnail_path) VALUES (?1, ?2, ?3)",
@@ -491,9 +620,8 @@ impl<'a> FrameRepository<'a> {
 
     pub fn get_by_asset(&self, asset_id: i64) -> Result<Vec<MediaFrame>, MediaMindError> {
         self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT * FROM media_frame WHERE asset_id = ?1 ORDER BY timestamp_ms",
-            )?;
+            let mut stmt = conn
+                .prepare("SELECT * FROM media_frame WHERE asset_id = ?1 ORDER BY timestamp_ms")?;
             let frames = stmt
                 .query_map(rusqlite::params![asset_id], |row| {
                     Ok(MediaFrame {
@@ -519,7 +647,12 @@ impl<'a> TaskRepository<'a> {
         Self { db }
     }
 
-    pub fn create(&self, task_type: &str, asset_id: Option<i64>, source_id: Option<&str>) -> Result<i64, MediaMindError> {
+    pub fn create(
+        &self,
+        task_type: &str,
+        asset_id: Option<i64>,
+        source_id: Option<&str>,
+    ) -> Result<i64, MediaMindError> {
         let now = chrono::Utc::now().timestamp();
         self.db.with_conn(|conn| {
             conn.execute(
@@ -531,7 +664,11 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
-    pub fn get_next(&self, task_type: Option<&str>, limit: i64) -> Result<Vec<MediaTask>, MediaMindError> {
+    pub fn get_next(
+        &self,
+        task_type: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<MediaTask>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut sql = String::from(
                 "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries",
@@ -552,13 +689,20 @@ impl<'a> TaskRepository<'a> {
                 .collect();
             let mut stmt = conn.prepare(&sql)?;
             let tasks = stmt
-                .query_map(rusqlite::params_from_iter(all_params.iter()), |row| Self::read_task(row))?
+                .query_map(rusqlite::params_from_iter(all_params.iter()), |row| {
+                    Self::read_task(row)
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(tasks)
         })
     }
 
-    pub fn update_status(&self, id: i64, status: &str, error: Option<&str>) -> Result<(), MediaMindError> {
+    pub fn update_status(
+        &self,
+        id: i64,
+        status: &str,
+        error: Option<&str>,
+    ) -> Result<(), MediaMindError> {
         let now = chrono::Utc::now().timestamp();
         self.db.with_conn(|conn| {
             conn.execute(
@@ -619,6 +763,35 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
+    /// Reset tasks left in `running` back to `pending`.
+    ///
+    /// Called on startup and when the engine (re)starts so that a crash or a
+    /// mid-task shutdown does not strand work in a `running` state forever.
+    pub fn reset_running(&self) -> Result<i64, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            let affected = conn.execute(
+                "UPDATE media_task SET status = 'pending', updated_at = ?1 WHERE status = 'running'",
+                rusqlite::params![now],
+            )?;
+            Ok(affected as i64)
+        })
+    }
+
+    /// Whether an active (pending/running) task already exists for an asset.
+    /// Used to avoid queueing duplicate work on repeated "start indexing".
+    pub fn active_exists(&self, asset_id: i64, task_type: &str) -> Result<bool, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_task
+                 WHERE asset_id = ?1 AND task_type = ?2 AND status IN ('pending', 'running')",
+                rusqlite::params![asset_id, task_type],
+                |row| row.get(0),
+            )?;
+            Ok(count > 0)
+        })
+    }
+
     fn read_task(row: &rusqlite::Row) -> rusqlite::Result<MediaTask> {
         Ok(MediaTask {
             id: row.get(0)?,
@@ -647,7 +820,11 @@ impl<'a> CollectionRepository<'a> {
         Self { db }
     }
 
-    pub fn create(&self, name: &str, description: Option<&str>) -> Result<Collection, MediaMindError> {
+    pub fn create(
+        &self,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<Collection, MediaMindError> {
         let now = chrono::Utc::now().timestamp();
         let id = uuid::Uuid::new_v4().to_string();
         self.db.with_conn(|conn| {
@@ -705,9 +882,8 @@ impl<'a> CollectionRepository<'a> {
 
     pub fn get_items(&self, collection_id: &str) -> Result<Vec<i64>, MediaMindError> {
         self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT asset_id FROM collection_item WHERE collection_id = ?1",
-            )?;
+            let mut stmt =
+                conn.prepare("SELECT asset_id FROM collection_item WHERE collection_id = ?1")?;
             let ids = stmt
                 .query_map(rusqlite::params![collection_id], |row| row.get(0))?
                 .collect::<Result<Vec<_>, _>>()?;

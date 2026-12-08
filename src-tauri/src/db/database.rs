@@ -2,9 +2,9 @@
 
 use crate::db::schema::init_schema;
 use crate::error::MediaMindError;
+use parking_lot::Mutex;
 use std::path::Path;
 use std::sync::Arc;
-use parking_lot::Mutex;
 
 #[derive(Clone)]
 pub struct Database {
@@ -138,4 +138,69 @@ pub struct DbStats {
     pub video_count: i64,
     pub source_count: i64,
     pub indexed_count: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::models::{AiModel, MediaSource};
+    use crate::db::repository::{AiModelRepository, MediaSourceRepository, TaskRepository};
+
+    fn memory_db() -> Database {
+        Database::new(":memory:").expect("in-memory db")
+    }
+
+    #[test]
+    fn schema_creates_ai_model_table() {
+        let db = memory_db();
+        let count: i64 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ai_model'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn task_recovery_resets_running_to_pending() {
+        let db = memory_db();
+        MediaSourceRepository::new(&db)
+            .insert(&MediaSource::new("src1", "/tmp"))
+            .unwrap();
+
+        let task_repo = TaskRepository::new(&db);
+        let id = task_repo.create("embedding", None, Some("src1")).unwrap();
+        task_repo.update_status(id, "running", None).unwrap();
+
+        let reset = task_repo.reset_running().unwrap();
+        assert_eq!(reset, 1);
+        assert_eq!(task_repo.count_by_status("pending").unwrap(), 1);
+        assert_eq!(task_repo.count_by_status("running").unwrap(), 0);
+    }
+
+    #[test]
+    fn ai_model_upsert_and_get() {
+        let db = memory_db();
+        let repo = AiModelRepository::new(&db);
+        let model = AiModel {
+            id: "clip_vit_b32".to_string(),
+            model_name: "CLIP ViT-B/32".to_string(),
+            model_version: "1.0.0".to_string(),
+            embedding_dim: 512,
+            preprocessing_version: "clip-224-v1".to_string(),
+            model_path: None,
+            checksum: None,
+            status: "not_installed".to_string(),
+            created_at: 0,
+        };
+
+        repo.upsert(&model).unwrap();
+        let got = repo.get("clip_vit_b32").unwrap().unwrap();
+        assert_eq!(got.embedding_dim, 512);
+        assert_eq!(repo.list().unwrap().len(), 1);
+    }
 }

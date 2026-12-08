@@ -13,7 +13,7 @@ use crate::ai::model::ModelManager;
 use crate::db::database::Database;
 use crate::db::models::{MatchType, MediaAsset, MediaType, SearchResult};
 use crate::db::repository::{
-    EmbeddingRepository, FullTextRepository, MediaAssetRepository, cosine_similarity as db_cosine,
+    cosine_similarity as db_cosine, EmbeddingRepository, FullTextRepository, MediaAssetRepository,
 };
 use crate::error::MediaMindError;
 use std::sync::Arc;
@@ -22,9 +22,9 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Default)]
 pub struct SearchQuery {
     pub text: String,
-    pub media_type: Option<String>,    // "photo" | "video" | None
+    pub media_type: Option<String>, // "photo" | "video" | None
     pub source_id: Option<String>,
-    pub start_date: Option<i64>,        // Unix timestamp
+    pub start_date: Option<i64>, // Unix timestamp
     pub end_date: Option<i64>,
     pub limit: i64,
     pub min_score: Option<f64>,
@@ -122,12 +122,11 @@ impl HybridSearchEngine {
             let quality_score = self.compute_quality_score(asset);
 
             // Combined score with weights
-            let combined =
-                0.65 * semantic_score +
-                0.15 * text_score +
-                0.10 * metadata_score +
-                0.05 * quality_score +
-                0.05 * recency_score;
+            let combined = 0.65 * semantic_score
+                + 0.15 * text_score
+                + 0.10 * metadata_score
+                + 0.05 * quality_score
+                + 0.05 * recency_score;
 
             if let Some(min) = query.min_score {
                 if combined < min {
@@ -153,7 +152,11 @@ impl HybridSearchEngine {
         }
 
         // Sort by score descending
-        results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         // Limit results
         results.truncate(query.limit as usize);
@@ -321,10 +324,7 @@ impl HybridSearchEngine {
     /// Compute recency score (0-1)
     fn compute_recency_score(&self, asset: &MediaAsset) -> f64 {
         let now = chrono::Utc::now().timestamp();
-        let asset_time = asset
-            .captured_at
-            .or(asset.modified_at)
-            .unwrap_or(now);
+        let asset_time = asset.captured_at.or(asset.modified_at).unwrap_or(now);
 
         let age_days = (now - asset_time) as f64 / 86400.0;
 
@@ -405,7 +405,11 @@ pub fn parse_query(text: &str) -> ParsedQuery {
             filters.push(FilterToken::MediaType("video".to_string()));
             continue;
         }
-        if word_lower == "photo" || word_lower == "photos" || word_lower == "picture" || word_lower == "pictures" {
+        if word_lower == "photo"
+            || word_lower == "photos"
+            || word_lower == "picture"
+            || word_lower == "pictures"
+        {
             filters.push(FilterToken::MediaType("photo".to_string()));
             continue;
         }
@@ -438,9 +442,8 @@ pub fn find_similar_assets(
 
     // Get all assets with embeddings
     let conn = db.conn().lock();
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT asset_id FROM media_embedding WHERE asset_id != ?1 LIMIT 500",
-    )?;
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT asset_id FROM media_embedding WHERE asset_id != ?1 LIMIT 500")?;
     let candidate_ids: Vec<i64> = stmt
         .query_map(rusqlite::params![asset_id], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -461,7 +464,9 @@ pub fn find_similar_assets(
         }
 
         if max_sim > 0.5 {
-            let asset = asset_repo.get(cand_id)?.unwrap_or_else(|| MediaAsset::new("", "", "", MediaType::Photo));
+            let asset = asset_repo
+                .get(cand_id)?
+                .unwrap_or_else(|| MediaAsset::new("", "", "", MediaType::Photo));
             results.push(SearchResult {
                 asset_id: cand_id,
                 score: max_sim,
@@ -472,7 +477,11 @@ pub fn find_similar_assets(
         }
     }
 
-    results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    results.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     results.truncate(limit as usize);
 
     Ok(results)

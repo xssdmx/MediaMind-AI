@@ -8,7 +8,7 @@ use crate::scanner::scanner::{MediaScanner, ScanConfig};
 use crate::AppState;
 use serde::Serialize;
 use std::sync::Arc;
-use tauri::{State, Emitter};
+use tauri::{Emitter, State};
 
 #[derive(Debug, Serialize)]
 pub struct AddSourceResult {
@@ -71,7 +71,9 @@ pub async fn add_source(
 
 /// List all media sources
 #[tauri::command]
-pub async fn list_sources(state: State<'_, Arc<AppState>>) -> Result<Vec<MediaSourceInfo>, MediaMindError> {
+pub async fn list_sources(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<MediaSourceInfo>, MediaMindError> {
     let db = state.db.read().await;
     let repo = MediaSourceRepository::new(&db);
     repo.list_with_info()
@@ -105,9 +107,9 @@ pub async fn scan_source(
     // Get source info
     let source_root = {
         let repo = MediaSourceRepository::new(&db);
-        let source = repo.get(&source_id)?.ok_or_else(|| {
-            MediaMindError::NotFound(format!("Source {} not found", source_id))
-        })?;
+        let source = repo
+            .get(&source_id)?
+            .ok_or_else(|| MediaMindError::NotFound(format!("Source {} not found", source_id)))?;
         source.root_path
     };
 
@@ -121,9 +123,13 @@ pub async fn scan_source(
         // Emit scan start event
         let _ = app_clone.emit("scan-started", &source_id_for_update);
 
-        let result = scanner.scan_directory(&source_id_clone, &source_root, Some(&|progress| {
-            let _ = app_clone.emit("scan-progress", &progress);
-        }));
+        let result = scanner.scan_directory(
+            &source_id_clone,
+            &source_root,
+            Some(&|progress| {
+                let _ = app_clone.emit("scan-progress", &progress);
+            }),
+        );
 
         // Update source last_scan_at
         if let Ok(repo) = MediaSourceRepository::new(&db_for_update).list_with_info() {
@@ -151,7 +157,10 @@ pub async fn list_directory(path: String) -> Result<Vec<DirEntry>, MediaMindErro
     let root = std::path::Path::new(&path);
 
     if !root.exists() {
-        return Err(MediaMindError::NotFound(format!("Path not found: {}", path)));
+        return Err(MediaMindError::NotFound(format!(
+            "Path not found: {}",
+            path
+        )));
     }
 
     for entry in std::fs::read_dir(root)? {

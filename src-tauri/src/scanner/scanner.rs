@@ -3,13 +3,13 @@
 //! Walks directory trees, detects media files, and performs incremental updates.
 
 use crate::db::database::Database;
-use crate::db::models::{MediaType, MediaAsset, ScanProgress};
+use crate::db::models::{MediaAsset, MediaType, ScanProgress};
 use crate::db::repository::MediaAssetRepository;
 use crate::error::MediaMindError;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::collections::HashSet;
 use std::time::Instant;
 use walkdir::WalkDir;
 
@@ -145,7 +145,8 @@ impl MediaScanner {
                 let inserted = asset_repo.insert_many(&batch)?;
                 // Add to FTS index
                 for a in &batch {
-                    let _ = crate::db::repository::FullTextRepository::new(&self.db).update_asset(a);
+                    let _ =
+                        crate::db::repository::FullTextRepository::new(&self.db).update_asset(a);
                 }
                 batch.clear();
                 new_count = inserted;
@@ -276,7 +277,13 @@ impl MediaScanner {
                 Err(_) => continue,
             };
 
-            results.push((relative_path, path.to_path_buf(), media_type, file_size, modified_at));
+            results.push((
+                relative_path,
+                path.to_path_buf(),
+                media_type,
+                file_size,
+                modified_at,
+            ));
         }
 
         Ok(results)
@@ -289,7 +296,8 @@ impl MediaScanner {
         discovered: &[(String, PathBuf, MediaType, i64, i64)],
     ) -> Result<(), MediaMindError> {
         let repo = MediaAssetRepository::new(&self.db);
-        let discovered_paths: HashSet<&String> = discovered.iter().map(|(p, _, _, _, _)| p).collect();
+        let discovered_paths: HashSet<&String> =
+            discovered.iter().map(|(p, _, _, _, _)| p).collect();
 
         let existing = repo.list(Some(source_id), None, i64::MAX, 0)?;
         let mut conn = self.db.conn().lock();
@@ -338,5 +346,6 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
 
 /// Common video extensions
 pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mov", "avi", "mkv", "wmv", "flv", "webm", "m4v", "3gp", "ts", "mts", "m2ts", "vob", "ogv",
+    "mp4", "mov", "avi", "mkv", "wmv", "flv", "webm", "m4v", "3gp", "ts", "mts", "m2ts", "vob",
+    "ogv",
 ];

@@ -49,15 +49,18 @@ pub async fn get_asset_path(
     let asset_repo = MediaAssetRepository::new(&db);
     let source_repo = MediaSourceRepository::new(&db);
 
-    let asset = asset_repo.get(asset_id)?.ok_or_else(|| {
-        MediaMindError::NotFound(format!("Asset {} not found", asset_id))
-    })?;
+    let asset = asset_repo
+        .get(asset_id)?
+        .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
 
-    let source = source_repo.get(&asset.source_id)?.ok_or_else(|| {
-        MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
-    })?;
+    let source = source_repo
+        .get(&asset.source_id)?
+        .ok_or_else(|| MediaMindError::NotFound(format!("Source {} not found", asset.source_id)))?;
 
-    Ok(crate::fs::join_path(&source.root_path, &asset.relative_path))
+    Ok(crate::fs::join_path(
+        &source.root_path,
+        &asset.relative_path,
+    ))
 }
 
 /// Get asset count with optional filter
@@ -73,7 +76,9 @@ pub async fn get_asset_count(
 
 /// Get duplicate assets
 #[tauri::command]
-pub async fn get_duplicates(state: State<'_, Arc<AppState>>) -> Result<Vec<Vec<MediaAsset>>, MediaMindError> {
+pub async fn get_duplicates(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<Vec<MediaAsset>>, MediaMindError> {
     let db = state.db.read().await;
     let repo = MediaAssetRepository::new(&db);
     repo.find_duplicates()
@@ -160,13 +165,13 @@ pub async fn get_timeline(
         .collect::<Result<Vec<_>, _>>()?;
 
     // Group by date
-    let mut groups: std::collections::BTreeMap<String, Vec<i64>> = std::collections::BTreeMap::new();
+    let mut groups: std::collections::BTreeMap<String, Vec<i64>> =
+        std::collections::BTreeMap::new();
 
     for (asset_id, timestamp) in rows {
         let date_str = timestamp
             .and_then(|ts| {
-                chrono::DateTime::from_timestamp(ts, 0)
-                    .map(|dt| dt.format("%Y-%m-%d").to_string())
+                chrono::DateTime::from_timestamp(ts, 0).map(|dt| dt.format("%Y-%m-%d").to_string())
             })
             .unwrap_or_else(|| "Unknown".to_string());
 
@@ -202,7 +207,8 @@ pub async fn get_assets_by_ids(
     );
 
     let conn = db.conn().lock();
-    let params: Vec<&dyn rusqlite::ToSql> = ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+    let params: Vec<&dyn rusqlite::ToSql> =
+        ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
     let mut stmt = conn.prepare(&sql)?;
 
     let assets = stmt

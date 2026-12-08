@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 /// Thumbnail size presets
 #[derive(Debug, Clone, Copy)]
 pub enum ThumbnailSize {
-    Small,   // 160px
-    Medium,  // 320px
-    Large,   // 640px
+    Small,  // 160px
+    Medium, // 320px
+    Large,  // 640px
 }
 
 impl ThumbnailSize {
@@ -90,16 +90,26 @@ impl ThumbnailGenerator {
 
             // Save thumbnail
             if self.config.use_webp {
-                thumb.save_with_format(&output_path, ImageFormat::WebP)
-                    .map_err(|e| MediaMindError::Thumbnail(format!("Failed to save webp: {}", e)))?;
+                thumb
+                    .save_with_format(&output_path, ImageFormat::WebP)
+                    .map_err(|e| {
+                        MediaMindError::Thumbnail(format!("Failed to save webp: {}", e))
+                    })?;
             } else {
                 use image::codecs::jpeg::JpegEncoder;
                 let file = std::fs::File::create(&output_path)?;
                 let mut encoder = JpegEncoder::new_with_quality(file, self.config.jpeg_quality);
                 let rgb = thumb.to_rgb8();
                 encoder
-                    .encode(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
-                    .map_err(|e| MediaMindError::Thumbnail(format!("Failed to encode jpeg: {}", e)))?;
+                    .encode(
+                        rgb.as_raw(),
+                        rgb.width(),
+                        rgb.height(),
+                        image::ExtendedColorType::Rgb8,
+                    )
+                    .map_err(|e| {
+                        MediaMindError::Thumbnail(format!("Failed to encode jpeg: {}", e))
+                    })?;
             }
 
             results.push((*size, output_path));
@@ -111,7 +121,9 @@ impl ThumbnailGenerator {
     /// Generate a single thumbnail path (convenience method)
     pub fn generate_thumbnail_path(&self, asset_id: i64) -> PathBuf {
         if self.config.use_webp {
-            self.config.output_dir.join(format!("{}_320.webp", asset_id))
+            self.config
+                .output_dir
+                .join(format!("{}_320.webp", asset_id))
         } else {
             self.config.output_dir.join(format!("{}_320.jpg", asset_id))
         }
@@ -132,11 +144,16 @@ impl ThumbnailGenerator {
         let result = std::process::Command::new("ffmpeg")
             .args([
                 "-y",
-                "-ss", &timestamp.to_string(),
-                "-i", video_path.to_string_lossy().as_ref(),
-                "-vframes", "1",
-                "-vf", "scale=320:-1",
-                "-q:v", "2",
+                "-ss",
+                &timestamp.to_string(),
+                "-i",
+                video_path.to_string_lossy().as_ref(),
+                "-vframes",
+                "1",
+                "-vf",
+                "scale=320:-1",
+                "-q:v",
+                "2",
                 output_path.to_string_lossy().as_ref(),
             ])
             .output();
@@ -187,16 +204,24 @@ impl ThumbnailGenerator {
         let mut frame_idx = 0;
 
         while (duration_secs == 0.0 || timestamp < duration_secs) && frame_idx < max_frames {
-            let frame_path = self.config.output_dir.join(format!("{}_frame_{}.jpg", asset_id, frame_idx));
+            let frame_path = self
+                .config
+                .output_dir
+                .join(format!("{}_frame_{}.jpg", asset_id, frame_idx));
 
             let result = std::process::Command::new("ffmpeg")
                 .args([
                     "-y",
-                    "-ss", &timestamp.to_string(),
-                    "-i", video_path.to_string_lossy().as_ref(),
-                    "-vframes", "1",
-                    "-vf", "scale=320:-1",
-                    "-q:v", "2",
+                    "-ss",
+                    &timestamp.to_string(),
+                    "-i",
+                    video_path.to_string_lossy().as_ref(),
+                    "-vframes",
+                    "1",
+                    "-vf",
+                    "scale=320:-1",
+                    "-q:v",
+                    "2",
                     frame_path.to_string_lossy().as_ref(),
                 ])
                 .output();
@@ -273,10 +298,7 @@ fn get_exif_orientation(path: &Path) -> u8 {
 }
 
 /// Apply EXIF orientation to image
-fn apply_orientation(
-    img: image::DynamicImage,
-    orientation: u8,
-) -> image::DynamicImage {
+fn apply_orientation(img: image::DynamicImage, orientation: u8) -> image::DynamicImage {
     match orientation {
         1 => img, // Normal
         2 => img.fliph(),

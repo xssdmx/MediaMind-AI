@@ -89,7 +89,12 @@ pub struct MediaAsset {
 }
 
 impl MediaAsset {
-    pub fn new(source_id: &str, relative_path: &str, filename: &str, media_type: MediaType) -> Self {
+    pub fn new(
+        source_id: &str,
+        relative_path: &str,
+        filename: &str,
+        media_type: MediaType,
+    ) -> Self {
         let ext = std::path::Path::new(filename)
             .extension()
             .and_then(|e| e.to_str())
@@ -264,4 +269,23 @@ pub struct MediaSourceInfo {
     pub video_count: i64,
     pub total_size: i64,
     pub indexed_count: i64,
+}
+
+/// AI model registry entry
+///
+/// Tracks the embedding model that produced vectors so that a future model
+/// upgrade can identify which assets need re-embedding instead of mixing
+/// incompatible vectors in search.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiModel {
+    pub id: String,
+    pub model_name: String,
+    pub model_version: String,
+    pub embedding_dim: i64,
+    pub preprocessing_version: String,
+    pub model_path: Option<String>,
+    pub checksum: Option<String>,
+    /// not_installed | downloading | ready | error
+    pub status: String,
+    pub created_at: i64,
 }

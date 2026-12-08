@@ -12,7 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://www.typescriptlang.org/)
 [![Rust](https://img.shields.io/badge/Rust-1.92-orange)](https://www.rust-lang.org/)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5-green)](https://www.sqlite.org/)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
 
 ## 一句话定位
 
@@ -155,7 +155,7 @@ MediaMind-AI/
 │   └── main.tsx
 │
 ├── public/                      # 静态资源
-├── LICENSE                      # MIT
+├── LICENSE                      # Apache-2.0
 └── README.md
 ```
 
@@ -257,9 +257,12 @@ schema_migration ── 版本追踪
 
 ## 🎯 搜索算法 (混合检索)
 
+> 下列权重是 **初始基线，不是最终算法**。语义 / 关键词 / 日期 / 类型 / 质量应分开评估后再定权重，
+> 且历史照片不应仅因时间久远被降权。
+
 ```
 最终得分 = 0.65 × 语义相似度 (CLIP cosine)
-        + 0.15 × 全文匹配 (BM25 rank)
+        + 0.15 × 全文匹配 (关键词)
         + 0.10 × 元数据匹配 (关键词/扩展名)
         + 0.05 × 质量分 (分辨率 megapixels sigmoid)
         + 0.05 × 新旧分 (5 年指数衰减)
@@ -287,43 +290,81 @@ schema_migration ── 版本追踪
 
 ---
 
+---
+
+## ✅ 当前实现状态（请以本节为准）
+
+README 其余章节描述的是产品目标与规划。为避免把规划当成已验证能力，下面区分「已实现」与「规划中」。
+
+### 已实现并可用
+
+| 能力 | 状态 |
+|---|---|
+| 多目录/多硬盘源管理（添加、删除、重连保留索引） | ✅ |
+| 增量扫描（按修改时间跳过已扫描文件） | ✅ |
+| SQLite 索引 + FTS5 全文（文件名/相对路径） | ✅ |
+| 缩略图与图片预览（无缩略图时回退原图） | ✅ |
+| 基础搜索：文件名/路径关键词 + 元数据过滤（年份/类型） | ✅ |
+| 任务队列表（pending/running/failed/completed）+ 崩溃恢复 | ✅ |
+| 收藏、集合、时间轴、重复检测 | ✅ |
+
+### 规划中 / 未交付
+
+| 能力 | 状态 |
+|---|---|
+| 图片 CLIP 向量生成与语义搜索 | 🚧 规划中（模型尚未随包发布） |
+| 中文自然语言语义检索 | 🚧 规划中 |
+| 视频关键帧语义搜索 + 时间点跳转 | 🚧 规划中 |
+| 100,000+ 素材性能验证 | ⏳ 未压测 |
+| 人脸/OCR/ASR/云同步 | ❌ 暂不开发 |
+
+> 没有 AI 模型时，应用可正常浏览与基础搜索；语义搜索不可用时不会伪装为已启用。
+
+---
+
 ## 🗺️ 开发路线图
 
 ```
-v0.1.0 ✅ MVP (当前)
-├── 基础 UI + 7 页面
-├── SQLite + FTS5
-├── 文件扫描 + 增量检测
-├── 缩略图 + EXIF
-├── Repository 数据访问层
-├── 30+ Tauri commands
-└── 混合搜索引擎 (接口就绪)
+v0.2 工程稳定性
+├── 扫描 / 数据库 / 任务队列 / 多硬盘索引可靠性
+├── 崩溃恢复、任务去重、暂停与重试
+└── Windows / macOS CI 构建与自动测试
 
-v0.2.0 🚧 AI 索引
-├── OpenCLIP ViT-B/32 模型集成 (ONNX Runtime)
-├── 图片 embedding 生成
-├── 视频关键帧 + 每帧 embedding
-├── 向量数据库 (sqlite-vec 或自建 FAISS-Lite)
-└── more-like-this 相似推荐
+v0.3 AI 搜索闭环 —— 真正能"找到"素材
+├── OpenCLIP ViT-B/32 ONNX 集成（图片 + 文本）
+├── 向量生成写入 SQLite，按 model_id / 版本管理
+├── 混合检索：语义 + 关键词 + 元数据（老照片不降权）
+├── 中文检索
+└── Recall@10/20 评测集与报告
 
-v0.3.0 🔍 增强搜索
-├── 文本分词优化 (Jieba 中英文混合)
-├── Re-ranking 模型 (Reranker Tiny)
-├── 时间/地理/相机维度聚合视图
-└── 搜索历史 + 收藏查询
+v0.4 视频搜索（差异化重点）
+├── FFprobe 信息 + 镜头切分 / 稀疏抽帧
+├── 关键帧去重 + 每帧 embedding
+├── 结果按视频聚合，点击跳转时间点
+└── （暂不做语音转录 ASR）
 
-v0.4.0 🎨 生产力
-├── 人脸识别 (商业许可模型)
-├── OCR 文字识别 (PaddleOCR)
-├── 语音转文字 (Whisper / FunASR)
-├── 场景分类 (food/sunset/indoor...)
-└── 智能相册自动分组
+v0.5 商业化 Beta
+├── 性能（1万/5万/10万素材压测）、多硬盘断连恢复
+├── 安装包、模型下载、授权与免费试用
+└── 10–20 名真实用户 Alpha 验证
 
-v0.5.0 ☁️ 跨设备
-├── 可选 iCloud / S3 同步 (加密)
-├── 远程预览 (局域网)
-└── 轻量 Web UI
+v1.0 正式发布
+├── 收费、官网、自动更新、用户反馈闭环
+└── 暂不开发人脸/OCR/ASR/云同步
 ```
+
+### 各阶段 Go / No-Go 验收线
+
+| 阶段 | 必须达到 | 未达到时 |
+|---|---|---|
+| 工程验收 | 1 万素材连续扫描无数据丢失 | 暂停新功能 |
+| AI 集成 | 1 万张图片完成向量索引 | 先解决推理吞吐 |
+| 图片搜索 | Recall@10 ≥ 80% | 继续调模型与检索 |
+| 视频搜索 | 能搜到目标片段并正确跳转 | 暂不扩展 ASR |
+| 性能测试 | 10 万图片 + 1 万视频稳定运行 | 优化内存与索引 |
+| Alpha 测试 | 10–20 人完成真实素材搜索 | 按反馈调整定位 |
+
+> 上述数字为项目验收线，最终以实测结果为准；README 中的 Top-K 命中率与耗时为 **目标值，非已测成绩**。
 
 ---
 
@@ -360,22 +401,22 @@ e9e2eab feat(ui): React 19 + Tailwind 前端 UI (7 个页面 + 13 个组件)
 
 ## 📄 License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)
 
 ```
-Copyright (c) 2025 MediaMind AI
+Copyright 2025 MediaMind AI
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+    http://www.apache.org/licenses/LICENSE-2.0
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 ```
 
 ---

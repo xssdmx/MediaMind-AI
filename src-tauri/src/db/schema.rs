@@ -1,7 +1,10 @@
 //! Database schema initialization and migration
 
 /// Current database schema version
-pub const SCHEMA_VERSION: i32 = 1;
+///
+/// v1: initial schema
+/// v2: add ai_model table + media_asset.ai_model_id binding for model upgrades
+pub const SCHEMA_VERSION: i32 = 2;
 
 /// Initialize the database with all required tables and indexes
 pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -205,6 +208,24 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_task_status ON media_task(status);
         CREATE INDEX IF NOT EXISTS idx_task_type ON media_task(task_type);
         CREATE INDEX IF NOT EXISTS idx_task_asset ON media_task(asset_id);
+        "#,
+    )?;
+
+    // AI model registry. Records which embedding model produced each vector so
+    // models can be upgraded without mixing incompatible vectors in search.
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS ai_model (
+            id TEXT PRIMARY KEY,
+            model_name TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            embedding_dim INTEGER NOT NULL,
+            preprocessing_version TEXT NOT NULL,
+            model_path TEXT,
+            checksum TEXT,
+            status TEXT NOT NULL DEFAULT 'not_installed',
+            created_at INTEGER NOT NULL
+        );
         "#,
     )?;
 
