@@ -1,0 +1,195 @@
+//! Source management commands
+
+use crate::db::models::{MediaSource, MediaSourceInfo};
+use crate::db::repository::MediaSourceRepository;
+use crate::error::MediaMindError;
+use crate::fs::volume::{generate_source_id, get_volume_id};
+use crate::scanner::scanner::{MediaScanner, ScanConfig};
+use crate::AppState;
+use serde::Serialize;
+use std::sync::Arc;
+use tauri::{State, Emitter};
+
+#[derive(Debug, Serialize)]
+pub struct AddSourceResult {
+    pub success: bool,
+    pub source_id: Option<String>,
+    pub message: String,
+}
+
+/// Add a new media source (directory to scan)
+#[tauri::command]
+pub async fn add_source(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+    display_name: Option<String>,
+) -> Result<AddSourceResult, MediaMindError> {
+    let path_exists = std::path::Path::new(&path).exists();
+    if !path_exists {
+        return Ok(AddSourceResult {
+            success: false,
+            source_id: None,
+            message: format!("Path does not exist: {}", path),
+        });
+    }
+
+    // Generate unique source ID
+    let source_id = generate_source_id(&path);
+    let volume_id = get_volume_id(std::path::Path::new(&path));
+
+    let source = MediaSource {
+        id: source_id.clone(),
+        root_path: path,
+        volume_id,
+        display_name,
+        source_type: "local".to_string(),
+        status: "online".to_string(),
+        created_at: chrono::Utc::now().timestamp(),
+        last_scan_at: None,
+    };
+
+    let db = state.db.read().await;
+    let repo = MediaSourceRepository::new(&db);
+
+    // Check if source already exists
+    if repo.get(&source_id)?.is_some() {
+        return Ok(AddSourceResult {
+            success: false,
+            source_id: Some(source_id),
+            message: "This directory has already been added as a source".to_string(),
+        });
+    }
+
+    repo.insert(&source)?;
+
+    Ok(AddSourceResult {
+        success: true,
+        source_id: Some(source_id),
+        message: "Source added successfully".to_string(),
+    })
+}
+
+/// List all media sources
+#[tauri::command]
+pub async fn list_sources(state: State<'_, Arc<AppState>>) -> Result<Vec<MediaSourceInfo>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = MediaSourceRepository::new(&db);
+    repo.list_with_info()
+}
+
+/// Remove a media source
+#[tauri::command]
+pub async fn remove_source(
+    state: State<'_, Arc<AppState>>,
+    source_id: String,
+) -> Result<(), MediaMindError> {
+    let db = state.db.read().await;
+    let repo = MediaSourceRepository::new(&db);
+    repo.delete(&source_id)
+}
+
+/// Start scanning a source directory
+#[tauri::command]
+pub async fn scan_source(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    source_id: String,
+) -> Result<(), MediaMindError> {
+    // Clone what we need for the async task
+    let source_id_clone = source_id.clone();
+    let db = state.db.read().await.clone();
+    let scanner = MediaScanner::new(db.clone(), ScanConfig::default());
+
+    // Get source info
+    let source_root = {
+        let repo = MediaSourceRepository::new(&db);
+        let source = repo.get(&source_id)?.ok_or_else(|| {
+            MediaMindError::NotFound(format!("Source {} not found", source_id))
+        })?;
+        source.root_path
+    };
+
+    // Run scan asynchronously
+    tokio::spawn(async move {
+        let app_clone = app.clone();
+        let scanner = scanner;
+        let db_for_update = db;
+        let source_id_for_update = source_id_clone.clone();
+
+        // Emit scan start event
+        let _ = app_clone.emit("scan-started", &source_id_for_update);
+
+        let result = scanner.scan_directory(&source_id_clone, &source_root, Some(&|progress| {
+            let _ = app_clone.emit("scan-progress", &progress);
+        }));
+
+        // Update source last_scan_at
+        if let Ok(repo) = MediaSourceRepository::new(&db_for_update).list_with_info() {
+            if let Some(source) = repo.iter().find(|s| s.source.id == source_id_clone) {
+                let _ = MediaSourceRepository::new(&db_for_update).update(&source.source);
+            }
+        }
+
+        let _ = app_clone.emit("scan-completed", &result.map(|_| "success".to_string()));
+    });
+
+    Ok(())
+}
+
+/// Check if a path exists and is accessible
+#[tauri::command]
+pub async fn check_path(path: String) -> Result<bool, MediaMindError> {
+    Ok(std::path::Path::new(&path).exists())
+}
+
+/// Get directory contents for browser
+#[tauri::command]
+pub async fn list_directory(path: String) -> Result<Vec<DirEntry>, MediaMindError> {
+    let mut entries = Vec::new();
+    let root = std::path::Path::new(&path);
+
+    if !root.exists() {
+        return Err(MediaMindError::NotFound(format!("Path not found: {}", path)));
+    }
+
+    for entry in std::fs::read_dir(root)? {
+        if let Ok(entry) = entry {
+            let file_type = entry.file_type()?;
+            let is_dir = file_type.is_dir();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let full_path = entry.path().to_string_lossy().to_string();
+            let metadata = entry.metadata().ok();
+            let size = metadata.as_ref().map(|m| m.len() as i64).unwrap_or(0);
+            let modified = metadata
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64);
+
+            entries.push(DirEntry {
+                name,
+                full_path,
+                is_dir,
+                size,
+                modified,
+            });
+        }
+    }
+
+    // Sort: directories first, then alphabetically
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    Ok(entries)
+}
+
+#[derive(Debug, Serialize)]
+pub struct DirEntry {
+    pub name: String,
+    pub full_path: String,
+    pub is_dir: bool,
+    pub size: i64,
+    pub modified: Option<i64>,
+}

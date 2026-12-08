@@ -1,0 +1,237 @@
+//! Asset management commands
+
+use crate::db::database::Database;
+use crate::db::models::MediaAsset;
+use crate::db::repository::{FavoriteRepository, MediaAssetRepository, MediaSourceRepository};
+use crate::error::MediaMindError;
+use crate::AppState;
+use serde::Serialize;
+use std::sync::Arc;
+use tauri::State;
+
+/// Get all assets with optional filtering
+#[tauri::command]
+pub async fn get_assets(
+    state: State<'_, Arc<AppState>>,
+    source_id: Option<String>,
+    media_type: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<MediaAsset>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = MediaAssetRepository::new(&db);
+    repo.list(
+        source_id.as_deref(),
+        media_type.as_deref(),
+        limit.unwrap_or(100),
+        offset.unwrap_or(0),
+    )
+}
+
+/// Get a single asset by ID
+#[tauri::command]
+pub async fn get_asset(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+) -> Result<Option<MediaAsset>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = MediaAssetRepository::new(&db);
+    repo.get(asset_id)
+}
+
+/// Get the full filesystem path for an asset
+#[tauri::command]
+pub async fn get_asset_path(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+) -> Result<String, MediaMindError> {
+    let db = state.db.read().await;
+    let asset_repo = MediaAssetRepository::new(&db);
+    let source_repo = MediaSourceRepository::new(&db);
+
+    let asset = asset_repo.get(asset_id)?.ok_or_else(|| {
+        MediaMindError::NotFound(format!("Asset {} not found", asset_id))
+    })?;
+
+    let source = source_repo.get(&asset.source_id)?.ok_or_else(|| {
+        MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
+    })?;
+
+    Ok(format!(
+        "{}/{}",
+        source.root_path.trim_end_matches('/'),
+        asset.relative_path
+    ))
+}
+
+/// Get asset count with optional filter
+#[tauri::command]
+pub async fn get_asset_count(
+    state: State<'_, Arc<AppState>>,
+    source_id: Option<String>,
+) -> Result<i64, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = MediaAssetRepository::new(&db);
+    repo.count(source_id.as_deref())
+}
+
+/// Get duplicate assets
+#[tauri::command]
+pub async fn get_duplicates(state: State<'_, Arc<AppState>>) -> Result<Vec<Vec<MediaAsset>>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = MediaAssetRepository::new(&db);
+    repo.find_duplicates()
+}
+
+/// Toggle favorite status for an asset
+#[tauri::command]
+pub async fn toggle_favorite(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+) -> Result<bool, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = FavoriteRepository::new(&db);
+
+    if repo.is_favorite(asset_id)? {
+        repo.remove(asset_id)?;
+        Ok(false)
+    } else {
+        repo.add(asset_id)?;
+        Ok(true)
+    }
+}
+
+/// Check if asset is favorite
+#[tauri::command]
+pub async fn is_favorite(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+) -> Result<bool, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = FavoriteRepository::new(&db);
+    repo.is_favorite(asset_id)
+}
+
+/// Get all favorite asset IDs
+#[tauri::command]
+pub async fn get_favorites(state: State<'_, Arc<AppState>>) -> Result<Vec<i64>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = FavoriteRepository::new(&db);
+    repo.list()
+}
+
+/// Get timeline data - assets grouped by date
+#[derive(Debug, Serialize)]
+pub struct TimelineGroup {
+    pub date: String,
+    pub asset_ids: Vec<i64>,
+    pub count: i64,
+}
+
+#[tauri::command]
+pub async fn get_timeline(
+    state: State<'_, Arc<AppState>>,
+    source_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<TimelineGroup>, MediaMindError> {
+    let db = state.db.read().await;
+
+    let mut sql = String::from(
+        r#"SELECT a.id, COALESCE(a.captured_at, a.modified_at) as asset_time
+           FROM media_asset a
+           WHERE a.status = 'active'"#,
+    );
+
+    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+    if let Some(ref sid) = source_id {
+        sql.push_str(" AND a.source_id = ?");
+        params.push(Box::new(sid.clone()));
+    }
+
+    sql.push_str(" ORDER BY asset_time DESC LIMIT ?");
+    params.push(Box::new(limit.unwrap_or(1000)));
+
+    let params_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+
+    let conn = db.conn().lock();
+    let mut stmt = conn.prepare(&sql)?;
+
+    let rows: Vec<(i64, Option<i64>)> = stmt
+        .query_map(rusqlite::params_from_iter(params_refs.iter()), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Group by date
+    let mut groups: std::collections::BTreeMap<String, Vec<i64>> = std::collections::BTreeMap::new();
+
+    for (asset_id, timestamp) in rows {
+        let date_str = timestamp
+            .and_then(|ts| {
+                chrono::DateTime::from_timestamp(ts, 0)
+                    .map(|dt| dt.format("%Y-%m-%d").to_string())
+            })
+            .unwrap_or_else(|| "Unknown".to_string());
+
+        groups.entry(date_str).or_default().push(asset_id);
+    }
+
+    Ok(groups
+        .into_iter()
+        .map(|(date, asset_ids)| TimelineGroup {
+            date,
+            count: asset_ids.len() as i64,
+            asset_ids,
+        })
+        .collect())
+}
+
+/// Get assets by IDs
+#[tauri::command]
+pub async fn get_assets_by_ids(
+    state: State<'_, Arc<AppState>>,
+    ids: Vec<i64>,
+) -> Result<Vec<MediaAsset>, MediaMindError> {
+    let db = state.db.read().await;
+
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let placeholders: Vec<String> = ids.iter().map(|_| "?".to_string()).collect();
+    let sql = format!(
+        "SELECT * FROM media_asset WHERE id IN ({})",
+        placeholders.join(",")
+    );
+
+    let conn = db.conn().lock();
+    let params: Vec<&dyn rusqlite::ToSql> = ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+    let mut stmt = conn.prepare(&sql)?;
+
+    let assets = stmt
+        .query_map(rusqlite::params_from_iter(params.into_iter()), |row| {
+            Ok(MediaAsset {
+                id: row.get(0)?,
+                source_id: row.get(1)?,
+                relative_path: row.get(2)?,
+                filename: row.get(3)?,
+                extension: row.get(4)?,
+                media_type: row.get(5)?,
+                file_size: row.get(6)?,
+                modified_at: row.get(7)?,
+                captured_at: row.get(8)?,
+                width: row.get(9)?,
+                height: row.get(10)?,
+                duration_ms: row.get(11)?,
+                file_hash: row.get(12)?,
+                perceptual_hash: row.get(13)?,
+                thumbnail_path: row.get(14)?,
+                status: row.get(15)?,
+                ai_indexed: row.get(16)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(assets)
+}

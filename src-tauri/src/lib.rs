@@ -1,0 +1,161 @@
+//! MediaMind AI - Rust Backend Library
+//!
+//! Core modules for local-first AI media management:
+//! - db: SQLite database layer with schema and repositories
+//! - scanner: File system scanning and incremental detection
+//! - metadata: EXIF and media metadata extraction
+//! - thumbnail: Image/video thumbnail generation
+//! - ai: AI inference layer (CLIP embeddings via ONNX Runtime)
+//! - search: Hybrid search engine (vector + metadata + text)
+//! - task: Background task engine for indexing
+//! - fs: File system utilities and multi-volume support
+//! - commands: Tauri IPC commands exposed to frontend
+
+pub mod ai;
+pub mod commands;
+pub mod db;
+pub mod error;
+pub mod fs;
+pub mod metadata;
+pub mod scanner;
+pub mod search;
+pub mod task;
+pub mod thumbnail;
+
+pub use error::MediaMindError;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tauri::Manager;
+use tracing_subscriber::EnvFilter;
+
+/// Shared application state
+pub struct AppState {
+    pub db: Arc<tokio::sync::RwLock<db::database::Database>>,
+    pub task_engine: Arc<task::engine::TaskEngine>,
+    pub config_path: String,
+}
+
+impl AppState {
+    pub fn new(db_path: &str, config_path: &str) -> Result<Self, MediaMindError> {
+        let db = db::database::Database::new(db_path)?;
+        let task_engine = task::engine::TaskEngine::new(db.clone());
+
+        Ok(Self {
+            db: Arc::new(tokio::sync::RwLock::new(db)),
+            task_engine: Arc::new(task_engine),
+            config_path: config_path.to_string(),
+        })
+    }
+}
+
+/// Get default database path
+fn default_db_path() -> PathBuf {
+    let data_dir = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let app_dir = data_dir.join("MediaMind-AI");
+    std::fs::create_dir_all(&app_dir).ok();
+    app_dir.join("mediamind.db")
+}
+
+/// Get default config path
+fn default_config_path() -> PathBuf {
+    let data_dir = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    let app_dir = data_dir.join("MediaMind-AI");
+    std::fs::create_dir_all(&app_dir).ok();
+    app_dir.join("config.json")
+}
+
+/// Tauri application entry point
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // Initialize tracing
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .try_init();
+
+    // Get paths
+    let db_path = default_db_path();
+    let config_path = default_config_path();
+
+    tracing::info!("Starting MediaMind AI");
+    tracing::info!("Database: {}", db_path.display());
+
+    // Create app state
+    let app_state = AppState::new(
+        db_path.to_string_lossy().as_ref(),
+        config_path.to_string_lossy().as_ref(),
+    )
+    .expect("Failed to initialize app state");
+
+    let shared_state = Arc::new(app_state);
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        .manage(shared_state.clone())
+        .setup(|app| {
+            #[cfg(debug_assertions)]
+            {
+                let window = app.get_webview_window("main").unwrap();
+                window.open_devtools();
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            // Source management
+            commands::sources::add_source,
+            commands::sources::list_sources,
+            commands::sources::remove_source,
+            commands::sources::scan_source,
+            commands::sources::check_path,
+            commands::sources::list_directory,
+
+            // Asset management
+            commands::assets::get_assets,
+            commands::assets::get_asset,
+            commands::assets::get_asset_path,
+            commands::assets::get_asset_count,
+            commands::assets::get_duplicates,
+            commands::assets::toggle_favorite,
+            commands::assets::is_favorite,
+            commands::assets::get_favorites,
+            commands::assets::get_timeline,
+            commands::assets::get_assets_by_ids,
+
+            // Search
+            commands::search::search,
+            commands::search::suggest,
+            commands::search::find_similar,
+
+            // Tasks
+            commands::tasks::start_indexing,
+            commands::tasks::stop_indexing,
+            commands::tasks::get_index_progress,
+            commands::tasks::is_indexing,
+
+            // Collections
+            commands::collections::create_collection,
+            commands::collections::list_collections,
+            commands::collections::delete_collection,
+            commands::collections::add_to_collection,
+            commands::collections::remove_from_collection,
+            commands::collections::get_collection_items,
+            commands::collections::export_assets,
+
+            // System
+            commands::system::get_stats,
+            commands::system::get_app_data_dir,
+            commands::system::check_ffmpeg,
+            commands::system::check_ffprobe,
+            commands::system::get_model_info,
+            commands::system::backup_database,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
