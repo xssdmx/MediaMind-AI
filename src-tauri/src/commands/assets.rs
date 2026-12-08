@@ -57,11 +57,7 @@ pub async fn get_asset_path(
         MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
     })?;
 
-    Ok(format!(
-        "{}/{}",
-        source.root_path.trim_end_matches('/'),
-        asset.relative_path
-    ))
+    Ok(crate::fs::join_path(&source.root_path, &asset.relative_path))
 }
 
 /// Get asset count with optional filter

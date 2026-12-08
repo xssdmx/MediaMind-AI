@@ -10,7 +10,6 @@ use tauri::State;
 
 #[derive(Debug, Serialize)]
 pub struct CollectionWithCount {
-    #[serde(flatten)]
     pub collection: Collection,
     pub item_count: i64,
 }
@@ -130,11 +129,7 @@ pub async fn export_assets(
             }
         };
 
-        let src_path = format!(
-            "{}/{}",
-            source.root_path.trim_end_matches('/'),
-            asset.relative_path
-        );
+        let src_path = crate::fs::join_path(&source.root_path, &asset.relative_path);
         let dest_path = std::path::Path::new(&target_dir).join(&asset.filename);
 
         // Handle duplicate filenames

@@ -262,11 +262,7 @@ impl TaskEngine {
             MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
         })?;
 
-        let full_path = format!(
-            "{}/{}",
-            source.root_path.trim_end_matches('/'),
-            asset.relative_path
-        );
+        let full_path = crate::fs::join_path(&source.root_path, &asset.relative_path);
 
         let path = std::path::Path::new(&full_path);
         if !path.exists() {

@@ -22,6 +22,7 @@ import {
   checkFfmpeg,
   getModelInfo,
   search,
+  fileUrl,
 } from './api';
 import { MediaAsset } from './types';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
@@ -246,7 +247,7 @@ const TimelineThumb: React.FC<{ assetId: number; onClick: () => void }> = ({ ass
   return (
     <div onClick={onClick} className="aspect-square rounded-lg overflow-hidden bg-surface-800 cursor-pointer hover:ring-2 hover:ring-primary-500 transition-all">
       {asset.thumbnail_path ? (
-        <img src={`file://${asset.thumbnail_path}`} alt="" className="w-full h-full object-cover" />
+        <img src={fileUrl(asset.thumbnail_path)} alt="" className="w-full h-full object-cover" />
       ) : null}
     </div>
   );

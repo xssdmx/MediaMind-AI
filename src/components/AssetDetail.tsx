@@ -1,7 +1,7 @@
 import React from 'react';
 import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock } from 'lucide-react';
 import { MediaAsset, MediaSourceInfo } from '../types';
-import { openInShell, toggleFavorite, getAssetPath, getFavorites } from '../api';
+import { openInShell, toggleFavorite, getAssetPath, getFavorites, fileUrl } from '../api';
 import { useUIStore } from '../stores';
 
 interface AssetDetailProps {
@@ -69,7 +69,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source }) => {
         <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
           {asset.thumbnail_path ? (
             <img
-              src={`file://${asset.thumbnail_path}`}
+              src={fileUrl(asset.thumbnail_path)}
               alt={asset.filename}
               className="max-w-full max-h-full object-contain"
             />

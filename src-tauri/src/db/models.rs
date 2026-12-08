@@ -117,7 +117,7 @@ impl MediaAsset {
     }
 
     pub fn full_path(&self, source_root: &str) -> String {
-        format!("{}/{}", source_root.trim_end_matches('/'), self.relative_path)
+        crate::fs::join_path(source_root, &self.relative_path)
     }
 }
 
@@ -258,7 +258,6 @@ pub struct IndexProgress {
 /// Media source with additional stats
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaSourceInfo {
-    #[serde(flatten)]
     pub source: MediaSource,
     pub asset_count: i64,
     pub photo_count: i64,

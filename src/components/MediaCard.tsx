@@ -1,7 +1,7 @@
 import React from 'react';
 import { Play, Heart, ExternalLink, Clock } from 'lucide-react';
 import { MediaAsset } from '../types';
-import { isFavorite } from '../api';
+import { isFavorite, fileUrl } from '../api';
 import clsx from 'clsx';
 
 interface MediaCardProps {
@@ -34,7 +34,7 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }
       {/* Thumbnail or placeholder */}
       {asset.thumbnail_path ? (
         <img
-          src={`file://${asset.thumbnail_path}`}
+          src={fileUrl(asset.thumbnail_path)}
           alt={asset.filename}
           className="w-full h-full object-cover"
           loading="lazy"
