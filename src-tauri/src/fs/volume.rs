@@ -24,6 +24,7 @@ pub fn get_volume_id(path: &Path) -> Option<String> {
     #[cfg(target_os = "windows")]
     {
         // Get volume serial number from path
+        use std::os::windows::ffi::OsStrExt;
         let path_id: String = path
             .components()
             .next()
