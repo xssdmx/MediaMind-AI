@@ -1,0 +1,240 @@
+//! Database schema initialization and migration
+
+/// Current database schema version
+pub const SCHEMA_VERSION: i32 = 1;
+
+/// Initialize the database with all required tables and indexes
+pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    conn.execute_batch("PRAGMA journal_mode = WAL;")?;
+    conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
+    conn.execute_batch("PRAGMA cache_size = -64000;")?;
+
+    // Media sources (physical volumes / directories)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS media_source (
+            id TEXT PRIMARY KEY,
+            root_path TEXT NOT NULL,
+            volume_id TEXT,
+            display_name TEXT,
+            source_type TEXT DEFAULT 'local',
+            status TEXT DEFAULT 'online',
+            created_at INTEGER NOT NULL,
+            last_scan_at INTEGER
+        );
+        "#,
+    )?;
+
+    // Media assets (individual files)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS media_asset (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_id TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            extension TEXT,
+            media_type TEXT NOT NULL,
+            file_size INTEGER,
+            modified_at INTEGER,
+            captured_at INTEGER,
+            width INTEGER,
+            height INTEGER,
+            duration_ms INTEGER,
+            file_hash TEXT,
+            perceptual_hash TEXT,
+            thumbnail_path TEXT,
+            status TEXT DEFAULT 'active',
+            ai_indexed INTEGER DEFAULT 0,
+            FOREIGN KEY(source_id) REFERENCES media_source(id) ON DELETE CASCADE,
+            UNIQUE(source_id, relative_path)
+        );
+        "#,
+    )?;
+
+    // Indexes for media_asset
+    conn.execute_batch(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_asset_captured ON media_asset(captured_at);
+        CREATE INDEX IF NOT EXISTS idx_asset_type ON media_asset(media_type);
+        CREATE INDEX IF NOT EXISTS idx_asset_hash ON media_asset(file_hash);
+        CREATE INDEX IF NOT EXISTS idx_asset_source ON media_asset(source_id);
+        CREATE INDEX IF NOT EXISTS idx_asset_status ON media_asset(status);
+        CREATE INDEX IF NOT EXISTS idx_asset_size ON media_asset(file_size);
+        "#,
+    )?;
+
+    // Media frames (key frames extracted from videos)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS media_frame (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER NOT NULL,
+            timestamp_ms INTEGER NOT NULL,
+            thumbnail_path TEXT,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE
+        );
+        "#,
+    )?;
+
+    // Media embeddings (AI-generated vectors)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS media_embedding (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER NOT NULL,
+            frame_id INTEGER,
+            model_id TEXT NOT NULL,
+            vector BLOB NOT NULL,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE,
+            FOREIGN KEY(frame_id) REFERENCES media_frame(id) ON DELETE SET NULL
+        );
+        "#,
+    )?;
+
+    // Index for embeddings
+    conn.execute_batch(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_embedding_asset ON media_embedding(asset_id);
+        CREATE INDEX IF NOT EXISTS idx_embedding_model ON media_embedding(model_id);
+        "#,
+    )?;
+
+    // Media transcripts (ASR output)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS media_transcript (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER NOT NULL,
+            start_ms INTEGER,
+            end_ms INTEGER,
+            content TEXT,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE
+        );
+        "#,
+    )?;
+
+    // Full-text search virtual table for text content
+    conn.execute_batch(
+        r#"
+        CREATE VIRTUAL TABLE IF NOT EXISTS asset_fts USING fts5(
+            filename,
+            relative_path,
+            content='media_asset',
+            content_rowid='id',
+            tokenize='unicode61'
+        );
+        "#,
+    )?;
+
+    // Collections (user-created groups)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS collection (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT,
+            created_at INTEGER NOT NULL
+        );
+        "#,
+    )?;
+
+    // Collection items
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS collection_item (
+            collection_id TEXT NOT NULL,
+            asset_id INTEGER NOT NULL,
+            added_at INTEGER NOT NULL,
+            PRIMARY KEY(collection_id, asset_id),
+            FOREIGN KEY(collection_id) REFERENCES collection(id) ON DELETE CASCADE,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE
+        );
+        "#,
+    )?;
+
+    // Favorites
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS favorite (
+            asset_id INTEGER PRIMARY KEY,
+            added_at INTEGER NOT NULL,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE
+        );
+        "#,
+    )?;
+
+    // Tags
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS tag (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS asset_tag (
+            asset_id INTEGER NOT NULL,
+            tag_id INTEGER NOT NULL,
+            PRIMARY KEY(asset_id, tag_id),
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE,
+            FOREIGN KEY(tag_id) REFERENCES tag(id) ON DELETE CASCADE
+        );
+        "#,
+    )?;
+
+    // Task queue for background processing
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS media_task (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER,
+            source_id TEXT,
+            task_type TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            retry_count INTEGER DEFAULT 0,
+            max_retries INTEGER DEFAULT 3,
+            error_message TEXT,
+            progress REAL DEFAULT 0.0,
+            payload TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE SET NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_task_status ON media_task(status);
+        CREATE INDEX IF NOT EXISTS idx_task_type ON media_task(task_type);
+        CREATE INDEX IF NOT EXISTS idx_task_asset ON media_task(asset_id);
+        "#,
+    )?;
+
+    // Configuration (key-value)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS app_config (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        "#,
+    )?;
+
+    // Schema version tracking
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS schema_migration (
+            version INTEGER PRIMARY KEY,
+            applied_at INTEGER NOT NULL
+        );
+        "#,
+    )?;
+
+    // Insert initial schema version if not exists
+    let now = chrono::Utc::now().timestamp();
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migration (version, applied_at) VALUES (?1, ?2)",
+        rusqlite::params![SCHEMA_VERSION, now],
+    )?;
+
+    Ok(())
+}

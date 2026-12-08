@@ -1,0 +1,924 @@
+//! Repository layer
+//!
+//! Data access methods for all entities.
+
+use crate::db::database::Database;
+use crate::db::models::*;
+use crate::error::MediaMindError;
+
+/// Repository for media sources
+pub struct MediaSourceRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> MediaSourceRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn insert(&self, source: &MediaSource) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"INSERT INTO media_source (id, root_path, volume_id, display_name, source_type, status, created_at, last_scan_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+                rusqlite::params![
+                    source.id, source.root_path, source.volume_id, source.display_name,
+                    source.source_type, source.status, source.created_at, source.last_scan_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn update(&self, source: &MediaSource) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"UPDATE media_source SET root_path=?2, volume_id=?3, display_name=?4,
+                   source_type=?5, status=?6, last_scan_at=?7 WHERE id=?1"#,
+                rusqlite::params![
+                    source.id, source.root_path, source.volume_id, source.display_name,
+                    source.source_type, source.status, source.last_scan_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn get(&self, id: &str) -> Result<Option<MediaSource>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM media_source WHERE id = ?1")?;
+            let source = stmt
+                .query_row(rusqlite::params![id], |row| Self::read_source(row))
+                .ok();
+            Ok(source)
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<MediaSource>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM media_source ORDER BY created_at")?;
+            let sources = stmt
+                .query_map([], |row| Self::read_source(row))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(sources)
+        })
+    }
+
+    pub fn list_with_info(&self) -> Result<Vec<MediaSourceInfo>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                r#"SELECT ms.*,
+                      COUNT(ma.id) as asset_count,
+                      SUM(CASE WHEN ma.media_type = 'photo' THEN 1 ELSE 0 END) as photo_count,
+                      SUM(CASE WHEN ma.media_type = 'video' THEN 1 ELSE 0 END) as video_count,
+                      COALESCE(SUM(ma.file_size), 0) as total_size,
+                      SUM(CASE WHEN ma.ai_indexed = 1 THEN 1 ELSE 0 END) as indexed_count
+                   FROM media_source ms
+                   LEFT JOIN media_asset ma ON ms.id = ma.source_id
+                   GROUP BY ms.id
+                   ORDER BY ms.created_at"#,
+            )?;
+
+            let infos = stmt
+                .query_map([], |row| {
+                    Ok(MediaSourceInfo {
+                        source: MediaSource {
+                            id: row.get(0)?,
+                            root_path: row.get(1)?,
+                            volume_id: row.get(2)?,
+                            display_name: row.get(3)?,
+                            source_type: row.get(4)?,
+                            status: row.get(5)?,
+                            created_at: row.get(6)?,
+                            last_scan_at: row.get(7)?,
+                        },
+                        asset_count: row.get(8)?,
+                        photo_count: row.get(9)?,
+                        video_count: row.get(10)?,
+                        total_size: row.get(11)?,
+                        indexed_count: row.get(12)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(infos)
+        })
+    }
+
+    pub fn delete(&self, id: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute("DELETE FROM media_source WHERE id = ?1", rusqlite::params![id])?;
+            Ok(())
+        })
+    }
+
+    pub fn set_status(&self, id: &str, status: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_source SET status = ?1 WHERE id = ?2",
+                rusqlite::params![status, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn read_source(row: &rusqlite::Row) -> rusqlite::Result<MediaSource> {
+        Ok(MediaSource {
+            id: row.get(0)?,
+            root_path: row.get(1)?,
+            volume_id: row.get(2)?,
+            display_name: row.get(3)?,
+            source_type: row.get(4)?,
+            status: row.get(5)?,
+            created_at: row.get(6)?,
+            last_scan_at: row.get(7)?,
+        })
+    }
+}
+
+/// Repository for media assets
+pub struct MediaAssetRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> MediaAssetRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn insert(&self, asset: &MediaAsset) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"INSERT OR IGNORE INTO media_asset
+                   (source_id, relative_path, filename, extension, media_type, file_size,
+                    modified_at, captured_at, width, height, duration_ms, file_hash,
+                    perceptual_hash, thumbnail_path, status, ai_indexed)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"#,
+                rusqlite::params![
+                    asset.source_id, asset.relative_path, asset.filename, asset.extension,
+                    asset.media_type, asset.file_size, asset.modified_at, asset.captured_at,
+                    asset.width, asset.height, asset.duration_ms, asset.file_hash,
+                    asset.perceptual_hash, asset.thumbnail_path, asset.status, asset.ai_indexed
+                ],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn insert_many(&self, assets: &[MediaAsset]) -> Result<i64, MediaMindError> {
+        self.db.with_tx(|tx| {
+            let mut stmt = tx.prepare(
+                r#"INSERT OR IGNORE INTO media_asset
+                   (source_id, relative_path, filename, extension, media_type, file_size,
+                    modified_at, captured_at, width, height, duration_ms, file_hash,
+                    perceptual_hash, thumbnail_path, status, ai_indexed)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"#,
+            )?;
+
+            let mut total_inserted = 0i64;
+            for asset in assets {
+                let affected = stmt.execute(rusqlite::params![
+                    asset.source_id, asset.relative_path, asset.filename, asset.extension,
+                    asset.media_type, asset.file_size, asset.modified_at, asset.captured_at,
+                    asset.width, asset.height, asset.duration_ms, asset.file_hash,
+                    asset.perceptual_hash, asset.thumbnail_path, asset.status, asset.ai_indexed
+                ])?;
+                total_inserted += affected as i64;
+            }
+            Ok(total_inserted)
+        })
+    }
+
+    pub fn get(&self, id: i64) -> Result<Option<MediaAsset>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM media_asset WHERE id = ?1")?;
+            let asset = stmt
+                .query_row(rusqlite::params![id], |row| Self::read_asset(row))
+                .ok();
+            Ok(asset)
+        })
+    }
+
+    pub fn get_by_path(&self, source_id: &str, relative_path: &str) -> Result<Option<MediaAsset>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM media_asset WHERE source_id = ?1 AND relative_path = ?2",
+            )?;
+            let asset = stmt
+                .query_row(rusqlite::params![source_id, relative_path], |row| Self::read_asset(row))
+                .ok();
+            Ok(asset)
+        })
+    }
+
+    pub fn update(&self, asset: &MediaAsset) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"UPDATE media_asset SET file_size=?2, modified_at=?3, captured_at=?4,
+                   width=?5, height=?6, duration_ms=?7, file_hash=?8, perceptual_hash=?9,
+                   thumbnail_path=?10, status=?11, ai_indexed=?12 WHERE id=?1"#,
+                rusqlite::params![
+                    asset.id, asset.file_size, asset.modified_at, asset.captured_at,
+                    asset.width, asset.height, asset.duration_ms, asset.file_hash,
+                    asset.perceptual_hash, asset.thumbnail_path, asset.status, asset.ai_indexed
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_thumbnail(&self, id: i64, path: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_asset SET thumbnail_path = ?1 WHERE id = ?2",
+                rusqlite::params![path, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_ai_indexed(&self, id: i64, indexed: bool) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_asset SET ai_indexed = ?1 WHERE id = ?2",
+                rusqlite::params![indexed, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list(
+        &self,
+        source_id: Option<&str>,
+        media_type: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MediaAsset>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut sql = String::from("SELECT * FROM media_asset WHERE status = 'active'");
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+            if let Some(sid) = source_id {
+                sql.push_str(" AND source_id = ?");
+                params.push(Box::new(sid.to_string()));
+            }
+            if let Some(mt) = media_type {
+                sql.push_str(" AND media_type = ?");
+                params.push(Box::new(mt.to_string()));
+            }
+            sql.push_str(" ORDER BY COALESCE(captured_at, modified_at) DESC LIMIT ? OFFSET ?");
+
+            let limit_param: Box<dyn rusqlite::ToSql> = Box::new(limit);
+            let offset_param: Box<dyn rusqlite::ToSql> = Box::new(offset);
+            let all_params: Vec<&dyn rusqlite::ToSql> = params
+                .iter()
+                .map(|b| b.as_ref())
+                .chain(std::iter::once(limit_param.as_ref()))
+                .chain(std::iter::once(offset_param.as_ref()))
+                .collect();
+            let mut stmt = conn.prepare(&sql)?;
+            let assets = stmt
+                .query_map(rusqlite::params_from_iter(all_params.iter()), |row| Self::read_asset(row))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(assets)
+        })
+    }
+
+    pub fn count(&self, source_id: Option<&str>) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = if let Some(sid) = source_id {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM media_asset WHERE source_id = ?1",
+                    rusqlite::params![sid],
+                    |row| row.get(0),
+                )?
+            } else {
+                conn.query_row("SELECT COUNT(*) FROM media_asset", [], |row| row.get(0))?
+            };
+            Ok(count)
+        })
+    }
+
+    pub fn count_unindexed(&self) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_asset WHERE ai_indexed = 0 AND status = 'active'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    pub fn get_unindexed(&self, limit: i64) -> Result<Vec<MediaAsset>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM media_asset WHERE ai_indexed = 0 AND status = 'active' LIMIT ?1",
+            )?;
+            let assets = stmt
+                .query_map(rusqlite::params![limit], |row| Self::read_asset(row))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(assets)
+        })
+    }
+
+    pub fn delete_by_source(&self, source_id: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM media_asset WHERE source_id = ?1",
+                rusqlite::params![source_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn mark_offline(&self, source_id: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_asset SET status = 'offline' WHERE source_id = ?1",
+                rusqlite::params![source_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn mark_online(&self, source_id: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_asset SET status = 'active' WHERE source_id = ?1",
+                rusqlite::params![source_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Find duplicate files by hash
+    pub fn find_duplicates(&self) -> Result<Vec<Vec<MediaAsset>>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                r#"SELECT m1.* FROM media_asset m1
+                   INNER JOIN media_asset m2 ON m1.file_hash = m2.file_hash AND m1.id < m2.id
+                   WHERE m1.file_hash IS NOT NULL AND m1.status = 'active'
+                   GROUP BY m1.file_hash
+                   HAVING COUNT(*) > 1"#,
+            )?;
+            let groups: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let mut result = Vec::new();
+            for hash in groups {
+                let mut group_stmt = conn.prepare(
+                    "SELECT * FROM media_asset WHERE file_hash = ?1 AND status = 'active'",
+                )?;
+                let assets = group_stmt
+                    .query_map(rusqlite::params![hash], |row| Self::read_asset(row))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                if assets.len() > 1 {
+                    result.push(assets);
+                }
+            }
+            Ok(result)
+        })
+    }
+
+    fn read_asset(row: &rusqlite::Row) -> rusqlite::Result<MediaAsset> {
+        Ok(MediaAsset {
+            id: row.get(0)?,
+            source_id: row.get(1)?,
+            relative_path: row.get(2)?,
+            filename: row.get(3)?,
+            extension: row.get(4)?,
+            media_type: row.get(5)?,
+            file_size: row.get(6)?,
+            modified_at: row.get(7)?,
+            captured_at: row.get(8)?,
+            width: row.get(9)?,
+            height: row.get(10)?,
+            duration_ms: row.get(11)?,
+            file_hash: row.get(12)?,
+            perceptual_hash: row.get(13)?,
+            thumbnail_path: row.get(14)?,
+            status: row.get(15)?,
+            ai_indexed: row.get(16)?,
+        })
+    }
+}
+
+/// Repository for embeddings
+pub struct EmbeddingRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> EmbeddingRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn insert(&self, emb: &MediaEmbedding) -> Result<i64, MediaMindError> {
+        let vector_bytes = serialize_vector(&emb.vector);
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO media_embedding (asset_id, frame_id, model_id, vector) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![emb.asset_id, emb.frame_id, emb.model_id, vector_bytes],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn get_by_asset(&self, asset_id: i64) -> Result<Vec<MediaEmbedding>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, asset_id, frame_id, model_id, vector FROM media_embedding WHERE asset_id = ?1",
+            )?;
+            let embeddings = stmt
+                .query_map(rusqlite::params![asset_id], |row| {
+                    let vector_bytes: Vec<u8> = row.get(4)?;
+                    Ok(MediaEmbedding {
+                        id: row.get(0)?,
+                        asset_id: row.get(1)?,
+                        frame_id: row.get(2)?,
+                        model_id: row.get(3)?,
+                        vector: deserialize_vector(&vector_bytes),
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(embeddings)
+        })
+    }
+
+    pub fn delete_by_asset(&self, asset_id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM media_embedding WHERE asset_id = ?1",
+                rusqlite::params![asset_id],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+/// Repository for frames
+pub struct FrameRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> FrameRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn insert(&self, frame: &MediaFrame) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO media_frame (asset_id, timestamp_ms, thumbnail_path) VALUES (?1, ?2, ?3)",
+                rusqlite::params![frame.asset_id, frame.timestamp_ms, frame.thumbnail_path],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn insert_many(&self, asset_id: i64, frames: &[(i64, Option<String>)]) -> Result<(), MediaMindError> {
+        self.db.with_tx(|tx| {
+            let mut stmt = tx.prepare(
+                "INSERT INTO media_frame (asset_id, timestamp_ms, thumbnail_path) VALUES (?1, ?2, ?3)",
+            )?;
+            for (ts, thumb) in frames {
+                stmt.execute(rusqlite::params![asset_id, ts, thumb])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn get_by_asset(&self, asset_id: i64) -> Result<Vec<MediaFrame>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM media_frame WHERE asset_id = ?1 ORDER BY timestamp_ms",
+            )?;
+            let frames = stmt
+                .query_map(rusqlite::params![asset_id], |row| {
+                    Ok(MediaFrame {
+                        id: row.get(0)?,
+                        asset_id: row.get(1)?,
+                        timestamp_ms: row.get(2)?,
+                        thumbnail_path: row.get(3)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(frames)
+        })
+    }
+}
+
+/// Repository for tasks
+pub struct TaskRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> TaskRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn create(&self, task_type: &str, asset_id: Option<i64>, source_id: Option<&str>) -> Result<i64, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"INSERT INTO media_task (asset_id, source_id, task_type, status, created_at, updated_at)
+                   VALUES (?1, ?2, ?3, 'pending', ?4, ?4)"#,
+                rusqlite::params![asset_id, source_id, task_type, now],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn get_next(&self, task_type: Option<&str>, limit: i64) -> Result<Vec<MediaTask>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut sql = String::from(
+                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries",
+            );
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+            if let Some(tt) = task_type {
+                sql.push_str(" AND task_type = ?");
+                params.push(Box::new(tt.to_string()));
+            }
+            sql.push_str(" ORDER BY created_at ASC LIMIT ?");
+
+            let limit_param: Box<dyn rusqlite::ToSql> = Box::new(limit);
+            let all_params: Vec<&dyn rusqlite::ToSql> = params
+                .iter()
+                .map(|b| b.as_ref())
+                .chain(std::iter::once(limit_param.as_ref()))
+                .collect();
+            let mut stmt = conn.prepare(&sql)?;
+            let tasks = stmt
+                .query_map(rusqlite::params_from_iter(all_params.iter()), |row| Self::read_task(row))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(tasks)
+        })
+    }
+
+    pub fn update_status(&self, id: i64, status: &str, error: Option<&str>) -> Result<(), MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_task SET status = ?1, error_message = ?2, updated_at = ?3 WHERE id = ?4",
+                rusqlite::params![status, error, now, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_progress(&self, id: i64, progress: f64) -> Result<(), MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_task SET progress = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![progress, now, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn increment_retry(&self, id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_task SET retry_count = retry_count + 1, status = 'pending' WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn count_by_status(&self, status: &str) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_task WHERE status = ?1",
+                rusqlite::params![status],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    pub fn queue_count(&self) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_task WHERE status IN ('pending', 'running')",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    pub fn delete_completed(&self) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute("DELETE FROM media_task WHERE status = 'completed'", [])?;
+            Ok(())
+        })
+    }
+
+    fn read_task(row: &rusqlite::Row) -> rusqlite::Result<MediaTask> {
+        Ok(MediaTask {
+            id: row.get(0)?,
+            asset_id: row.get(1)?,
+            source_id: row.get(2)?,
+            task_type: row.get(3)?,
+            status: row.get(4)?,
+            retry_count: row.get(5)?,
+            max_retries: row.get(6)?,
+            error_message: row.get(7)?,
+            progress: row.get(8)?,
+            payload: row.get(9)?,
+            created_at: row.get(10)?,
+            updated_at: row.get(11)?,
+        })
+    }
+}
+
+/// Repository for collections
+pub struct CollectionRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> CollectionRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn create(&self, name: &str, description: Option<&str>) -> Result<Collection, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        let id = uuid::Uuid::new_v4().to_string();
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO collection (id, name, description, created_at) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![id, name, description, now],
+            )?;
+            Ok(())
+        })?;
+        Ok(Collection {
+            id,
+            name: name.to_string(),
+            description: description.map(|d| d.to_string()),
+            created_at: now,
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<Collection>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM collection ORDER BY created_at DESC")?;
+            let collections = stmt
+                .query_map([], |row| {
+                    Ok(Collection {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        description: row.get(2)?,
+                        created_at: row.get(3)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(collections)
+        })
+    }
+
+    pub fn add_item(&self, collection_id: &str, asset_id: i64) -> Result<(), MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO collection_item (collection_id, asset_id, added_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![collection_id, asset_id, now],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn remove_item(&self, collection_id: &str, asset_id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM collection_item WHERE collection_id = ?1 AND asset_id = ?2",
+                rusqlite::params![collection_id, asset_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn get_items(&self, collection_id: &str) -> Result<Vec<i64>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT asset_id FROM collection_item WHERE collection_id = ?1",
+            )?;
+            let ids = stmt
+                .query_map(rusqlite::params![collection_id], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+    }
+
+    pub fn item_count(&self, collection_id: &str) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM collection_item WHERE collection_id = ?1",
+                rusqlite::params![collection_id],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    pub fn delete(&self, collection_id: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM collection WHERE id = ?1",
+                rusqlite::params![collection_id],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+/// Repository for favorites
+pub struct FavoriteRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> FavoriteRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn add(&self, asset_id: i64) -> Result<(), MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO favorite (asset_id, added_at) VALUES (?1, ?2)",
+                rusqlite::params![asset_id, now],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn remove(&self, asset_id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM favorite WHERE asset_id = ?1",
+                rusqlite::params![asset_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn is_favorite(&self, asset_id: i64) -> Result<bool, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM favorite WHERE asset_id = ?1",
+                rusqlite::params![asset_id],
+                |row| row.get(0),
+            )?;
+            Ok(count > 0)
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<i64>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT asset_id FROM favorite ORDER BY added_at DESC")?;
+            let ids = stmt
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+    }
+}
+
+/// Repository for FTS5 full-text search
+pub struct FullTextRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> FullTextRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn sync(&self) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            // Rebuild FTS index from media_asset
+            conn.execute_batch(
+                r#"
+                INSERT OR REPLACE INTO asset_fts(rowid, filename, relative_path)
+                SELECT id, filename, relative_path FROM media_asset WHERE status = 'active';
+                "#,
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn update_asset(&self, asset: &MediaAsset) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            if let Some(id) = asset.id {
+                conn.execute(
+                    "INSERT OR REPLACE INTO asset_fts(rowid, filename, relative_path) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![id, asset.filename, asset.relative_path],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_asset(&self, id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM asset_fts WHERE rowid = ?1",
+                rusqlite::params![id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Search using FTS5 with BM25 ranking
+    pub fn search(&self, query: &str, limit: i64) -> Result<Vec<FtsResult>, MediaMindError> {
+        // Escape special FTS characters
+        let escaped = escape_fts_query(query);
+        let fts_query = format!("{}*", escaped); // prefix match
+
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                r#"SELECT rowid, rank FROM asset_fts WHERE asset_fts MATCH ?1 ORDER BY rank LIMIT ?2"#,
+            )?;
+            let results = stmt
+                .query_map(rusqlite::params![fts_query, limit], |row| {
+                    Ok(FtsResult {
+                        asset_id: row.get(0)?,
+                        rank: row.get(1)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(results)
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FtsResult {
+    pub asset_id: i64,
+    pub rank: f64,
+}
+
+fn escape_fts_query(query: &str) -> String {
+    query
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' {
+                c.to_string()
+            } else {
+                format!(" {}", c)
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Serialize f32 vector to bytes (little-endian)
+pub fn serialize_vector(vector: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(vector.len() * 4);
+    for &v in vector {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    bytes
+}
+
+/// Deserialize bytes back to f32 vector
+pub fn deserialize_vector(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .chunks_exact(4)
+        .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap_or([0u8; 4])))
+        .collect()
+}
+
+/// Compute cosine similarity between two vectors
+pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+
+    let mut dot = 0.0f64;
+    let mut norm_a = 0.0f64;
+    let mut norm_b = 0.0f64;
+
+    for i in 0..a.len() {
+        dot += a[i] as f64 * b[i] as f64;
+        norm_a += (a[i] as f64).powi(2);
+        norm_b += (b[i] as f64).powi(2);
+    }
+
+    let norm_a = norm_a.sqrt();
+    let norm_b = norm_b.sqrt();
+
+    if norm_a == 0.0 || norm_b == 0.0 {
+        return 0.0;
+    }
+
+    dot / (norm_a * norm_b)
+}

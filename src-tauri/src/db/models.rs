@@ -1,0 +1,268 @@
+//! Data models for MediaMind AI
+//!
+//! These structs map to database tables and are used throughout the application.
+
+use serde::{Deserialize, Serialize};
+
+/// Media source - represents a directory or volume
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaSource {
+    pub id: String,
+    pub root_path: String,
+    pub volume_id: Option<String>,
+    pub display_name: Option<String>,
+    pub source_type: String,
+    pub status: String,
+    pub created_at: i64,
+    pub last_scan_at: Option<i64>,
+}
+
+impl MediaSource {
+    pub fn new(id: &str, root_path: &str) -> Self {
+        let now = chrono::Utc::now().timestamp();
+        Self {
+            id: id.to_string(),
+            root_path: root_path.to_string(),
+            volume_id: None,
+            display_name: None,
+            source_type: "local".to_string(),
+            status: "online".to_string(),
+            created_at: now,
+            last_scan_at: None,
+        }
+    }
+}
+
+/// Media type enum
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaType {
+    Photo,
+    Video,
+    Audio,
+}
+
+impl std::fmt::Display for MediaType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MediaType::Photo => write!(f, "photo"),
+            MediaType::Video => write!(f, "video"),
+            MediaType::Audio => write!(f, "audio"),
+        }
+    }
+}
+
+impl MediaType {
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        let ext = ext.to_lowercase();
+        match ext.as_str() {
+            "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tiff" | "tif" | "gif" | "heic" | "heif"
+            | "avif" => Some(MediaType::Photo),
+            "mp4" | "mov" | "avi" | "mkv" | "wmv" | "flv" | "webm" | "m4v" | "3gp" | "ts"
+            | "mts" | "m2ts" | "vob" | "ogv" => Some(MediaType::Video),
+            "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "wma" => Some(MediaType::Audio),
+            _ => None,
+        }
+    }
+}
+
+/// Media asset - an individual file in the library
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaAsset {
+    pub id: Option<i64>,
+    pub source_id: String,
+    pub relative_path: String,
+    pub filename: String,
+    pub extension: Option<String>,
+    pub media_type: String,
+    pub file_size: Option<i64>,
+    pub modified_at: Option<i64>,
+    pub captured_at: Option<i64>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub file_hash: Option<String>,
+    pub perceptual_hash: Option<String>,
+    pub thumbnail_path: Option<String>,
+    pub status: String,
+    pub ai_indexed: bool,
+}
+
+impl MediaAsset {
+    pub fn new(source_id: &str, relative_path: &str, filename: &str, media_type: MediaType) -> Self {
+        let ext = std::path::Path::new(filename)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase());
+
+        Self {
+            id: None,
+            source_id: source_id.to_string(),
+            relative_path: relative_path.to_string(),
+            filename: filename.to_string(),
+            extension: ext,
+            media_type: media_type.to_string(),
+            file_size: None,
+            modified_at: None,
+            captured_at: None,
+            width: None,
+            height: None,
+            duration_ms: None,
+            file_hash: None,
+            perceptual_hash: None,
+            thumbnail_path: None,
+            status: "active".to_string(),
+            ai_indexed: false,
+        }
+    }
+
+    pub fn full_path(&self, source_root: &str) -> String {
+        format!("{}/{}", source_root.trim_end_matches('/'), self.relative_path)
+    }
+}
+
+/// Media frame - a key frame extracted from video
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaFrame {
+    pub id: Option<i64>,
+    pub asset_id: i64,
+    pub timestamp_ms: i64,
+    pub thumbnail_path: Option<String>,
+}
+
+/// Media embedding - AI-generated vector for semantic search
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaEmbedding {
+    pub id: Option<i64>,
+    pub asset_id: i64,
+    pub frame_id: Option<i64>,
+    pub model_id: String,
+    pub vector: Vec<f32>,
+}
+
+/// Search result with score
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResult {
+    pub asset_id: i64,
+    pub score: f64,
+    pub asset: Option<MediaAsset>,
+    pub frame_timestamp_ms: Option<i64>,
+    pub match_type: MatchType,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchType {
+    Semantic,
+    Metadata,
+    Text,
+    Hybrid,
+}
+
+/// Task type enum
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskType {
+    Scan,
+    Thumbnail,
+    Embedding,
+    FrameExtraction,
+    Metadata,
+    Ocr,
+    Transcription,
+    DuplicateDetection,
+}
+
+impl TaskType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TaskType::Scan => "scan",
+            TaskType::Thumbnail => "thumbnail",
+            TaskType::Embedding => "embedding",
+            TaskType::FrameExtraction => "frame_extraction",
+            TaskType::Metadata => "metadata",
+            TaskType::Ocr => "ocr",
+            TaskType::Transcription => "transcription",
+            TaskType::DuplicateDetection => "duplicate_detection",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "scan" => Some(TaskType::Scan),
+            "thumbnail" => Some(TaskType::Thumbnail),
+            "embedding" => Some(TaskType::Embedding),
+            "frame_extraction" => Some(TaskType::FrameExtraction),
+            "metadata" => Some(TaskType::Metadata),
+            "ocr" => Some(TaskType::Ocr),
+            "transcription" => Some(TaskType::Transcription),
+            "duplicate_detection" => Some(TaskType::DuplicateDetection),
+            _ => None,
+        }
+    }
+}
+
+/// Background task
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaTask {
+    pub id: Option<i64>,
+    pub asset_id: Option<i64>,
+    pub source_id: Option<String>,
+    pub task_type: String,
+    pub status: String,
+    pub retry_count: i64,
+    pub max_retries: i64,
+    pub error_message: Option<String>,
+    pub progress: f64,
+    pub payload: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Collection - user-defined group of assets
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Collection {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub created_at: i64,
+}
+
+/// Scan progress information
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanProgress {
+    pub source_id: String,
+    pub total_files: i64,
+    pub processed: i64,
+    pub new_files: i64,
+    pub updated_files: i64,
+    pub skipped_files: i64,
+    pub failed_files: i64,
+    pub current_file: Option<String>,
+    pub phase: String,
+    pub percentage: f64,
+}
+
+/// Index progress information
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndexProgress {
+    pub total_assets: i64,
+    pub indexed_assets: i64,
+    pub pending_assets: i64,
+    pub current_task: Option<String>,
+    pub current_file: Option<String>,
+    pub percentage: f64,
+    pub is_running: bool,
+}
+
+/// Media source with additional stats
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaSourceInfo {
+    #[serde(flatten)]
+    pub source: MediaSource,
+    pub asset_count: i64,
+    pub photo_count: i64,
+    pub video_count: i64,
+    pub total_size: i64,
+    pub indexed_count: i64,
+}
