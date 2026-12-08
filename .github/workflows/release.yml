@@ -75,9 +75,12 @@ jobs:
         with:
           name: ${{ matrix.label }}
           path: |
-            src-tauri/target/release/bundle/**/*
-            !src-tauri/target/release/bundle/**/*.pdb
-            !src-tauri/target/release/bundle/**/*.ilk
+            src-tauri/target/release/bundle/**/*.deb
+            src-tauri/target/release/bundle/**/*.AppImage
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.pkg
           if-no-files-found: warn
 
   # ============== macOS (OPTIONAL — doesn't block release) ==============
@@ -115,9 +118,9 @@ jobs:
         with:
           name: macOS (dmg)
           path: |
-            src-tauri/target/release/bundle/**/*
-            !src-tauri/target/release/bundle/**/*.pdb
-            !src-tauri/target/release/bundle/**/*.ilk
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.app.tar.gz
+            src-tauri/target/release/bundle/**/*.pkg
           if-no-files-found: warn
 
   # ============== CREATE GITHUB RELEASE ==============
