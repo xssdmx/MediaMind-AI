@@ -21,8 +21,9 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
       setLoading(true);
       try {
         const response = await search({ text, limit: 50 });
-        // SearchResponse contains SearchResult wrappers; MediaGrid expects assets.
-        setResults(response.results.map((r: any) => r.asset).filter(Boolean));
+        // Keep the full SearchResult wrapper so a video hit's frame_timestamp_ms
+        // survives to the detail view; pages map `.asset` for the grid.
+        setResults(response.results.filter((r) => r.asset));
       } catch (err) {
         console.error('Search failed:', err);
       } finally {

@@ -4,7 +4,9 @@
 
 use crate::db::database::Database;
 use crate::db::models::{AiModel, IndexProgress, MediaTask};
-use crate::db::repository::{AiModelRepository, MediaSourceRepository, TaskRepository};
+use crate::db::repository::{
+    AiModelRepository, EmbeddingRepository, FrameRepository, MediaSourceRepository, TaskRepository,
+};
 use crate::error::MediaMindError;
 use crate::search::vector_store::{SqliteVectorStore, VectorStore};
 use std::sync::Arc;
@@ -153,6 +155,7 @@ impl TaskEngine {
         ));
         let can_embed = crate::ai::embedding::EmbeddingGenerator::new(model_manager)
             .can_generate_image_embeddings();
+        let ffmpeg_ok = ffmpeg_available();
 
         let unindexed = asset_repo.get_unindexed(i64::MAX)?;
         let mut queued = 0i64;
@@ -173,18 +176,16 @@ impl TaskEngine {
                 let _ = task_repo.create("embedding", Some(asset_id), Some(&asset.source_id));
             }
 
-            // Queue frame extraction + embedding for videos
-            if asset.media_type == "video" {
-                if !task_repo.active_exists(asset_id, "frame_extraction")? {
-                    let _ = task_repo.create(
-                        "frame_extraction",
-                        Some(asset_id),
-                        Some(&asset.source_id),
-                    );
-                }
-                if can_embed && !task_repo.active_exists(asset_id, "embedding")? {
-                    let _ = task_repo.create("embedding", Some(asset_id), Some(&asset.source_id));
-                }
+            // Queue frame extraction for videos (requires ffmpeg). Frame
+            // embeddings are generated inside frame_extraction when an image
+            // model is available, so no separate video embedding task is
+            // queued.
+            if asset.media_type == "video"
+                && ffmpeg_ok
+                && !task_repo.active_exists(asset_id, "frame_extraction")?
+            {
+                let _ =
+                    task_repo.create("frame_extraction", Some(asset_id), Some(&asset.source_id));
             }
 
             queued += 1;
@@ -406,7 +407,20 @@ impl TaskEngine {
         Ok(())
     }
 
-    /// Process frame extraction task
+    /// Process frame extraction for a video.
+    ///
+    /// Pipeline:
+    /// 1. ffprobe — refresh `duration_ms` / width / height on the asset row.
+    /// 2. ffmpeg — extract sparse keyframes (bounded count).
+    /// 3. dHash — drop near-duplicate consecutive frames.
+    /// 4. Persist `media_frame` rows; when an image embedding model is
+    ///    available, embed each kept frame scoped under `frame_id` so semantic
+    ///    search can match a video and return the timestamp to jump to.
+    ///
+    /// Without ffmpeg this task is never queued (see `queue_indexing`). Without
+    /// an AI model, frames are still extracted/stored but no vectors are
+    /// produced and `ai_indexed` is left false — search degrades to keyword
+    /// matching honestly rather than pretending semantic ran.
     async fn process_frame_extraction(
         db: &Database,
         task: &MediaTask,
@@ -415,12 +429,161 @@ impl TaskEngine {
             MediaMindError::Task("No asset_id for frame extraction task".to_string())
         })?;
 
-        // Similar to embedding - this requires ffmpeg to be available
+        let asset_repo = crate::db::repository::MediaAssetRepository::new(db);
+        let source_repo = MediaSourceRepository::new(db);
+        let frame_repo = FrameRepository::new(db);
+
+        let asset = asset_repo
+            .get(asset_id)?
+            .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
+
+        if asset.media_type != "video" {
+            return Ok(());
+        }
+
+        let source = source_repo.get(&asset.source_id)?.ok_or_else(|| {
+            MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
+        })?;
+
+        let full_path = crate::fs::join_path(&source.root_path, &asset.relative_path);
+        let path = std::path::Path::new(&full_path);
+        if !path.exists() {
+            return Err(MediaMindError::Task(format!(
+                "File not found: {}",
+                full_path
+            )));
+        }
+
+        // 1. Probe video metadata and persist just duration/dimensions. A
+        //    targeted update avoids clobbering a `thumbnail_path` written
+        //    concurrently by the thumbnail task.
+        let mut duration_ms = asset.duration_ms;
+        if let Ok(meta) = crate::metadata::metadata::extract_video_metadata(path) {
+            if meta.duration_ms.is_some() {
+                duration_ms = meta.duration_ms;
+            }
+            if meta.duration_ms.is_some() || meta.width.is_some() || meta.height.is_some() {
+                let _ = asset_repo.update_video_metadata(
+                    asset_id,
+                    meta.duration_ms,
+                    meta.width,
+                    meta.height,
+                );
+            }
+        }
+
+        // 2. Extract sparse keyframes.
+        let thumb_config = crate::thumbnail::thumbnail::ThumbnailConfig::default();
+        let generator = crate::thumbnail::thumbnail::ThumbnailGenerator::new(thumb_config);
+        let max_frames = 30;
+        let keyframes =
+            generator.extract_video_keyframes(path, asset_id, max_frames, duration_ms)?;
+
+        if keyframes.is_empty() {
+            // Unreadable stream / decode failure — not a crash, but the video
+            // is not semantically indexable. Leave ai_indexed false.
+            tracing::warn!("No keyframes extracted for asset {}", asset_id);
+            return Ok(());
+        }
+
+        // 3. dHash dedup of consecutive frames. Only frames with a readable
+        //    path participate; extract always sets a path on success.
+        let hashable: Vec<&crate::thumbnail::thumbnail::KeyframeInfo> = keyframes
+            .iter()
+            .filter(|k| k.thumbnail_path.is_some())
+            .collect();
+        let hashes: Vec<String> = hashable
+            .iter()
+            .filter_map(|k| k.thumbnail_path.as_ref())
+            .map(|p| crate::metadata::metadata::compute_difference_hash(p).unwrap_or_default())
+            .collect();
+        let kept_indices =
+            crate::thumbnail::thumbnail::dedup_consecutive_by_hash(&hashable, &hashes, 5);
+
+        // 4. Persist frames + optional per-frame embeddings. Clear any frames
+        //    / vectors from a previous run first so re-indexing (e.g. after
+        //    adding a model) never accumulates duplicates or orphan vectors.
+        //    Embeddings are deleted before frames to avoid the frame FK's
+        //    `ON DELETE SET NULL` leaving an asset-level orphan behind.
+        let _ = EmbeddingRepository::new(db).delete_by_asset(asset_id);
+        let _ = frame_repo.delete_by_asset(asset_id);
+
+        let model_manager = Arc::new(crate::ai::model::ModelManager::new(
+            &crate::ai::model::default_model_dir(),
+        ));
+        let embedding_gen = crate::ai::embedding::EmbeddingGenerator::new(model_manager);
+        let can_embed = embedding_gen.can_generate_image_embeddings();
+        let store = SqliteVectorStore::new(db);
+        let mut embedded_any = false;
+
+        for idx in kept_indices {
+            let kf = hashable[idx];
+            let thumb_str = kf
+                .thumbnail_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string());
+            let frame_id = frame_repo.insert(&crate::db::models::MediaFrame {
+                id: None,
+                asset_id,
+                timestamp_ms: kf.timestamp_ms,
+                thumbnail_path: thumb_str,
+            })?;
+
+            if can_embed {
+                if let Some(frame_path) = &kf.thumbnail_path {
+                    match embedding_gen.generate_image_embedding(frame_path) {
+                        Ok(vector) => {
+                            let _ = store.upsert(
+                                asset_id,
+                                Some(frame_id),
+                                embedding_gen.model_id(),
+                                &vector,
+                            );
+                            embedded_any = true;
+                        }
+                        Err(e) => {
+                            tracing::warn!("Frame {} embedding failed: {}", frame_id, e);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Record the producing model (idempotent) and mark the video indexed
+        // only when vectors were actually produced.
+        if embedded_any {
+            let _ = AiModelRepository::new(db).upsert(&AiModel {
+                id: embedding_gen.model_id().to_string(),
+                model_name: "OpenCLIP ViT-B/32".to_string(),
+                model_version: "1.0.0".to_string(),
+                embedding_dim: crate::ai::embedding::EMBEDDING_DIM as i64,
+                preprocessing_version: embedding_gen.preprocessing_version().to_string(),
+                model_path: None,
+                checksum: None,
+                status: "ready".to_string(),
+                created_at: chrono::Utc::now().timestamp(),
+            });
+            let _ = asset_repo.set_ai_indexed(asset_id, true);
+        }
+
         tracing::info!(
-            "Frame extraction for asset {} skipped (ffmpeg check)",
-            asset_id
+            "Frames for asset {}: extracted={}, kept_after_dedup={}, embedded={}",
+            asset_id,
+            keyframes.len(),
+            kept_indices.len(),
+            embedded_any
         );
 
         Ok(())
     }
+}
+
+/// Check whether the `ffmpeg` CLI is on PATH. Used to gate video frame
+/// extraction so a missing binary does not produce thousands of failed tasks.
+fn ffmpeg_available() -> bool {
+    std::process::Command::new("ffmpeg")
+        .args(["-version"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }

@@ -7,12 +7,14 @@ import { useUIStore } from '../stores';
 interface AssetDetailProps {
   asset: MediaAsset;
   source?: MediaSourceInfo;
+  startTimeMs?: number | null;
 }
 
-const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source }) => {
+const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source, startTimeMs = null }) => {
   const { closeAssetDetail } = useUIStore();
   const [isFav, setIsFav] = React.useState(false);
   const [filePath, setFilePath] = React.useState<string>('');
+  const videoRef = React.useRef<HTMLVideoElement>(null);
 
   React.useEffect(() => {
     if (asset.id) {
@@ -20,6 +22,17 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source }) => {
       getFavorites().then((favs) => setIsFav(favs.includes(asset.id!))).catch(() => {});
     }
   }, [asset.id]);
+
+  // Jump to the matched keyframe once the video metadata is available.
+  const seekToStart = () => {
+    if (startTimeMs != null && videoRef.current) {
+      videoRef.current.currentTime = startTimeMs / 1000;
+    }
+  };
+  React.useEffect(() => {
+    seekToStart();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startTimeMs]);
 
   const handleToggleFavorite = async () => {
     if (asset.id) {
@@ -71,11 +84,20 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source }) => {
         <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
           {previewPath ? (
             isVideo ? (
-              <video
-                src={fileUrl(previewPath)}
-                controls
-                className="max-w-full max-h-full object-contain"
-              />
+              <div className="relative w-full h-full flex items-center justify-center">
+                <video
+                  ref={videoRef}
+                  src={fileUrl(previewPath)}
+                  controls
+                  onLoadedMetadata={seekToStart}
+                  className="max-w-full max-h-full object-contain"
+                />
+                {startTimeMs != null && (
+                  <div className="absolute top-3 left-3 bg-black/70 text-white text-xs px-2 py-1 rounded backdrop-blur-sm">
+                    Jumped to {formatDuration(startTimeMs)}
+                  </div>
+                )}
+              </div>
             ) : (
               <img
                 src={fileUrl(previewPath)}

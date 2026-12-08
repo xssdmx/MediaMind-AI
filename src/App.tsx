@@ -32,7 +32,7 @@ import { listen } from '@tauri-apps/api/event';
 // Layout component shared across pages
 const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { setSources } = useSourcesStore();
-  const { setStats, showAddSource, showAssetDetail, selectedAssetId } = useUIStore();
+  const { setStats, showAddSource, showAssetDetail, selectedAssetId, selectedFrameTimestampMs } = useUIStore();
   const [selectedAssetInfo, setSelectedAssetInfo] = useState<{ asset: MediaAsset } | null>(null);
 
   // Load initial data
@@ -95,7 +95,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         <main className="flex-1 overflow-auto">{children}</main>
       </div>
       {showAssetDetail && selectedAssetInfo && (
-        <AssetDetail asset={selectedAssetInfo.asset} />
+        <AssetDetail asset={selectedAssetInfo.asset} startTimeMs={selectedFrameTimestampMs} />
       )}
       {showAddSource && <AddSourceModal />}
     </div>
@@ -108,7 +108,9 @@ const AllMediaPage: React.FC = () => {
   const { openAssetDetail } = useUIStore();
   const { query, results } = useSearchStore();
   const isSearching = query.trim().length > 0;
-  const displayedAssets = isSearching ? (results as MediaAsset[]) : assets;
+  const displayedAssets: MediaAsset[] = isSearching
+    ? results.map((r) => r.asset!).filter(Boolean)
+    : assets;
 
   useEffect(() => {
     const load = async () => {
@@ -138,7 +140,11 @@ const AllMediaPage: React.FC = () => {
       <MediaGrid
         assets={displayedAssets}
         loading={loading}
-        onAssetClick={(a) => a.id && openAssetDetail(a.id)}
+        onAssetClick={(a) => {
+          if (!a.id) return;
+          const hit = results.find((r) => r.asset?.id === a.id);
+          openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
+        }}
         emptyMessage={isSearching ? 'No media matches your search.' : undefined}
       />
     </div>
@@ -158,10 +164,7 @@ const SearchPage: React.FC = () => {
     setLoading(true);
     try {
       const response = await search({ text, limit: 50 });
-      const mapped = response.results
-        .map((r: any) => r.asset)
-        .filter(Boolean) as MediaAsset[];
-      setResults(mapped as any);
+      setResults(response.results.filter((r) => r.asset));
     } finally {
       setLoading(false);
     }
@@ -191,9 +194,13 @@ const SearchPage: React.FC = () => {
         )}
 
         <MediaGrid
-          assets={results as MediaAsset[]}
+          assets={results.map((r) => r.asset!).filter(Boolean)}
           loading={loading}
-          onAssetClick={(a) => a.id && openAssetDetail(a.id)}
+          onAssetClick={(a) => {
+            if (!a.id) return;
+            const hit = results.find((r) => r.asset?.id === a.id);
+            openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
+          }}
           emptyMessage="Try searching for something like 'sunset at the beach' or 'photos from 2023'"
         />
         {/* We expose handleSearch via window event since no state-based search routing is needed */}

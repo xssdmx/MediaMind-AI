@@ -14,7 +14,8 @@ use crate::ai::model::ModelManager;
 use crate::db::database::Database;
 use crate::db::models::{MatchType, MediaAsset, MediaType, SearchResult};
 use crate::db::repository::{
-    cosine_similarity as db_cosine, EmbeddingRepository, FullTextRepository, MediaAssetRepository,
+    cosine_similarity as db_cosine, EmbeddingRepository, FrameRepository, FullTextRepository,
+    MediaAssetRepository,
 };
 use crate::error::MediaMindError;
 use std::sync::Arc;
@@ -96,21 +97,38 @@ impl HybridSearchEngine {
             // and does not depend on the optional FTS index being rebuilt.
             let keyword_score = self.compute_metadata_score(asset, &parsed);
 
-            // Semantic score (best matching embedding for this asset).
-            let semantic_score = match &text_embedding {
+            // Semantic score (best matching embedding for this asset). Track
+            // which frame produced the best score so a video hit can carry the
+            // timestamp to jump to; photo embeddings have frame_id = None.
+            let (semantic_score, best_frame_id) = match &text_embedding {
                 Some(text_emb) => {
                     let asset_id = asset.id.unwrap_or(0);
                     match emb_repo.get_by_asset(asset_id) {
                         Ok(embeddings) => embeddings
                             .iter()
                             .filter(|e| e.vector.len() == text_emb.len())
-                            .map(|e| cosine_similarity(text_emb, &e.vector) as f64)
-                            .fold(0.0f64, f64::max),
-                        Err(_) => 0.0,
+                            .map(|e| (cosine_similarity(text_emb, &e.vector) as f64, e.frame_id))
+                            .fold((0.0f64, None), |(best_s, best_f), (s, f)| {
+                                if s > best_s {
+                                    (s, f)
+                                } else {
+                                    (best_s, best_f)
+                                }
+                            }),
+                        Err(_) => (0.0, None),
                     }
                 }
-                None => 0.0,
+                None => (0.0, None),
             };
+
+            // Resolve the matched frame's timestamp (videos only).
+            let frame_timestamp_ms = best_frame_id.and_then(|fid| {
+                FrameRepository::new(&self.db)
+                    .get(fid)
+                    .ok()
+                    .flatten()
+                    .map(|f| f.timestamp_ms)
+            });
 
             // Ranking: semantic leads when available; otherwise keyword only.
             // Recency/quality are intentionally excluded (see module docs).
@@ -140,7 +158,7 @@ impl HybridSearchEngine {
                 asset_id: asset.id.unwrap_or(0),
                 score: combined,
                 asset: Some(asset.clone()),
-                frame_timestamp_ms: None,
+                frame_timestamp_ms,
                 match_type,
             });
         }

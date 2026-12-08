@@ -171,7 +171,14 @@ impl ThumbnailGenerator {
         }
     }
 
-    /// Extract key frames from a video for semantic indexing
+    /// Extract key frames from a video for semantic indexing.
+    ///
+    /// Timestamps are chosen by [`select_keyframe_timestamps`]. Pass a real
+    /// `duration_ms` (from ffprobe) for even coverage; when it is unknown the
+    /// scheduler falls back to one frame every 5s up to `max_frames`.
+    ///
+    /// Each frame is written as a 320px JPEG next to the thumbnails, which is
+    /// good enough both as a poster preview and as CLIP embedding input.
     pub fn extract_video_keyframes(
         &self,
         video_path: &Path,
@@ -181,39 +188,21 @@ impl ThumbnailGenerator {
     ) -> Result<Vec<KeyframeInfo>, MediaMindError> {
         std::fs::create_dir_all(&self.config.output_dir)?;
 
-        let total_duration = duration_ms.unwrap_or_else(|| {
-            // Try to get duration from ffprobe
-            0
-        });
+        let timestamps = select_keyframe_timestamps(duration_ms.unwrap_or(0), max_frames);
+        let mut keyframes = Vec::with_capacity(timestamps.len());
 
-        let duration_secs = if total_duration > 0 {
-            total_duration as f64 / 1000.0
-        } else {
-            0.0
-        };
-
-        // Calculate interval between key frames
-        let interval = if duration_secs > 0.0 {
-            (duration_secs / max_frames as f64).max(1.0)
-        } else {
-            5.0 // Default: one frame every 5 seconds
-        };
-
-        let mut keyframes = Vec::new();
-        let mut timestamp = 0.0f64;
-        let mut frame_idx = 0;
-
-        while (duration_secs == 0.0 || timestamp < duration_secs) && frame_idx < max_frames {
+        for (idx, ts_ms) in timestamps.iter().enumerate() {
             let frame_path = self
                 .config
                 .output_dir
-                .join(format!("{}_frame_{}.jpg", asset_id, frame_idx));
+                .join(format!("{}_frame_{}.jpg", asset_id, idx));
 
+            let timestamp_secs = (*ts_ms as f64) / 1000.0;
             let result = std::process::Command::new("ffmpeg")
                 .args([
                     "-y",
                     "-ss",
-                    &timestamp.to_string(),
+                    &timestamp_secs.to_string(),
                     "-i",
                     video_path.to_string_lossy().as_ref(),
                     "-vframes",
@@ -229,14 +218,11 @@ impl ThumbnailGenerator {
             if let Ok(output) = result {
                 if output.status.success() && frame_path.exists() {
                     keyframes.push(KeyframeInfo {
-                        timestamp_ms: (timestamp * 1000.0) as i64,
+                        timestamp_ms: *ts_ms,
                         thumbnail_path: Some(frame_path),
                     });
                 }
             }
-
-            timestamp += interval;
-            frame_idx += 1;
         }
 
         Ok(keyframes)
@@ -309,5 +295,110 @@ fn apply_orientation(img: image::DynamicImage, orientation: u8) -> image::Dynami
         7 => img.rotate270().fliph(),
         8 => img.rotate270(),
         _ => img,
+    }
+}
+
+/// Pick evenly-spaced keyframe timestamps (in milliseconds) across a video.
+///
+/// * Always starts at `t=0` so the first frame is usable as a poster.
+/// * Spacing grows with duration but the count is capped so a long video never
+///   produces an unbounded number of frames.
+/// * When `duration_ms <= 0` (unknown), fall back to one frame every 5s up to
+///   `max_frames`, which bounds the work for unreadable files.
+///
+/// This is pure (no ffmpeg) so it can be unit-tested without media binaries.
+pub fn select_keyframe_timestamps(duration_ms: i64, max_frames: usize) -> Vec<i64> {
+    const HARD_CAP: usize = 60;
+    const FALLBACK_STEP_MS: i64 = 5_000;
+
+    if max_frames == 0 {
+        return Vec::new();
+    }
+    let n = max_frames.min(HARD_CAP);
+
+    if duration_ms <= 0 {
+        return (0..n as i64).map(|i| i * FALLBACK_STEP_MS).collect();
+    }
+    if n == 1 || duration_ms <= 1_000 {
+        return vec![0];
+    }
+
+    let step = duration_ms as f64 / n as f64;
+    (0..n).map(|i| (i as f64 * step) as i64).collect()
+}
+
+/// Drop frames that are near-duplicates of the previous kept frame.
+///
+/// `hashes` are dHash strings aligned with the input keyframes; consecutive
+/// frames whose Hamming distance is `<= threshold` are considered duplicates
+/// and removed. The first frame is always kept. This is pure so the dedup
+/// policy can be tested independently of ffmpeg.
+pub fn dedup_consecutive_by_hash<T>(frames: &[T], hashes: &[String], threshold: u32) -> Vec<usize> {
+    let mut kept = Vec::new();
+    let mut last_hash: Option<&str> = None;
+    for (idx, hash) in hashes.iter().enumerate() {
+        let is_dup = match last_hash {
+            Some(prev) => crate::metadata::metadata::hamming_distance(prev, hash) <= threshold,
+            None => false,
+        };
+        if !is_dup {
+            kept.push(idx);
+            last_hash = Some(hash);
+        }
+    }
+    let _ = frames;
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scheduler_starts_at_zero_and_respects_cap() {
+        let ts = select_keyframe_timestamps(60_000, 4);
+        assert_eq!(ts[0], 0);
+        assert_eq!(ts.len(), 4);
+        // Even spread over 60s / 4 frames => ~15s apart.
+        assert!(ts[1] >= 14_000 && ts[1] <= 16_000);
+        assert!(ts[3] < 60_000);
+    }
+
+    #[test]
+    fn scheduler_unknown_duration_falls_back_every_5s() {
+        let ts = select_keyframe_timestamps(0, 3);
+        assert_eq!(ts, vec![0, 5_000, 10_000]);
+    }
+
+    #[test]
+    fn scheduler_hard_caps_frame_count() {
+        assert_eq!(select_keyframe_timestamps(3_600_000, 1000).len(), 60);
+    }
+
+    #[test]
+    fn scheduler_short_video_returns_single_frame() {
+        assert_eq!(select_keyframe_timestamps(500, 10), vec![0]);
+    }
+
+    #[test]
+    fn dedup_keeps_first_and_removes_near_duplicates() {
+        // Identical hashes are distance 0 => duplicates.
+        let frames = [(), (), ()];
+        let hashes = vec!["a".to_string(), "a".to_string(), "b".to_string()];
+        let kept = dedup_consecutive_by_hash(&frames, &hashes, 5);
+        assert_eq!(kept, vec![0, 2]);
+    }
+
+    #[test]
+    fn dedup_threshold_is_inclusive() {
+        // Build two hashes differing by exactly 3 bits.
+        let h1 = u64::from_str_radix("0000000000000000", 16).unwrap();
+        let h2 = h1 | 0b111;
+        let frames = [(), ()];
+        let hashes = vec![format!("{:016x}", h1), format!("{:016x}", h2)];
+        // threshold 3 keeps only the first (distance 3 <= 3)
+        assert_eq!(dedup_consecutive_by_hash(&frames, &hashes, 3), vec![0]);
+        // threshold 2 keeps both (distance 3 > 2)
+        assert_eq!(dedup_consecutive_by_hash(&frames, &hashes, 2), vec![0, 1]);
     }
 }

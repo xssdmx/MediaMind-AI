@@ -369,6 +369,25 @@ impl<'a> MediaAssetRepository<'a> {
         })
     }
 
+    /// Update only video duration / dimensions. Targeted so a concurrent
+    /// thumbnail task writing `thumbnail_path` is not clobbered by a full-row
+    /// update read earlier.
+    pub fn update_video_metadata(
+        &self,
+        id: i64,
+        duration_ms: Option<i64>,
+        width: Option<i64>,
+        height: Option<i64>,
+    ) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_asset SET duration_ms = ?1, width = ?2, height = ?3 WHERE id = ?4",
+                rusqlite::params![duration_ms, width, height, id],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn list(
         &self,
         source_id: Option<&str>,
@@ -618,6 +637,23 @@ impl<'a> FrameRepository<'a> {
         })
     }
 
+    pub fn get(&self, frame_id: i64) -> Result<Option<MediaFrame>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM media_frame WHERE id = ?1")?;
+            let frame = stmt
+                .query_row(rusqlite::params![frame_id], |row| {
+                    Ok(MediaFrame {
+                        id: row.get(0)?,
+                        asset_id: row.get(1)?,
+                        timestamp_ms: row.get(2)?,
+                        thumbnail_path: row.get(3)?,
+                    })
+                })
+                .ok();
+            Ok(frame)
+        })
+    }
+
     pub fn get_by_asset(&self, asset_id: i64) -> Result<Vec<MediaFrame>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut stmt = conn
@@ -633,6 +669,16 @@ impl<'a> FrameRepository<'a> {
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(frames)
+        })
+    }
+
+    pub fn delete_by_asset(&self, asset_id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM media_frame WHERE asset_id = ?1",
+                rusqlite::params![asset_id],
+            )?;
+            Ok(())
         })
     }
 }

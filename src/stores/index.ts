@@ -1,6 +1,6 @@
 // Zustand Stores for MediaMind AI State Management
 import { create } from 'zustand';
-import { MediaSourceInfo, MediaAsset, DbStats, IndexProgress, CollectionWithCount } from '../types';
+import { MediaSourceInfo, MediaAsset, DbStats, IndexProgress, CollectionWithCount, SearchResult } from '../types';
 
 interface SourcesState {
   sources: MediaSourceInfo[];
@@ -66,11 +66,11 @@ export const useAssetsStore = create<AssetsState>((set) => ({
 
 interface SearchState {
   query: string;
-  results: any[];
+  results: SearchResult[];
   loading: boolean;
   submitted: boolean;
   setQuery: (query: string) => void;
-  setResults: (results: any[]) => void;
+  setResults: (results: SearchResult[]) => void;
   setLoading: (loading: boolean) => void;
   submitSearch: () => void;
   clearResults: () => void;
@@ -108,11 +108,12 @@ interface UIState {
   showAddSource: boolean;
   showAssetDetail: boolean;
   selectedAssetId: number | null;
+  selectedFrameTimestampMs: number | null;
   sidebarCollapsed: boolean;
   setStats: (stats: DbStats | null) => void;
   setCollections: (collections: CollectionWithCount[]) => void;
   toggleAddSource: (show?: boolean) => void;
-  openAssetDetail: (assetId: number) => void;
+  openAssetDetail: (assetId: number, frameTimestampMs?: number | null) => void;
   closeAssetDetail: () => void;
   toggleSidebar: () => void;
 }
@@ -123,15 +124,20 @@ export const useUIStore = create<UIState>((set) => ({
   showAddSource: false,
   showAssetDetail: false,
   selectedAssetId: null,
+  selectedFrameTimestampMs: null,
   sidebarCollapsed: false,
   setStats: (stats) => set({ stats }),
   setCollections: (collections) => set({ collections }),
   toggleAddSource: (show) =>
     set((state) => ({ showAddSource: show ?? !state.showAddSource })),
-  openAssetDetail: (assetId) =>
-    set({ showAssetDetail: true, selectedAssetId: assetId }),
+  openAssetDetail: (assetId, frameTimestampMs = null) =>
+    set({
+      showAssetDetail: true,
+      selectedAssetId: assetId,
+      selectedFrameTimestampMs: frameTimestampMs,
+    }),
   closeAssetDetail: () =>
-    set({ showAssetDetail: false, selectedAssetId: null }),
+    set({ showAssetDetail: false, selectedAssetId: null, selectedFrameTimestampMs: null }),
   toggleSidebar: () =>
     set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
 }));
