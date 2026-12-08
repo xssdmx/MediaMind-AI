@@ -19,7 +19,7 @@ jobs:
         include:
           - os: ubuntu-22.04
             label: Linux (deb + AppImage)
-            bundles: deb,app
+            bundles: deb,appimage
           - os: windows-2022
             label: Windows (msi + exe)
             bundles: msi,nsis
@@ -74,6 +74,8 @@ jobs:
 
       - name: Cache Rust registry
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Build Tauri release
         run: npx tauri build --bundles ${{ matrix.bundles }}

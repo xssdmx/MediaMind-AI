@@ -11,7 +11,10 @@ src-tauri/target/
 !.vscode/extensions.json
 
 # Rust
+# Cargo.lock is committed for binary crates (including Tauri src-tauri/)
+# See: https://doc.rust-lang.org/cargo/faq.html#why-do-binaries-have-cargolock-in-github-commit-but-not-libraries
 Cargo.lock
+!src-tauri/Cargo.lock
 
 # OS
 .DS_Store
