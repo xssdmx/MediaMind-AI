@@ -33,8 +33,12 @@ Thumbs.db
 # Thumbnails
 thumbnails/
 
-# Models (downloaded at runtime)
+# Models (downloaded at runtime; keep the manifest template)
 models/
+!src-tauri/models/
+!src-tauri/models/manifest.json
+src-tauri/models/*.onnx
+src-tauri/models/*.part
 
 # User data
 data/

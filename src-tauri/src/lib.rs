@@ -134,6 +134,11 @@ pub fn run() {
             commands::assets::is_favorite,
             commands::assets::get_favorites,
             commands::assets::set_favorites,
+            commands::models::get_model_catalog,
+            commands::models::download_model,
+            commands::models::remove_model,
+            commands::models::verify_model,
+            commands::models::reload_manifest,
             commands::assets::get_timeline,
             commands::assets::get_assets_by_ids,
             // Search

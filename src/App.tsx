@@ -31,6 +31,11 @@ import {
   getModelInfo,
   importModelFile,
   importTokenizerFile,
+  getModelCatalog,
+  downloadModel,
+  removeModel,
+  verifyModel,
+  reloadManifest,
   search,
   fileUrl,
   thumbUrl,
@@ -561,18 +566,21 @@ const AllMediaPage: React.FC = () => {
 
 // Search page
 const SearchPage: React.FC = () => {
-  const { query, results, loading, setLoading, setResults } = useSearchStore();
+  const { query, results, loading, usedSemantic, setLoading, setResults, setUsedSemantic } =
+    useSearchStore();
   const { openAssetDetail } = useUIStore();
 
   const handleSearch = async (text: string) => {
     if (!text.trim()) {
       setResults([]);
+      setUsedSemantic(true);
       return;
     }
     setLoading(true);
     try {
       const response = await search({ text, limit: 50 });
       setResults(response.results.filter((r) => r.asset));
+      setUsedSemantic(response.used_semantic);
     } finally {
       setLoading(false);
     }
@@ -598,6 +606,12 @@ const SearchPage: React.FC = () => {
                 ? 'Searching...'
                 : `${results.length} result${results.length !== 1 ? 's' : ''} for "${query}"`}
             </p>
+            {!loading && !usedSemantic && results.length > 0 && (
+              <p className="mt-2 text-xs text-yellow-400/90 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+                Keyword results only — the AI model is not installed. Install a model in Settings →
+                AI Models to enable semantic search.
+              </p>
+            )}
           </div>
         )}
 
@@ -1397,8 +1411,107 @@ const TaskCenterPage: React.FC = () => {
 };
 
 // Settings page
+const LicensesPage: React.FC = () => {
+  const navigate = useNavigate();
+  const [catalog, setCatalog] = useState<any>(null);
+
+  useEffect(() => {
+    getModelCatalog().then(setCatalog).catch(() => {});
+  }, []);
+
+  const link = (href: string, label: string) =>
+    href ? (
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className="text-primary-400 hover:text-primary-300 underline"
+      >
+        {label}
+      </a>
+    ) : (
+      <span className="text-surface-600">{label} (not provided)</span>
+    );
+
+  return (
+    <div className="p-8 max-w-3xl mx-auto">
+      <div className="flex items-center gap-3 mb-6">
+        <button
+          onClick={() => navigate('/settings')}
+          className="text-surface-400 hover:text-white text-sm"
+        >
+          ← Back
+        </button>
+        <h1 className="text-2xl font-bold text-white">Licenses &amp; Notices</h1>
+      </div>
+
+      <section className="bg-surface-800 rounded-xl p-5 border border-surface-700 mb-5">
+        <h2 className="text-white font-semibold mb-2">Model Licenses</h2>
+        <p className="text-surface-500 text-xs mb-3">
+          Each model carries its own license, independent of the application license.
+        </p>
+        {(catalog?.models ?? []).length === 0 && (
+          <p className="text-surface-500 text-sm">No models described in the manifest.</p>
+        )}
+        {(catalog?.models ?? []).map((m: any) => (
+          <div key={m.id} className="bg-surface-900/50 rounded-lg p-3 mb-2">
+            <p className="text-surface-200 text-sm font-medium">
+              {m.display_name} <span className="text-surface-500 text-xs">v{m.version}</span>
+            </p>
+            <p className="text-surface-500 text-xs mt-1">
+              License: {m.license || 'see upstream'} · {link(m.license_url, 'License text')} ·{' '}
+              {link(m.source_url, 'Source')} · {link(m.model_card_url, 'Model card')}
+            </p>
+          </div>
+        ))}
+      </section>
+
+      <section className="bg-surface-800 rounded-xl p-5 border border-surface-700 mb-5">
+        <h2 className="text-white font-semibold mb-2">Third-Party Software</h2>
+        <ul className="text-surface-400 text-sm space-y-2">
+          <li>
+            <span className="text-surface-200">ONNX Runtime</span> — MIT License. Used for local
+            inference when the AI feature is enabled.
+          </li>
+          <li>
+            <span className="text-surface-200">OpenCLIP / CLIP</span> — model implementation and
+            weights are licensed by their respective authors; see the model card.
+          </li>
+          <li>
+            <span className="text-surface-200">FFmpeg</span> — invoked as an external program for
+            video thumbnails and keyframes. Its license depends on the installed build
+            (LGPL/GPL); FFmpeg is not bundled or redistributed by this app.
+          </li>
+          <li>
+            <span className="text-surface-200">Rust crates &amp; Tauri</span> — MIT/Apache-2.0;
+            full dependency notices are available in the repository.
+          </li>
+        </ul>
+      </section>
+
+      <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
+        <h2 className="text-white font-semibold mb-2">Model Distribution</h2>
+        <p className="text-surface-400 text-sm leading-relaxed">
+          Models are downloaded from the manifest and verified with SHA-256 before installation.
+          Model files are never uploaded; inference runs entirely on this machine. If a model is
+          missing or fails to download, search automatically falls back to keyword and metadata
+          matching.
+        </p>
+        <p className="text-surface-500 text-xs mt-2">
+          Manifest: <span className="font-mono">{catalog?.manifest_path ?? '—'}</span>
+        </p>
+      </section>
+    </div>
+  );
+};
+
 const SettingsPage: React.FC = () => {
+  const navigate = useNavigate();
   const [modelInfo, setModelInfo] = useState<any>(null);
+  const [catalog, setCatalog] = useState<any>(null);
+  const [manifestUrl, setManifestUrl] = useState('');
+  const [progress, setProgress] = useState<Record<string, any>>({});
+  const [verifyMsg, setVerifyMsg] = useState('');
   const [modelBusy, setModelBusy] = useState('');
   const [modelMsg, setModelMsg] = useState('');
   const [ffmpegOk, setFfmpegOk] = useState<boolean | null>(null);
@@ -1415,8 +1528,19 @@ const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     getModelInfo().then(setModelInfo).catch(() => {});
+    getModelCatalog().then(setCatalog).catch(() => {});
     checkFfmpeg().then(setFfmpegOk).catch(() => {});
     getStats().then(setStats).catch(() => {});
+    const unlisten = listen<any>('model-download', (e) => {
+      const p = e.payload;
+      setProgress((prev) => ({ ...prev, [p.filename]: p }));
+      if (p.status === 'done') {
+        getModelCatalog().then(setCatalog).catch(() => {});
+      }
+    });
+    return () => {
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
   }, []);
 
   const refreshModels = () => getModelInfo().then(setModelInfo).catch(() => {});
@@ -1460,6 +1584,64 @@ const SettingsPage: React.FC = () => {
     return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
   };
 
+  const refreshCatalog = () => getModelCatalog().then(setCatalog).catch(() => {});
+
+  const handleDownloadModel = async (id: string) => {
+    setModelBusy(id);
+    setVerifyMsg('');
+    try {
+      await downloadModel(id);
+      setVerifyMsg('Download complete. Restart indexing to use the model.');
+    } catch (e: any) {
+      setVerifyMsg(`Download failed: ${String(e)}`);
+    } finally {
+      setModelBusy('');
+      await refreshCatalog();
+    }
+  };
+
+  const handleRemoveModel = async (id: string) => {
+    setModelBusy(id);
+    try {
+      await removeModel(id);
+      await refreshCatalog();
+      setVerifyMsg('Model files removed.');
+    } catch (e: any) {
+      setVerifyMsg(`Remove failed: ${String(e)}`);
+    } finally {
+      setModelBusy('');
+    }
+  };
+
+  const handleVerifyModel = async (id: string) => {
+    setModelBusy(id);
+    setVerifyMsg('');
+    try {
+      const results = await verifyModel(id);
+      const bad = results.filter((r) => !r.ok);
+      setVerifyMsg(
+        bad.length
+          ? `Verification failed: ${bad.map((b) => b.filename).join(', ')}`
+          : 'All files verified (SHA-256 OK).',
+      );
+    } catch (e: any) {
+      setVerifyMsg(`Verification error: ${String(e)}`);
+    } finally {
+      setModelBusy('');
+    }
+  };
+
+  const handleFetchManifest = async () => {
+    setVerifyMsg('');
+    try {
+      const c = await reloadManifest(manifestUrl || undefined);
+      setCatalog(c);
+      setVerifyMsg('Manifest reloaded.');
+    } catch (e: any) {
+      setVerifyMsg(`Manifest load failed: ${String(e)}`);
+    }
+  };
+
   return (
     <div className="p-6 max-w-3xl">
       <h1 className="text-2xl font-semibold text-white mb-6">Settings</h1>
@@ -1489,6 +1671,135 @@ const SettingsPage: React.FC = () => {
             Local CLIP encoders power semantic search. Import the .onnx files and tokenizer.json
             once; everything runs offline.
           </p>
+
+          {/* Downloadable model catalogue / manifest */}
+          <div className="mb-4">
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <input
+                value={manifestUrl}
+                onChange={(e) => setManifestUrl(e.target.value)}
+                placeholder="Manifest URL (optional)"
+                className="flex-1 min-w-[220px] bg-surface-900 border border-surface-700 focus:border-primary-500 rounded-lg px-3 py-2 text-sm text-white outline-none"
+              />
+              <button
+                onClick={handleFetchManifest}
+                className="text-xs px-3 py-2 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
+              >
+                Fetch manifest
+              </button>
+              <button
+                onClick={() => navigate('/licenses')}
+                className="text-xs px-3 py-2 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
+              >
+                Licenses &amp; notices
+              </button>
+            </div>
+
+            <p className="text-surface-600 text-[11px] mb-2 font-mono break-all">
+              {catalog?.manifest_path ?? ''}
+            </p>
+
+            {(catalog?.models ?? []).map((m: any) => (
+              <div
+                key={m.id}
+                className="bg-surface-900/50 rounded-lg p-3 mb-2 border border-surface-700"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-surface-200 text-sm font-medium">
+                      {m.display_name}{' '}
+                      <span className="text-surface-500 text-xs">v{m.version}</span>
+                      {m.license && (
+                        <span className="ml-2 text-[11px] px-1.5 py-0.5 rounded bg-surface-700 text-surface-300">
+                          {m.license}
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-surface-500 text-xs">
+                      {formatBytes(m.total_size)} · {m.files.length} file
+                      {m.files.length === 1 ? '' : 's'}
+                      {m.installed ? ' · installed' : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      disabled={modelBusy === m.id || !m.has_urls}
+                      onClick={() => handleDownloadModel(m.id)}
+                      className="text-xs px-2.5 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-500 disabled:opacity-40 text-white"
+                      title={m.has_urls ? 'Download' : 'No download URL in manifest'}
+                    >
+                      {modelBusy === m.id ? 'Working...' : m.installed ? 'Re-download' : 'Download'}
+                    </button>
+                    <button
+                      disabled={modelBusy === m.id}
+                      onClick={() => handleVerifyModel(m.id)}
+                      className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-40 text-surface-200"
+                    >
+                      Verify
+                    </button>
+                    <button
+                      disabled={modelBusy === m.id || !m.installed}
+                      onClick={() => handleRemoveModel(m.id)}
+                      className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-red-500/30 disabled:opacity-40 text-surface-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-2 space-y-1.5">
+                  {m.files.map((f: any) => {
+                    const p = progress[f.filename];
+                    return (
+                      <div key={f.filename}>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-surface-400 font-mono truncate">
+                            {f.filename}
+                          </span>
+                          <span
+                            className={
+                              f.installed ? 'text-green-400' : 'text-surface-500'
+                            }
+                          >
+                            {f.installed ? 'installed' : formatBytes(f.partial_bytes || 0)}
+                          </span>
+                        </div>
+                        {p && p.status !== 'done' && (
+                          <div className="mt-1">
+                            <div className="h-1 bg-surface-700 rounded-full overflow-hidden">
+                              <div
+                                className={
+                                  'h-full ' +
+                                  (p.status === 'error'
+                                    ? 'bg-red-500'
+                                    : p.status === 'verifying'
+                                      ? 'bg-yellow-500'
+                                      : 'bg-primary-500')
+                                }
+                                style={{ width: `${p.percent || 0}%` }}
+                              />
+                            </div>
+                            <p className="text-[10px] text-surface-500 mt-0.5">
+                              {p.status}
+                              {p.error ? `: ${p.error}` : ` ${p.percent || 0}%`}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+            {catalog && (catalog.models ?? []).length === 0 && (
+              <p className="text-surface-500 text-xs">
+                No downloadable models in the manifest. You can still import files manually
+                below.
+              </p>
+            )}
+            {verifyMsg && <p className="text-xs text-surface-400 mt-2">{verifyMsg}</p>}
+          </div>
           {modelInfo && (
             <div className="space-y-3">
               <div className="bg-surface-900/50 rounded-lg p-3">
@@ -1709,7 +2020,8 @@ async function openAssetExternally(asset: MediaAsset) {
 }
 
 // Main App
-const App: React.FC = () => {  return (
+const App: React.FC = () => {
+  return (
     <BrowserRouter>
       <AppLayout>
         <Routes>
@@ -1723,6 +2035,7 @@ const App: React.FC = () => {  return (
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="/tasks" element={<TaskCenterPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/licenses" element={<LicensesPage />} />
         </Routes>
       </AppLayout>
     </BrowserRouter>

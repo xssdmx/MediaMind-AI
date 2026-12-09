@@ -78,8 +78,10 @@ interface SearchState {
   results: SearchResult[];
   loading: boolean;
   submitted: boolean;
+  usedSemantic: boolean;
   setQuery: (query: string) => void;
   setResults: (results: SearchResult[]) => void;
+  setUsedSemantic: (used: boolean) => void;
   setLoading: (loading: boolean) => void;
   submitSearch: () => void;
   clearResults: () => void;
@@ -90,11 +92,13 @@ export const useSearchStore = create<SearchState>((set) => ({
   results: [],
   loading: false,
   submitted: false,
+  usedSemantic: true,
   setQuery: (query) => set({ query }),
   setResults: (results) => set({ results, submitted: true }),
+  setUsedSemantic: (usedSemantic) => set({ usedSemantic }),
   setLoading: (loading) => set({ loading }),
   submitSearch: () => set((state) => ({ submitted: state.query.trim() !== '' })),
-  clearResults: () => set({ results: [], query: '', submitted: false }),
+  clearResults: () => set({ results: [], query: '', submitted: false, usedSemantic: true }),
 }));
 
 interface IndexingState {

@@ -4,6 +4,7 @@
 
 pub mod assets;
 pub mod collections;
+pub mod models;
 pub mod search;
 pub mod sources;
 pub mod system;

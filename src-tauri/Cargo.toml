@@ -46,6 +46,10 @@ kamadak-exif = "0.5"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 sha2 = "0.10"
 
+# Model downloads (independent of the optional inference feature — users can
+# fetch models even before ONNX inference is enabled).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
 # AI inference (optional). Enable with `--features ai` after adding the CLIP
 # model files. Kept optional so the default build has no native/ONNX runtime
 # dependency and still compiles on every platform.

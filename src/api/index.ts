@@ -13,6 +13,7 @@ import {
   TaskCenter,
   DbStats,
   ModelInfo,
+  ModelCatalog,
   DirEntry,
   ExportResult,
 } from '../types';
@@ -292,6 +293,29 @@ export async function importModelFile(modelId: string, sourcePath: string): Prom
 
 export async function importTokenizerFile(sourcePath: string): Promise<string> {
   return invoke('import_tokenizer_file', { sourcePath });
+}
+
+// ---- Model distribution ----
+export async function getModelCatalog(): Promise<ModelCatalog> {
+  return invoke('get_model_catalog');
+}
+
+export async function downloadModel(modelId: string): Promise<void> {
+  return invoke('download_model', { modelId });
+}
+
+export async function removeModel(modelId: string): Promise<void> {
+  return invoke('remove_model', { modelId });
+}
+
+export async function verifyModel(
+  modelId: string,
+): Promise<{ filename: string; ok: boolean; expected_sha256: string }[]> {
+  return invoke('verify_model', { modelId });
+}
+
+export async function reloadManifest(manifestUrl?: string): Promise<ModelCatalog> {
+  return invoke('reload_manifest', { manifestUrl: manifestUrl || null });
 }
 
 export async function backupDatabase(backupPath: string) {

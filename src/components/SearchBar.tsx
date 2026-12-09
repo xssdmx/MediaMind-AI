@@ -5,7 +5,7 @@ import { search } from '../api';
 import { useDebouncedCallback } from '../hooks/useDebounce';
 
 const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inline' }) => {
-  const { query, setQuery, setResults, setLoading, loading } = useSearchStore();
+  const { query, setQuery, setResults, setUsedSemantic, setLoading, loading } = useSearchStore();
   const [suggestions, setSuggestions] = React.useState<string[]>([]);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
@@ -15,6 +15,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
     async (text: string) => {
       if (!text.trim()) {
         setResults([]);
+        setUsedSemantic(true);
         return;
       }
 
@@ -24,13 +25,14 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
         // Keep the full SearchResult wrapper so a video hit's frame_timestamp_ms
         // survives to the detail view; pages map `.asset` for the grid.
         setResults(response.results.filter((r) => r.asset));
+        setUsedSemantic(response.used_semantic);
       } catch (err) {
         console.error('Search failed:', err);
       } finally {
         setLoading(false);
       }
     },
-    [setResults, setLoading],
+    [setResults, setUsedSemantic, setLoading],
   );
 
   const debouncedSearch = useDebouncedCallback(performSearch, 300);

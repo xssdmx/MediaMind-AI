@@ -217,25 +217,56 @@ winget install Gyan.FFmpeg
 
 ### 启用 AI 搜索 (可选)
 
-AI 模型需要单独准备。推荐在应用的 **Settings → AI Models** 里点 **Import...**
-分别导入以下文件（会复制到模型目录并显示安装状态与体积）：
+模型是**独立资源**，不打包进安装包。启用方式有两种：
 
-- `clip_vit_b32_image.onnx` (~330MB)
-- `clip_vit_b32_text.onnx`  (~260MB)
-- `tokenizer.json`
+1. **清单下载（推荐）**：在 `Settings → AI Models` 填写 manifest 地址并 Fetch，
+   然后点 Download。下载支持断点续传、自动重试、SHA-256 校验与原子安装，
+   进度实时显示；可随时 Verify / Remove。
+2. **手动导入**：点 `Import...` 选择 `.onnx` 与 `tokenizer.json`，会复制到模型目录。
 
-也可以手动放到 `~/.local/share/MediaMind-AI/models/`。
+模型目录：`~/.local/share/MediaMind-AI/models/`（macOS 为
+`~/Library/Application Support/MediaMind-AI/models/`）。
+目录内的 `manifest.json` 优先于内置清单，可独立更新，无需重新发布客户端：
 
-模型放到目录后，使用 `ai` feature 构建以启用本地推理：
+```json
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "id": "clip-vit-b32",
+      "version": "1.0.0",
+      "display_name": "CLIP ViT-B/32",
+      "files": [
+        {
+          "name": "vision_model.onnx",
+          "filename": "clip_vit_b32_image.onnx",
+          "url": "https://example.com/vision_model.onnx",
+          "sha256": "<64位SHA256>",
+          "size": 350000000
+        }
+      ],
+      "license": "MIT",
+      "license_url": "https://...",
+      "source_url": "https://...",
+      "model_card_url": "https://..."
+    }
+  ]
+}
+```
+
+SHA-256 必须针对**最终发布的 ONNX 文件**计算，不能沿用原始 `.pt` 的哈希。
+正式版本建议对 manifest 做数字签名。许可证与第三方声明见应用内
+`Settings → Licenses & notices`。
+
+启用本地推理需使用 `ai` feature 构建：
 
 ```bash
-# 开发
 npm run tauri:dev -- --features ai
-# 生产构建
 npm run tauri:build -- --features ai
 ```
 
-未启用 `ai` feature 或缺少模型时，应用正常运行，只是语义搜索不可用。搜索会退化为关键词 + 元数据匹配。
+未启用 `ai` feature、模型缺失或下载失败时，应用正常运行，语义搜索自动回退到
+关键词 + 元数据匹配（搜索结果页会明确提示）。
 
 ---
 

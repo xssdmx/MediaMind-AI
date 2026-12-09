@@ -145,6 +145,47 @@ export interface ModelFileStatus {
   path: string;
 }
 
+export interface CatalogFile {
+  name: string;
+  filename: string;
+  url: string;
+  sha256: string;
+  size: number;
+  installed: boolean;
+  size_bytes: number;
+  partial_bytes: number;
+}
+
+export interface CatalogModel {
+  id: string;
+  version: string;
+  display_name: string;
+  description: string;
+  license: string;
+  license_url: string;
+  source_url: string;
+  model_card_url: string;
+  files: CatalogFile[];
+  total_size: number;
+  installed: boolean;
+  has_urls: boolean;
+}
+
+export interface ModelCatalog {
+  manifest_path: string;
+  models: CatalogModel[];
+}
+
+export interface ModelDownloadEvent {
+  model_id: string;
+  filename: string;
+  downloaded: number;
+  total: number;
+  percent: number;
+  status: 'downloading' | 'verifying' | 'retrying' | 'error' | 'done' | string;
+  error: string | null;
+}
+
 export interface ModelInfo {
   model_dir: string;
   missing_models: string[];
