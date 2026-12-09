@@ -94,6 +94,20 @@ export interface IndexProgress {
   is_running: boolean;
 }
 
+export interface TaskStageStat {
+  task_type: string;
+  pending: number;
+  running: number;
+  completed: number;
+  failed: number;
+  total: number;
+}
+
+export interface TaskCenter {
+  is_running: boolean;
+  stages: TaskStageStat[];
+}
+
 export interface ScanProgress {
   source_id: string;
   total_files: number;

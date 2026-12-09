@@ -140,8 +140,10 @@ pub fn run() {
             // Tasks
             commands::tasks::start_indexing,
             commands::tasks::stop_indexing,
+            commands::tasks::cancel_indexing,
             commands::tasks::get_index_progress,
             commands::tasks::is_indexing,
+            commands::tasks::get_task_center,
             // Collections
             commands::collections::create_collection,
             commands::collections::list_collections,

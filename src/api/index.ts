@@ -10,6 +10,7 @@ import {
   CollectionWithCount,
   TimelineGroup,
   IndexProgress,
+  TaskCenter,
   DbStats,
   ModelInfo,
   DirEntry,
@@ -142,6 +143,14 @@ export async function startIndexing(): Promise<number> {
 
 export async function stopIndexing() {
   return invoke('stop_indexing');
+}
+
+export async function cancelIndexing(): Promise<number> {
+  return invoke('cancel_indexing');
+}
+
+export async function getTaskCenter(): Promise<TaskCenter> {
+  return invoke('get_task_center');
 }
 
 export async function getIndexProgress(): Promise<IndexProgress> {

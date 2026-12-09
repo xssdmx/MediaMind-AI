@@ -885,6 +885,16 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
+    /// Delete all pending tasks (used by "cancel"). Completed work and the
+    /// resulting assets/indexes are left untouched, so cancelling a queue never
+    /// destroys data that was already indexed.
+    pub fn delete_pending(&self) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let affected = conn.execute("DELETE FROM media_task WHERE status = 'pending'", [])?;
+            Ok(affected as i64)
+        })
+    }
+
     /// Reset tasks left in `running` back to `pending`.
     ///
     /// Called on startup and when the engine (re)starts so that a crash or a

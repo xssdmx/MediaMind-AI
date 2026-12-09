@@ -31,8 +31,14 @@ import {
   search,
   fileUrl,
   openInShell,
+  removeSource,
+  scanSource,
+  startIndexing,
+  stopIndexing,
+  cancelIndexing,
+  getTaskCenter,
 } from './api';
-import { MediaAsset } from './types';
+import { MediaAsset, TaskCenter } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 
@@ -771,6 +777,256 @@ const DuplicatesPage: React.FC = () => {
   );
 };
 
+// Sources management page
+const SourcesPage: React.FC = () => {
+  const { sources, setSources } = useSourcesStore();
+  const { setStats } = useUIStore();
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const refresh = async () => {
+    const [s, st] = await Promise.all([listSources(), getStats()]);
+    setSources(s);
+    setStats(st);
+  };
+
+  useEffect(() => {
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleScan = async (id: string) => {
+    setBusy(id);
+    try {
+      await scanSource(id);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRemove = async (id: string, name: string) => {
+    if (!window.confirm(`Remove source "${name}"? Files on disk are not deleted.`)) return;
+    setBusy(id);
+    try {
+      await removeSource(id);
+      await refresh();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="p-6">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-semibold text-white">Sources</h1>
+          <p className="text-surface-500 text-sm">Folders indexed by MediaMind AI</p>
+        </div>
+        <button
+          onClick={() => useUIStore.getState().toggleAddSource(true)}
+          className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg font-medium transition-colors"
+        >
+          + Add Source
+        </button>
+      </div>
+
+      {sources.length === 0 ? (
+        <div className="text-center py-16 text-surface-500">No sources added yet.</div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-surface-700">
+          <table className="w-full text-sm">
+            <thead className="bg-surface-800 text-surface-400">
+              <tr>
+                <th className="text-left px-4 py-3">Name</th>
+                <th className="text-left px-4 py-3">Path</th>
+                <th className="text-center px-4 py-3">Status</th>
+                <th className="text-right px-4 py-3">Assets</th>
+                <th className="text-right px-4 py-3">Indexed</th>
+                <th className="text-left px-4 py-3">Last scan</th>
+                <th className="text-right px-4 py-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sources.map((s) => (
+                <tr key={s.source.id} className="border-t border-surface-800">
+                  <td className="px-4 py-3 text-surface-200">
+                    {s.source.display_name || s.source.root_path.split(/[\\/]/).pop()}
+                  </td>
+                  <td className="px-4 py-3 text-surface-500 break-all text-xs max-w-xs">
+                    {s.source.root_path}
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    <span
+                      className={
+                        'inline-flex items-center gap-1.5 ' +
+                        (s.source.status === 'online' ? 'text-green-400' : 'text-surface-500')
+                      }
+                    >
+                      <span
+                        className={
+                          'w-2 h-2 rounded-full ' +
+                          (s.source.status === 'online' ? 'bg-green-500' : 'bg-surface-600')
+                        }
+                      />
+                      {s.source.status === 'online' ? 'Online' : 'Offline'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right text-surface-200">
+                    {s.asset_count.toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-right text-surface-400">
+                    {s.indexed_count.toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-surface-500 text-xs">
+                    {s.source.last_scan_at
+                      ? new Date(s.source.last_scan_at * 1000).toLocaleString()
+                      : 'Never'}
+                  </td>
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <button
+                      onClick={() => handleScan(s.source.id)}
+                      disabled={busy === s.source.id}
+                      className="text-primary-400 hover:text-primary-300 disabled:opacity-50 text-sm mr-4"
+                    >
+                      {busy === s.source.id ? 'Scanning...' : 'Scan'}
+                    </button>
+                    <button
+                      onClick={() =>
+                        handleRemove(
+                          s.source.id,
+                          s.source.display_name || s.source.root_path,
+                        )
+                      }
+                      disabled={busy === s.source.id}
+                      className="text-red-400 hover:text-red-300 disabled:opacity-50 text-sm"
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Task center page
+const STAGE_LABELS: Record<string, string> = {
+  scan: 'File scan',
+  thumbnail: 'Thumbnails',
+  metadata: 'Metadata',
+  embedding: 'AI image index',
+  frame_extraction: 'Video keyframes',
+  ocr: 'OCR',
+  transcription: 'Transcription',
+  duplicate_detection: 'Duplicates',
+};
+
+const TaskCenterPage: React.FC = () => {
+  const [data, setData] = useState<TaskCenter | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try {
+      setData(await getTaskCenter());
+    } catch {
+      /* ignore transient errors */
+    }
+  };
+
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 2000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await fn();
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="p-6">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-semibold text-white">Task Center</h1>
+          <p className="text-surface-500 text-sm">
+            {data?.is_running ? 'Processing in background' : 'Idle'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => run(startIndexing)}
+            disabled={busy || data?.is_running}
+            className="bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-medium"
+          >
+            {data?.is_running ? 'Running' : 'Start indexing'}
+          </button>
+          <button
+            onClick={() => run(stopIndexing)}
+            disabled={busy || !data?.is_running}
+            className="bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-medium"
+          >
+            Pause
+          </button>
+          <button
+            onClick={() => run(cancelIndexing)}
+            disabled={busy}
+            className="bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-medium"
+          >
+            Cancel queue
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {(data?.stages ?? []).map((stage) => {
+          const done = stage.completed;
+          const pct = stage.total > 0 ? (done / stage.total) * 100 : 0;
+          const isIdle = stage.total === 0;
+          return (
+            <div
+              key={stage.task_type}
+              className="bg-surface-800 rounded-lg p-4 border border-surface-700"
+            >
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-white text-sm font-medium">
+                  {STAGE_LABELS[stage.task_type] ?? stage.task_type}
+                </span>
+                <span className="text-xs text-surface-400">
+                  {isIdle
+                    ? 'No tasks'
+                    : `${done} / ${stage.total} done` +
+                      (stage.failed > 0 ? ` · ${stage.failed} failed` : '') +
+                      (stage.running > 0 ? ` · ${stage.running} running` : '') +
+                      (stage.pending > 0 ? ` · ${stage.pending} pending` : '')}
+                </span>
+              </div>
+              <div className="h-1.5 bg-surface-700 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-primary-500 to-primary-400 transition-all duration-500"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-xs text-surface-600 mt-4">
+        Pause stops the queue but keeps pending tasks; Cancel removes pending tasks. Completed
+        indexing is never discarded.
+      </p>
+    </div>
+  );
+};
+
 // Settings page
 const SettingsPage: React.FC = () => {
   const [modelInfo, setModelInfo] = useState<any>(null);
@@ -910,6 +1166,8 @@ const App: React.FC = () => {  return (
           <Route path="/collections" element={<CollectionsPage />} />
           <Route path="/collections/:collectionId" element={<CollectionDetailPage />} />
           <Route path="/duplicates" element={<DuplicatesPage />} />
+          <Route path="/sources" element={<SourcesPage />} />
+          <Route path="/tasks" element={<TaskCenterPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </AppLayout>

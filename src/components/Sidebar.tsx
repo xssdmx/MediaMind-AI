@@ -11,6 +11,7 @@ import {
   Plus,
   HardDrive,
   RefreshCw,
+  ListChecks,
 } from 'lucide-react';
 import { useSourcesStore, useUIStore, useAssetsStore } from '../stores';
 import { removeSource, listSources, getStats, getAssets, scanSource } from '../api';
@@ -170,6 +171,16 @@ const Sidebar: React.FC = () => {
           to="/duplicates"
           icon={<Trash2 className="w-4 h-4" />}
           label="Duplicates"
+        />
+        <NavItem
+          to="/sources"
+          icon={<HardDrive className="w-4 h-4" />}
+          label="Sources"
+        />
+        <NavItem
+          to="/tasks"
+          icon={<ListChecks className="w-4 h-4" />}
+          label="Task Center"
         />
       </nav>
 
