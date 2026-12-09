@@ -185,9 +185,9 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
           <span className="text-surface-500">Match strength</span>
           {(
             [
-              ['Broad', 0.15],
-              ['Balanced', 0.25],
-              ['Strict', 0.35],
+              ['Broad', 0.12],
+              ['Balanced', 0.2],
+              ['Strict', 0.3],
             ] as const
           ).map(([label, value]) => (
             <button

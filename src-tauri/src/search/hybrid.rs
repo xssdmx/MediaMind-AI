@@ -15,7 +15,7 @@ use crate::db::database::Database;
 use crate::db::models::{MatchType, MediaAsset, MediaType, MovieMeta, SearchResult};
 use crate::db::repository::{
     cosine_similarity as db_cosine, EmbeddingRepository, FrameRepository, FullTextRepository,
-    MediaAssetRepository, MovieMetaRepository, TranscriptRepository,
+    MediaAssetRepository, MovieMetaRepository, TagRepository, TranscriptRepository,
 };
 use crate::error::MediaMindError;
 use chrono::Datelike;
@@ -116,6 +116,10 @@ impl HybridSearchEngine {
             .get_many(&candidates.iter().filter_map(|a| a.id).collect::<Vec<_>>())
             .unwrap_or_default();
 
+        let tag_map = TagRepository::new(&self.db)
+            .names_by_assets(&candidates.iter().filter_map(|a| a.id).collect::<Vec<_>>())
+            .unwrap_or_default();
+
         // Step 3: Score each candidate
         let mut results: Vec<SearchResult> = Vec::new();
 
@@ -123,8 +127,12 @@ impl HybridSearchEngine {
             let asset_id = asset.id.unwrap_or(0);
             // Keyword score from filename/path, movie title/actors. Works
             // immediately after a scan and does not depend on FTS.
-            let keyword_score =
-                self.compute_metadata_score(asset, &parsed, movie_meta.get(&asset_id));
+            let keyword_score = self.compute_metadata_score(
+                asset,
+                &parsed,
+                movie_meta.get(&asset_id),
+                tag_map.get(&asset_id).map(|v| v.as_slice()),
+            );
             let subtitle = subtitle_score(asset_id);
             let text_score = keyword_score.max(subtitle.map(|(score, _)| score).unwrap_or(0.0));
 
@@ -164,7 +172,10 @@ impl HybridSearchEngine {
             // Ranking: semantic leads when available; otherwise text only.
             // Recency/quality are intentionally excluded (see module docs).
             let combined = if text_embedding.is_some() {
-                0.8 * semantic_score + 0.2 * text_score
+                // Keyword/metadata hits (file name, title, actor, tag,
+                // subtitle) are concrete evidence. A weak visual similarity
+                // must not push them below the match cut-off.
+                (0.85 * semantic_score + 0.15 * text_score).max(text_score * 0.9)
             } else {
                 text_score
             };
@@ -209,7 +220,7 @@ impl HybridSearchEngine {
         let floor = if text_embedding.is_some() {
             results
                 .first()
-                .map(|best| (best.score * 0.7).max(0.25))
+                .map(|best| (best.score * 0.65).max(0.22))
                 .unwrap_or(0.0)
         } else {
             0.1
@@ -317,10 +328,15 @@ impl HybridSearchEngine {
                         SELECT 1 FROM media_movie_meta mm
                         WHERE mm.asset_id = media_asset.id
                           AND (LOWER(COALESCE(mm.title, '')) LIKE ?
-                               OR LOWER(COALESCE(mm.actors, '')) LIKE ?)))",
+                               OR LOWER(COALESCE(mm.actors, '')) LIKE ?))
+                     OR EXISTS (
+                        SELECT 1 FROM asset_tag at
+                          JOIN tag tg ON tg.id = at.tag_id
+                         WHERE at.asset_id = media_asset.id
+                           AND LOWER(tg.name) LIKE ?))",
                 );
                 let pattern = format!("%{}%", like_keyword(keyword));
-                for _ in 0..4 {
+                for _ in 0..5 {
                     params.push(Box::new(pattern.clone()));
                 }
             }
@@ -392,6 +408,7 @@ impl HybridSearchEngine {
         asset: &MediaAsset,
         parsed: &ParsedQuery,
         movie_meta: Option<&MovieMeta>,
+        tags: Option<&[String]>,
     ) -> f64 {
         let mut score = 0.0f64;
         let filename_lower = asset.filename.to_lowercase();
@@ -421,6 +438,22 @@ impl HybridSearchEngine {
                     .any(|actor| actor.to_lowercase().contains(&kw_lower))
                 {
                     score += 0.35;
+                }
+            }
+        }
+
+        // User tags are explicit evidence; an exact tag match is stronger than
+        // a filename substring.
+        if let Some(tags) = tags {
+            for tag in tags {
+                let tag_lower = tag.to_lowercase();
+                for keyword in &parsed.keywords {
+                    let kw_lower = keyword.to_lowercase();
+                    if tag_lower == kw_lower {
+                        score += 0.7;
+                    } else if tag_lower.contains(&kw_lower) {
+                        score += 0.4;
+                    }
                 }
             }
         }

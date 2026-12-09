@@ -96,7 +96,7 @@ export const useSearchStore = create<SearchState>((set) => ({
   loading: false,
   submitted: false,
   usedSemantic: true,
-  minScore: 0.25,
+  minScore: 0.2,
   setQuery: (query) => set({ query }),
   setResults: (results) => set({ results, submitted: true }),
   setUsedSemantic: (usedSemantic) => set({ usedSemantic }),

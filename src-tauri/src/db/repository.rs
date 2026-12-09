@@ -834,6 +834,46 @@ impl<'a> TagRepository<'a> {
         })
     }
 
+    /// Batch-load tag names for many assets, so search scoring does not do one
+    /// query per candidate.
+    pub fn names_by_assets(
+        &self,
+        asset_ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, Vec<String>>, MediaMindError> {
+        if asset_ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        self.db.with_conn(|conn| {
+            let placeholders = std::iter::repeat("?")
+                .take(asset_ids.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT a.asset_id, t.name FROM asset_tag a
+                   JOIN tag t ON t.id = a.tag_id
+                  WHERE a.asset_id IN ({})
+                  ORDER BY t.name",
+                placeholders
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let params: Vec<&dyn rusqlite::ToSql> = asset_ids
+                .iter()
+                .map(|id| id as &dyn rusqlite::ToSql)
+                .collect();
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut map: std::collections::HashMap<i64, Vec<String>> =
+                std::collections::HashMap::new();
+            for (id, name) in rows {
+                map.entry(id).or_default().push(name);
+            }
+            Ok(map)
+        })
+    }
+
     /// Replace all tags for an asset. Blank tags are dropped; tag names are
     /// inserted once (`INSERT OR IGNORE`) so they stay deduplicated globally.
     pub fn set(&self, asset_id: i64, tags: &[String]) -> Result<(), MediaMindError> {
