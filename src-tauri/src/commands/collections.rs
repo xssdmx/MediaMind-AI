@@ -58,6 +58,29 @@ pub async fn delete_collection(
     repo.delete(&collection_id)
 }
 
+/// Rename a collection
+#[tauri::command]
+pub async fn rename_collection(
+    state: State<'_, Arc<AppState>>,
+    collection_id: String,
+    name: String,
+) -> Result<(), MediaMindError> {
+    let db = state.db.read().await;
+    let repo = CollectionRepository::new(&db);
+    repo.rename(&collection_id, &name)
+}
+
+/// Get a single collection
+#[tauri::command]
+pub async fn get_collection(
+    state: State<'_, Arc<AppState>>,
+    collection_id: String,
+) -> Result<Option<Collection>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = CollectionRepository::new(&db);
+    repo.get(&collection_id)
+}
+
 /// Add asset to collection
 #[tauri::command]
 pub async fn add_to_collection(

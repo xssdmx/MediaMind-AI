@@ -165,6 +165,14 @@ export async function deleteCollection(collectionId: string) {
   return invoke('delete_collection', { collectionId });
 }
 
+export async function renameCollection(collectionId: string, name: string) {
+  return invoke('rename_collection', { collectionId, name });
+}
+
+export async function getCollection(collectionId: string): Promise<Collection | null> {
+  return invoke('get_collection', { collectionId });
+}
+
 export async function addToCollection(collectionId: string, assetId: number) {
   return invoke('add_to_collection', { collectionId, assetId });
 }

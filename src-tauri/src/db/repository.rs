@@ -1033,6 +1033,33 @@ impl<'a> CollectionRepository<'a> {
             Ok(())
         })
     }
+
+    pub fn rename(&self, collection_id: &str, name: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE collection SET name = ?2 WHERE id = ?1",
+                rusqlite::params![collection_id, name],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn get(&self, collection_id: &str) -> Result<Option<Collection>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM collection WHERE id = ?1")?;
+            let col = stmt
+                .query_row(rusqlite::params![collection_id], |row| {
+                    Ok(Collection {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        description: row.get(2)?,
+                        created_at: row.get(3)?,
+                    })
+                })
+                .ok();
+            Ok(col)
+        })
+    }
 }
 
 /// Repository for favorites

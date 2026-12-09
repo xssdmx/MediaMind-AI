@@ -8,13 +8,26 @@ interface AssetDetailProps {
   asset: MediaAsset;
   source?: MediaSourceInfo;
   startTimeMs?: number | null;
+  onPrev?: () => void;
+  onNext?: () => void;
+  hasPrev?: boolean;
+  hasNext?: boolean;
 }
 
-const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source, startTimeMs = null }) => {
+const AssetDetail: React.FC<AssetDetailProps> = ({
+  asset,
+  source,
+  startTimeMs = null,
+  onPrev,
+  onNext,
+  hasPrev = false,
+  hasNext = false,
+}) => {
   const { closeAssetDetail } = useUIStore();
   const isFav = useFavoritesStore((s) => (asset.id ? s.ids.includes(asset.id) : false));
   const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
   const [filePath, setFilePath] = React.useState<string>('');
+  const [copied, setCopied] = React.useState(false);
   const videoRef = React.useRef<HTMLVideoElement>(null);
 
   React.useEffect(() => {
@@ -22,6 +35,25 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source, startTimeMs = 
       getAssetPath(asset.id).then(setFilePath).catch(() => {});
     }
   }, [asset.id]);
+
+  const handleToggleFavorite = React.useCallback(async () => {
+    if (asset.id) {
+      await toggleFavorite(asset.id).catch(() => {});
+    }
+  }, [asset.id, toggleFavorite]);
+
+  // Keyboard shortcuts: Esc close, F favorite, Enter open, arrows navigate.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeAssetDetail();
+      else if (e.key === 'f' || e.key === 'F') handleToggleFavorite();
+      else if (e.key === 'Enter' && filePath) openInShell(filePath).catch(() => {});
+      else if (e.key === 'ArrowLeft' && hasPrev) onPrev?.();
+      else if (e.key === 'ArrowRight' && hasNext) onNext?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [closeAssetDetail, handleToggleFavorite, filePath, hasPrev, hasNext, onPrev, onNext]);
 
   // Jump to the matched keyframe once the video metadata is available.
   const seekToStart = () => {
@@ -33,12 +65,6 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source, startTimeMs = 
     seekToStart();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startTimeMs]);
-
-  const handleToggleFavorite = async () => {
-    if (asset.id) {
-      await toggleFavorite(asset.id).catch(() => {});
-    }
-  };
 
   const handleOpenFile = async () => {
     if (filePath) {
@@ -72,12 +98,30 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source, startTimeMs = 
               {asset.filename}
             </span>
           </div>
-          <button
-            onClick={closeAssetDetail}
-            className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={onPrev}
+              disabled={!hasPrev}
+              className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white disabled:opacity-30 transition-colors"
+              title="Previous (←)"
+            >
+              ‹
+            </button>
+            <button
+              onClick={onNext}
+              disabled={!hasNext}
+              className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white disabled:opacity-30 transition-colors"
+              title="Next (→)"
+            >
+              ›
+            </button>
+            <button
+              onClick={closeAssetDetail}
+              className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Preview area */}
@@ -156,12 +200,33 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source, startTimeMs = 
         <div className="flex-1 overflow-auto p-4 space-y-4">
           {/* File path */}
           <div className="bg-surface-800/50 rounded-lg p-3">
-            <p className="text-xs text-surface-500 mb-1 flex items-center gap-1">
-              <Folder className="w-3 h-3" />
-              Location
-            </p>
-            <p className="text-sm text-surface-300 break-all">{filePath}</p>
+            <div className="flex items-center justify-between mb-1">
+              <p className="text-xs text-surface-500 flex items-center gap-1">
+                <Folder className="w-3 h-3" />
+                Location
+              </p>
+              <button
+                onClick={() => {
+                  if (filePath) {
+                    navigator.clipboard?.writeText(filePath).then(() => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1500);
+                    }).catch(() => {});
+                  }
+                }}
+                className="text-xs text-primary-400 hover:text-primary-300"
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <p className="text-sm text-surface-300 break-all">{filePath || 'Unavailable'}</p>
           </div>
+
+          {asset.status === 'offline' && (
+            <div className="bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 text-xs p-3 rounded-lg">
+              This file is offline. Reconnect the drive containing it, then rescan the source.
+            </div>
+          )}
 
           {/* Details grid */}
           <div className="grid grid-cols-2 gap-3">

@@ -20,21 +20,29 @@ import {
   getAssetCount,
   listCollections,
   createCollection,
+  getCollection,
+  getCollectionItems,
+  removeFromCollection,
+  renameCollection,
+  deleteCollection,
   getDuplicates,
   checkFfmpeg,
   getModelInfo,
   search,
   fileUrl,
+  openInShell,
 } from './api';
 import { MediaAsset } from './types';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 
 // Layout component shared across pages
 const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { setSources } = useSourcesStore();
-  const { setStats, showAddSource, showAssetDetail, selectedAssetId, selectedFrameTimestampMs } = useUIStore();
+  const { setStats, showAddSource, showAssetDetail, selectedAssetId, selectedFrameTimestampMs, openAssetDetail } = useUIStore();
   const setFavoriteIds = useFavoritesStore((s) => s.setIds);
+  const assetsList = useAssetsStore((s) => s.assets);
+  const searchResults = useSearchStore((s) => s.results);
   const [selectedAssetInfo, setSelectedAssetInfo] = useState<{ asset: MediaAsset } | null>(null);
 
   // Load initial data
@@ -101,9 +109,24 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         <IndexingStatus />
         <main className="flex-1 overflow-auto">{children}</main>
       </div>
-      {showAssetDetail && selectedAssetInfo && (
-        <AssetDetail asset={selectedAssetInfo.asset} startTimeMs={selectedFrameTimestampMs} />
-      )}
+      {showAssetDetail && selectedAssetInfo && (() => {
+        const navIds = (
+          searchResults.length > 0
+            ? searchResults.map((r) => r.asset?.id)
+            : assetsList.map((a) => a.id)
+        ).filter((x): x is number => typeof x === 'number');
+        const idx = selectedAssetId != null ? navIds.indexOf(selectedAssetId) : -1;
+        return (
+          <AssetDetail
+            asset={selectedAssetInfo.asset}
+            startTimeMs={selectedFrameTimestampMs}
+            hasPrev={idx > 0}
+            hasNext={idx >= 0 && idx < navIds.length - 1}
+            onPrev={() => idx > 0 && openAssetDetail(navIds[idx - 1])}
+            onNext={() => idx >= 0 && idx < navIds.length - 1 && openAssetDetail(navIds[idx + 1])}
+          />
+        );
+      })()}
       {showAddSource && <AddSourceModal />}
     </div>
   );
@@ -115,6 +138,8 @@ const PAGE_SIZE = 100;
 const AllMediaPage: React.FC = () => {
   const { assets, setAssets, appendAssets, loading, setLoading, filter, setFilter } = useAssetsStore();
   const { openAssetDetail } = useUIStore();
+  const toggleAddSource = useUIStore((s) => s.toggleAddSource);
+  const sources = useSourcesStore((s) => s.sources);
   const { query, results } = useSearchStore();
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(true);
@@ -162,6 +187,37 @@ const AllMediaPage: React.FC = () => {
     { label: 'Photos', value: 'photo' },
     { label: 'Videos', value: 'video' },
   ];
+
+  // First-run onboarding when the library has no sources yet.
+  if (!isSearching && sources.length === 0 && !loading) {
+    return (
+      <div className="p-6">
+        <div className="max-w-2xl mx-auto text-center py-20">
+          <div className="w-16 h-16 rounded-2xl bg-primary-500/20 flex items-center justify-center mx-auto mb-6">
+            <svg className="w-8 h-8 text-primary-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <h1 className="text-2xl font-semibold text-white mb-3">Your photos and videos, searchable.</h1>
+          <p className="text-surface-400 mb-2 max-w-lg mx-auto">
+            MediaMind AI indexes your media entirely on this machine — nothing is uploaded.
+          </p>
+          <p className="text-surface-500 text-sm mb-8">
+            Supports JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF and MP4, MOV, AVI, MKV, WEBM.
+          </p>
+          <button
+            onClick={() => toggleAddSource(true)}
+            className="bg-primary-600 hover:bg-primary-500 text-white px-6 py-3 rounded-xl font-medium transition-colors"
+          >
+            + Add your first folder
+          </button>
+          <p className="text-xs text-surface-600 mt-6">
+            Try searching for “sunset at the beach” or “photos from 2023”.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6">
@@ -423,6 +479,7 @@ const CollectionsPage: React.FC = () => {
   const [collections, setCollections] = useState<any[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
+  const navigate = useNavigate();
 
   const refresh = async () => {
     const list = await listCollections();
@@ -483,6 +540,7 @@ const CollectionsPage: React.FC = () => {
         {collections.map((c) => (
           <div
             key={c.collection.id}
+            onClick={() => navigate(`/collections/${c.collection.id}`)}
             className="bg-surface-800 rounded-xl p-5 border border-surface-700 hover:border-primary-500 transition-colors cursor-pointer"
           >
             <h3 className="text-white font-semibold text-lg mb-1">{c.collection.name}</h3>
@@ -498,6 +556,125 @@ const CollectionsPage: React.FC = () => {
           </div>
         )}
       </div>
+    </div>
+  );
+};
+
+// Collection detail page
+const CollectionDetailPage: React.FC = () => {
+  const { collectionId } = useParams<{ collectionId: string }>();
+  const navigate = useNavigate();
+  const { openAssetDetail } = useUIStore();
+  const [name, setName] = useState('');
+  const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [renaming, setRenaming] = useState(false);
+  const [newName, setNewName] = useState('');
+
+  const load = useCallback(async () => {
+    if (!collectionId) return;
+    setLoading(true);
+    try {
+      const [col, ids] = await Promise.all([
+        getCollection(collectionId),
+        getCollectionItems(collectionId),
+      ]);
+      setName(col?.name ?? 'Collection');
+      setNewName(col?.name ?? '');
+      setAssets(ids.length > 0 ? await getAssetsByIds(ids) : []);
+    } finally {
+      setLoading(false);
+    }
+  }, [collectionId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleRename = async () => {
+    if (!collectionId || !newName.trim()) return;
+    await renameCollection(collectionId, newName.trim());
+    setName(newName.trim());
+    setRenaming(false);
+  };
+
+  const handleRemove = async (assetId: number) => {
+    if (!collectionId) return;
+    await removeFromCollection(collectionId, assetId);
+    setAssets((prev) => prev.filter((a) => a.id !== assetId));
+  };
+
+  const handleDelete = async () => {
+    if (!collectionId) return;
+    if (!window.confirm(`Delete collection "${name}"? The media files are not deleted.`)) return;
+    await deleteCollection(collectionId);
+    navigate('/collections');
+  };
+
+  return (
+    <div className="p-6">
+      <button
+        onClick={() => navigate('/collections')}
+        className="text-surface-400 hover:text-white text-sm mb-4"
+      >
+        ← Collections
+      </button>
+      <div className="flex items-center justify-between mb-6">
+        {renaming ? (
+          <div className="flex items-center gap-2">
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              className="bg-surface-800 border border-surface-700 rounded-lg px-3 py-1.5 text-white outline-none"
+              autoFocus
+              onKeyDown={(e) => e.key === 'Enter' && handleRename()}
+            />
+            <button onClick={handleRename} className="text-primary-400 hover:text-primary-300 text-sm">
+              Save
+            </button>
+            <button onClick={() => setRenaming(false)} className="text-surface-500 text-sm">
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-semibold text-white">{name}</h1>
+            <button
+              onClick={() => setRenaming(true)}
+              className="text-surface-500 hover:text-white text-sm"
+            >
+              Rename
+            </button>
+          </div>
+        )}
+        <button
+          onClick={handleDelete}
+          className="text-red-400 hover:text-red-300 text-sm"
+        >
+          Delete collection
+        </button>
+      </div>
+
+      {assets.length === 0 && !loading ? (
+        <div className="text-center py-16 text-surface-500">
+          This collection is empty. Open any asset and add it to this collection.
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+          {assets.map((asset) => (
+            <div key={asset.id} className="relative group">
+              <MediaCard asset={asset} onClick={() => asset.id && openAssetDetail(asset.id)} />
+              <button
+                onClick={() => asset.id && handleRemove(asset.id)}
+                className="absolute top-1 right-1 bg-black/70 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity"
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {loading && <div className="text-surface-500 text-sm">Loading...</div>}
     </div>
   );
 };
@@ -534,14 +711,56 @@ const DuplicatesPage: React.FC = () => {
               <h3 className="text-sm text-surface-500 mb-3">
                 Group {idx + 1} ({group.length} copies)
               </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                {group.map((asset) => (
-                  <MediaCard
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {group.map((asset, i) => (
+                  <div
                     key={asset.id}
-                    asset={asset}
-                    onClick={() => asset.id && openAssetDetail(asset.id)}
-                    compact
-                  />
+                    className="bg-surface-800 rounded-lg overflow-hidden border border-surface-700"
+                  >
+                    <div className="relative">
+                      <button
+                        onClick={() => asset.id && openAssetDetail(asset.id)}
+                        className="block w-full aspect-square bg-surface-900 overflow-hidden"
+                      >
+                        {asset.thumbnail_path ? (
+                          <img
+                            src={fileUrl(asset.thumbnail_path)}
+                            alt={asset.filename}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-surface-600 text-xs">
+                            No preview
+                          </div>
+                        )}
+                      </button>
+                      {i === 0 && (
+                        <span className="absolute top-2 left-2 bg-green-500/80 text-white text-xs px-2 py-0.5 rounded">
+                          Suggested keep
+                        </span>
+                      )}
+                    </div>
+                    <div className="p-3 space-y-1 text-xs">
+                      <p className="text-surface-200 truncate">{asset.filename}</p>
+                      <p className="text-surface-500 break-all">{asset.relative_path}</p>
+                      <p className="text-surface-500">
+                        {formatBytes(asset.file_size)} ·{' '}
+                        {formatShortDate(asset.captured_at || asset.modified_at)}
+                      </p>
+                      <button
+                        onClick={() =>
+                          asset.id &&
+                          getAssetPath(asset.id)
+                            .then((p) => openInShell(p))
+                            .catch(() => {})
+                        }
+                        className="text-primary-400 hover:text-primary-300"
+                      >
+                        Reveal in folder
+                      </button>
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>
@@ -658,9 +877,29 @@ const StatCard: React.FC<{ label: string; value: any; accent?: boolean }> = ({ l
   </div>
 );
 
+function formatBytes(bytes: number | null): string {
+  if (!bytes) return 'Unknown size';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let size = bytes;
+  let i = 0;
+  while (size >= 1024 && i < units.length - 1) {
+    size /= 1024;
+    i++;
+  }
+  return i === 0 ? `${size} B` : `${size.toFixed(1)} ${units[i]}`;
+}
+
+function formatShortDate(ts: number | null): string {
+  if (!ts) return 'Unknown date';
+  try {
+    return new Date(ts * 1000).toLocaleDateString();
+  } catch {
+    return 'Unknown date';
+  }
+}
+
 // Main App
-const App: React.FC = () => {
-  return (
+const App: React.FC = () => {  return (
     <BrowserRouter>
       <AppLayout>
         <Routes>
@@ -669,6 +908,7 @@ const App: React.FC = () => {
           <Route path="/timeline" element={<TimelinePage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/collections" element={<CollectionsPage />} />
+          <Route path="/collections/:collectionId" element={<CollectionDetailPage />} />
           <Route path="/duplicates" element={<DuplicatesPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>

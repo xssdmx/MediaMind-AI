@@ -10,9 +10,10 @@ import {
   Trash2,
   Plus,
   HardDrive,
+  RefreshCw,
 } from 'lucide-react';
 import { useSourcesStore, useUIStore, useAssetsStore } from '../stores';
-import { removeSource, listSources, getStats, getAssets } from '../api';
+import { removeSource, listSources, getStats, getAssets, scanSource } from '../api';
 import clsx from 'clsx';
 
 const NavItem: React.FC<{
@@ -71,6 +72,11 @@ const Sidebar: React.FC = () => {
     setSources(sourcesData);
     setStats(statsData);
     useAssetsStore.getState().setAssets(assetsData);
+  };
+
+  const handleScanSource = async (e: React.MouseEvent, sourceId: string) => {
+    e.stopPropagation();
+    await scanSource(sourceId);
   };
 
   if (sidebarCollapsed) {
@@ -204,6 +210,13 @@ const Sidebar: React.FC = () => {
                       : 'bg-surface-600',
                   )}
                 />
+                <button
+                  onClick={(e) => handleScanSource(e, source.source.id)}
+                  className="p-1 rounded text-surface-500 hover:text-primary-400 hover:bg-surface-700 opacity-0 group-hover:opacity-100 transition-opacity"
+                  title="Scan / rescan"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
                 <button
                   onClick={(e) =>
                     handleRemoveSource(

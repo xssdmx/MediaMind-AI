@@ -1,12 +1,21 @@
 import React from 'react';
 import { useState } from 'react';
-import { X, FolderPlus, Loader2, HardDrive } from 'lucide-react';
+import { X, FolderPlus, Loader2, HardDrive, FileImage, FileVideo, ShieldCheck } from 'lucide-react';
 import { addSource, pickDirectory, listSources, scanSource } from '../api';
 import { useSourcesStore, useUIStore } from '../stores';
 
+/**
+ * Two-step "add source" flow:
+ *  1. select a folder (browse or type a path)
+ *  2. confirm what will be imported, then add + scan in the background
+ *
+ * The background scan is started by the backend and survives the modal being
+ * closed, so closing this dialog during a scan does not interrupt it.
+ */
 const AddSourceModal: React.FC = () => {
   const { showAddSource, toggleAddSource } = useUIStore();
   const { setSources } = useSourcesStore();
+  const [step, setStep] = useState<'select' | 'confirm'>('select');
   const [customPath, setCustomPath] = useState('');
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,12 +33,17 @@ const AddSourceModal: React.FC = () => {
     }
   };
 
-  const handleAdd = async () => {
+  const handleNext = () => {
     if (!customPath.trim()) {
       setError('Please select or enter a valid directory path');
       return;
     }
+    setError(null);
+    setStep('confirm');
+  };
 
+  const handleAdd = async () => {
+    if (scanning) return;
     setScanning(true);
     setError(null);
 
@@ -37,17 +51,17 @@ const AddSourceModal: React.FC = () => {
       const result = await addSource(customPath.trim(), selectedName || undefined);
 
       if (result.success && result.source_id) {
+        // Close first so the scan runs in the background and the grid stays usable.
         toggleAddSource(false);
-        // Refresh sources list
         const sources = await listSources();
         setSources(sources);
-        // Start scanning
-        await scanSource(result.source_id);
+        // Fire-and-forget: the backend spawns the scan and returns immediately.
+        scanSource(result.source_id).catch(() => {});
       } else {
         setError(result.message || 'Failed to add source');
       }
     } catch (err: any) {
-      setError(err.message || 'An error occurred');
+      setError(err?.message ?? String(err));
     } finally {
       setScanning(false);
     }
@@ -71,7 +85,9 @@ const AddSourceModal: React.FC = () => {
             </div>
             <div>
               <h2 className="text-white font-semibold">Add Media Source</h2>
-              <p className="text-surface-500 text-xs">Select a folder to scan</p>
+              <p className="text-surface-500 text-xs">
+                {step === 'select' ? 'Step 1 · Select a folder' : 'Step 2 · Confirm import'}
+              </p>
             </div>
           </div>
           <button
@@ -84,88 +100,129 @@ const AddSourceModal: React.FC = () => {
 
         {/* Content */}
         <div className="p-5 space-y-4">
-          {/* Quick pick button */}
-          <button
-            onClick={handlePick}
-            className="w-full flex items-center justify-center gap-3 bg-surface-800 hover:bg-surface-700 text-white py-3.5 rounded-xl font-medium transition-colors"
-          >
-            <HardDrive className="w-5 h-5" />
-            Browse to a folder...
-          </button>
+          {step === 'select' ? (
+            <>
+              <button
+                onClick={handlePick}
+                className="w-full flex items-center justify-center gap-3 bg-surface-800 hover:bg-surface-700 text-white py-3.5 rounded-xl font-medium transition-colors"
+              >
+                <HardDrive className="w-5 h-5" />
+                Browse to a folder...
+              </button>
 
-          {/* Or enter path manually */}
-          <div className="flex items-center gap-3">
-            <div className="flex-1 h-px bg-surface-800" />
-            <span className="text-xs text-surface-600">OR</span>
-            <div className="flex-1 h-px bg-surface-800" />
-          </div>
+              <div className="flex items-center gap-3">
+                <div className="flex-1 h-px bg-surface-800" />
+                <span className="text-xs text-surface-600">OR</span>
+                <div className="flex-1 h-px bg-surface-800" />
+              </div>
 
-          <div className="space-y-3">
-            <div>
-              <label className="text-xs text-surface-500 mb-1.5 block">Directory path</label>
-              <input
-                type="text"
-                value={customPath}
-                onChange={(e) => setCustomPath(e.target.value)}
-                placeholder="/path/to/your/media/folder"
-                className="w-full bg-surface-800 border border-surface-700 focus:border-primary-500 rounded-lg px-4 py-2.5 text-white outline-none transition-colors text-sm"
-              />
-            </div>
+              <div>
+                <label className="text-xs text-surface-500 mb-1.5 block">Directory path</label>
+                <input
+                  type="text"
+                  value={customPath}
+                  onChange={(e) => setCustomPath(e.target.value)}
+                  placeholder="/path/to/your/media/folder"
+                  className="w-full bg-surface-800 border border-surface-700 focus:border-primary-500 rounded-lg px-4 py-2.5 text-white outline-none transition-colors text-sm"
+                />
+              </div>
 
-            <div>
-              <label className="text-xs text-surface-500 mb-1.5 block">Display name (optional)</label>
-              <input
-                type="text"
-                value={selectedName}
-                onChange={(e) => setSelectedName(e.target.value)}
-                placeholder="My Vacation Photos"
-                className="w-full bg-surface-800 border border-surface-700 focus:border-primary-500 rounded-lg px-4 py-2.5 text-white outline-none transition-colors text-sm"
-              />
-            </div>
-          </div>
+              <div>
+                <label className="text-xs text-surface-500 mb-1.5 block">Display name (optional)</label>
+                <input
+                  type="text"
+                  value={selectedName}
+                  onChange={(e) => setSelectedName(e.target.value)}
+                  placeholder="My Vacation Photos"
+                  className="w-full bg-surface-800 border border-surface-700 focus:border-primary-500 rounded-lg px-4 py-2.5 text-white outline-none transition-colors text-sm"
+                />
+              </div>
 
-          {error && (
-            <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm p-3 rounded-lg">
-              {error}
-            </div>
+              {error && (
+                <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm p-3 rounded-lg">
+                  {error}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="bg-surface-800/50 rounded-lg p-3 space-y-2 text-sm">
+                <div>
+                  <p className="text-surface-500 text-xs mb-0.5">Name</p>
+                  <p className="text-surface-200">{selectedName || 'Unnamed source'}</p>
+                </div>
+                <div>
+                  <p className="text-surface-500 text-xs mb-0.5">Full path</p>
+                  <p className="text-surface-200 break-all text-xs">{customPath}</p>
+                </div>
+              </div>
+
+              <div className="bg-surface-800/30 border border-surface-700/50 rounded-lg p-3 text-xs text-surface-500 space-y-1.5">
+                <p className="flex items-center gap-1.5 text-surface-400">
+                  <FileImage className="w-3.5 h-3.5" /> Images: JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF
+                </p>
+                <p className="flex items-center gap-1.5 text-surface-400">
+                  <FileVideo className="w-3.5 h-3.5" /> Videos: MP4, MOV, AVI, MKV, WEBM, M4V
+                </p>
+                <p>Subfolders are included; hidden files and system directories are skipped.</p>
+                <p className="flex items-center gap-1.5 text-green-400/80">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Original files are read-only — never moved or modified.
+                </p>
+              </div>
+
+              {error && (
+                <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm p-3 rounded-lg">
+                  {error}
+                </div>
+              )}
+            </>
           )}
-
-          <div className="bg-surface-800/30 border border-surface-700/50 rounded-lg p-3 text-xs text-surface-500">
-            <p className="mb-1">📁 Supported formats:</p>
-            <p>
-              Images: JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF
-            </p>
-            <p>
-              Videos: MP4, MOV, AVI, MKV, WEBM, M4V
-            </p>
-            <p className="mt-2 text-surface-600">
-              Original files are never moved or modified.
-            </p>
-          </div>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 p-5 border-t border-surface-800 bg-surface-900/50">
-          <button
-            onClick={() => toggleAddSource(false)}
-            className="px-4 py-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800 transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleAdd}
-            disabled={scanning || !customPath.trim()}
-            className="flex items-center gap-2 bg-primary-600 hover:bg-primary-500 disabled:bg-surface-700 disabled:text-surface-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
-          >
-            {scanning ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Adding...
-              </>
+        <div className="flex items-center justify-between gap-3 p-5 border-t border-surface-800 bg-surface-900/50">
+          {step === 'confirm' ? (
+            <button
+              onClick={() => setStep('select')}
+              className="px-4 py-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800 transition-colors"
+            >
+              Back
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => toggleAddSource(false)}
+              className="px-4 py-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800 transition-colors"
+            >
+              Cancel
+            </button>
+            {step === 'select' ? (
+              <button
+                onClick={handleNext}
+                disabled={!customPath.trim()}
+                className="bg-primary-600 hover:bg-primary-500 disabled:bg-surface-700 disabled:text-surface-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
+              >
+                Next
+              </button>
             ) : (
-              <>Add & Scan</>
+              <button
+                onClick={handleAdd}
+                disabled={scanning}
+                className="flex items-center gap-2 bg-primary-600 hover:bg-primary-500 disabled:bg-surface-700 disabled:text-surface-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
+              >
+                {scanning ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Adding...
+                  </>
+                ) : (
+                  <>Add &amp; Scan</>
+                )}
+              </button>
             )}
-          </button>
+          </div>
         </div>
       </div>
     </div>

@@ -146,6 +146,8 @@ pub fn run() {
             commands::collections::create_collection,
             commands::collections::list_collections,
             commands::collections::delete_collection,
+            commands::collections::rename_collection,
+            commands::collections::get_collection,
             commands::collections::add_to_collection,
             commands::collections::remove_from_collection,
             commands::collections::get_collection_items,
