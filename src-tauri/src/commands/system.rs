@@ -1,6 +1,6 @@
 //! System commands
 
-use crate::db::database::{Database, DbStats};
+use crate::db::database::DbStats;
 use crate::error::MediaMindError;
 use crate::AppState;
 use serde::Serialize;
@@ -11,13 +11,6 @@ use tauri::State;
 /// Storage locations shown in Settings → Storage so the user can see where
 /// their cache, DB, and model files actually live — and how big they are.
 #[derive(Debug, Serialize)]
-pub struct StorageEntry {
-    pub name: String,
-    pub path: String,
-    pub size_bytes: u64,
-}
-
-#[derive(Debug, Serialize)]
 pub struct StoragePaths {
     pub data_dir: String,
     pub db_path: String,
@@ -27,6 +20,14 @@ pub struct StoragePaths {
     pub models_dir: String,
     pub models_size_bytes: u64,
     pub config_path: String,
+}
+
+/// The directory every runtime cache (DB, thumbnails, models) lives under.
+/// Mirrors `default_db_path()` in lib.rs.
+fn app_data_dir() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("MediaMind-AI")
 }
 
 fn dir_size(path: &Path) -> u64 {
@@ -49,16 +50,13 @@ fn dir_size(path: &Path) -> u64 {
 pub async fn get_storage_paths(
     state: State<'_, Arc<AppState>>,
 ) -> Result<StoragePaths, MediaMindError> {
-    let db_path = PathBuf::from(&state.config_path.replace("config.json", "mediamind.db"));
-    // AppState stores `config_path` but not `db_path` directly; the two live
-    // side-by-side under the same `MediaMind-AI` directory so derive it.
-    let data_dir = db_path
-        .parent()
-        .cloned()
-        .unwrap_or_else(|| PathBuf::from("."));
-    let thumbnails_dir = data_dir.join("thumbnails");
-    let models_dir = data_dir.join("models");
-    let config_path = data_dir.join("config.json");
+    let data_dir = app_data_dir();
+    let db_path = data_dir.join("mediamind.db");
+    // Use the same helpers the caches themselves use, so the paths shown here
+    // are exactly where files are written.
+    let thumbnails_dir = crate::thumbnail::thumbnail::default_thumbnail_dir();
+    let models_dir = crate::ai::model::default_model_dir();
+    let config_path = PathBuf::from(&state.config_path);
 
     let db_size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
     let thumbs_size = if thumbnails_dir.exists() {
@@ -79,7 +77,7 @@ pub async fn get_storage_paths(
         thumbnails_dir: thumbnails_dir.to_string_lossy().to_string(),
         thumbnails_size_bytes: thumbs_size,
         models_dir: models_dir.to_string_lossy().to_string(),
-        models_size_bytes,
+        models_size_bytes: models_size,
         config_path: config_path.to_string_lossy().to_string(),
     })
 }
@@ -135,17 +133,16 @@ pub async fn cleanup_orphans(
 
     // 2. Thumbnail files on disk that are no longer referenced. We can't
     //    reliably match every file — the table stores relative paths, not the
-    //    thumbnail basenames — so we delete any JPG/WebP inside the cache
+    //    thumbnail basenames — so we delete any file inside the cache
     //    directory whose asset_id prefix is not present in media_asset.
-    let thumbs_dir = state.config_path.replace("config.json", "thumbnails");
-    let dir = PathBuf::from(&thumbs_dir);
+    let dir = crate::thumbnail::thumbnail::default_thumbnail_dir();
     if dir.is_dir() {
-        let asset_ids: std::collections::HashSet<i64> = conn
-            .lock()
-            .prepare("SELECT id FROM media_asset")?
-            .query_map([], |row| row.get::<_, i64>(0))?
-            .collect::<Result<_, _>>()
-            .unwrap_or_default();
+        let asset_ids: std::collections::HashSet<i64> = {
+            let guard = conn.lock();
+            let mut stmt = guard.prepare("SELECT id FROM media_asset")?;
+            let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+            rows.filter_map(|r| r.ok()).collect()
+        };
 
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for entry in rd.flatten() {

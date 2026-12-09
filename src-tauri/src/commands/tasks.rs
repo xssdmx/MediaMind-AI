@@ -33,7 +33,7 @@ pub async fn queue_indexing_range(
 ) -> Result<i64, MediaMindError> {
     let queued = state.task_engine.queue_indexing_with(
         source_id.as_deref(),
-        asset_ids.as_deref().map(|v| v.as_slice()),
+        asset_ids.as_deref(),
         only_types.as_deref(),
         force,
     )?;
@@ -52,9 +52,10 @@ pub async fn queue_single_asset(
     asset_id: i64,
     force: Option<bool>,
 ) -> Result<i64, MediaMindError> {
+    let ids = [asset_id];
     let queued = state.task_engine.queue_indexing_with(
         None,
-        Some(&[asset_id]),
+        Some(ids.as_slice()),
         None,
         Some(force.unwrap_or(true)),
     )?;
@@ -242,7 +243,7 @@ pub async fn list_recent_tasks(
             asset_id: t.asset_id,
             task_type: t.task_type,
             status: t.status,
-            progress: t.progress.unwrap_or(0.0),
+            progress: t.progress,
             error_message: t.error_message,
             retry_count: t.retry_count,
             updated_at: t.updated_at,
