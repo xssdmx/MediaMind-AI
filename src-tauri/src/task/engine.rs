@@ -244,12 +244,20 @@ impl TaskEngine {
     /// combination. Kept as a free function so `queue_indexing` and the new
     /// parameterised variant can both share the same rules.
     fn candidate_types(media_type: &str, can_embed: bool, ffmpeg_ok: bool) -> Vec<&'static str> {
-        let mut v = vec!["thumbnail"];
-        if media_type == "photo" && can_embed {
-            v.push("embedding");
-        }
-        if media_type == "video" && ffmpeg_ok {
-            v.push("frame_extraction");
+        let mut v: Vec<&'static str> = Vec::new();
+        if media_type == "photo" {
+            v.push("thumbnail");
+            if can_embed {
+                v.push("embedding");
+            }
+        } else if media_type == "video" {
+            // Both the poster thumbnail and keyframe extraction shell out to
+            // ffmpeg. Queuing them without it would only create tasks that are
+            // guaranteed to fail.
+            if ffmpeg_ok {
+                v.push("thumbnail");
+                v.push("frame_extraction");
+            }
         }
         v
     }
@@ -535,16 +543,29 @@ impl TaskEngine {
         let thumb_config = crate::thumbnail::thumbnail::ThumbnailConfig::default();
         let generator = crate::thumbnail::thumbnail::ThumbnailGenerator::new(thumb_config);
 
+        let mut last_error: Option<String> = None;
         let medium_path = if asset.media_type == "photo" {
-            let ok = generator
-                .generate_image_thumbnails(path, asset_id)
-                .map(|v| !v.is_empty())
-                .unwrap_or(false);
-            ok.then(|| generator.generate_thumbnail_path(asset_id))
+            match generator.generate_image_thumbnails(path, asset_id) {
+                Ok(thumbs) if !thumbs.is_empty() => {
+                    Some(generator.generate_thumbnail_path(asset_id))
+                }
+                Ok(_) => {
+                    last_error = Some("decoder produced no thumbnails".to_string());
+                    None
+                }
+                Err(e) => {
+                    last_error = Some(e.to_string());
+                    None
+                }
+            }
         } else if asset.media_type == "video" {
-            generator
-                .generate_video_thumbnails(path, asset_id, None)
-                .ok()
+            match generator.generate_video_thumbnails(path, asset_id, None) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    last_error = Some(e.to_string());
+                    None
+                }
+            }
         } else {
             None
         };
@@ -563,10 +584,19 @@ impl TaskEngine {
                 asset_repo.set_thumbnail(asset_id, &p.to_string_lossy())?;
                 Ok(())
             }
-            _ => Err(MediaMindError::Thumbnail(format!(
-                "Thumbnail generation produced no file for asset {}",
-                asset_id
-            ))),
+            other => {
+                // Surface the real reason (missing ffmpeg, unsupported codec,
+                // unreadable file, …) instead of a generic "no file", so the
+                // task panel is actionable.
+                let detail = last_error
+                    .or_else(|| other.map(|p| format!("generated file not found: {}", p.display())))
+                    .unwrap_or_else(|| "no thumbnail was written".to_string());
+                tracing::warn!("Thumbnail failed for asset {}: {}", asset_id, detail);
+                Err(MediaMindError::Thumbnail(format!(
+                    "Thumbnail generation failed for asset {}: {}",
+                    asset_id, detail
+                )))
+            }
         }
     }
 
