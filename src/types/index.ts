@@ -103,10 +103,19 @@ export interface TaskStageStat {
   total: number;
 }
 
+export interface CurrentTask {
+  task_type: string;
+  asset_id: number | null;
+  filename: string | null;
+  progress: number;
+  updated_at: number;
+}
+
 export interface TaskCenter {
   is_running: boolean;
   paused_types: string[];
   stages: TaskStageStat[];
+  current: CurrentTask | null;
 }
 
 export interface TaskRow {

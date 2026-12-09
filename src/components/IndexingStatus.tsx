@@ -1,7 +1,8 @@
 import React from 'react';
 import { useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Play, Pause } from 'lucide-react';
+import { Play, Pause, ListChecks } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useIndexingStore } from '../stores';
 import {
   isIndexing,
@@ -9,6 +10,7 @@ import {
   startIndexing,
   stopIndexing,
   retryFailedTasks,
+  getModelInfo,
 } from '../api';
 
 const TASK_LABELS: Record<string, string> = {
@@ -19,7 +21,9 @@ const TASK_LABELS: Record<string, string> = {
 
 const IndexingStatus: React.FC = () => {
   const { isRunning, progress, setRunning, setProgress } = useIndexingStore();
+  const navigate = useNavigate();
   const [polling, setPolling] = React.useState<ReturnType<typeof setInterval> | null>(null);
+  const [modelReady, setModelReady] = React.useState<boolean | null>(null);
   const [current, setCurrent] = React.useState<{
     taskType: string | null;
     current: string | null;
@@ -78,6 +82,9 @@ const IndexingStatus: React.FC = () => {
       } catch {}
     };
     check();
+    getModelInfo()
+      .then((m) => setModelReady(m.models_available))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -185,8 +192,22 @@ const IndexingStatus: React.FC = () => {
               />
             </div>
           </div>
+          {modelReady === false && (
+            <span className="text-xs text-yellow-400 shrink-0" title="Install a model in Settings → AI Models">
+              No AI model — thumbnails only
+            </span>
+          )}
         </div>
       )}
+
+      <button
+        onClick={() => navigate('/tasks')}
+        className="flex items-center gap-1.5 text-xs text-surface-400 hover:text-white px-2 py-1.5 rounded-lg hover:bg-surface-700 shrink-0"
+        title="Open the Task Center for per-file progress and errors"
+      >
+        <ListChecks className="w-4 h-4" />
+        Details
+      </button>
 
       {isRunning && (
         <div className="flex items-center gap-2 text-xs text-surface-500 min-w-0">

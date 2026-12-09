@@ -114,10 +114,23 @@ pub struct TaskStageStat {
 }
 
 #[derive(Debug, Serialize)]
+pub struct CurrentTask {
+    pub task_type: String,
+    pub asset_id: Option<i64>,
+    pub filename: Option<String>,
+    pub progress: f64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct TaskCenter {
     pub is_running: bool,
     pub paused_types: Vec<String>,
     pub stages: Vec<TaskStageStat>,
+    /// The row currently marked `running`, if any. This is what the Task
+    /// Center's "Current activity" panel shows so the user can see exactly
+    /// which file is being processed right now.
+    pub current: Option<CurrentTask>,
 }
 
 /// Pause or resume a single task type without stopping the whole queue.
@@ -140,6 +153,27 @@ pub async fn get_task_center(
     let is_running = state.task_engine.is_running().await;
     let paused_types = state.task_engine.paused_types().await;
     let db = state.db.read().await;
+
+    let current = TaskRepository::new(&db)
+        .current_running()
+        .ok()
+        .flatten()
+        .map(|t| {
+            let filename = t.asset_id.and_then(|id| {
+                crate::db::repository::MediaAssetRepository::new(&db)
+                    .get(id)
+                    .ok()
+                    .flatten()
+                    .map(|a| a.filename)
+            });
+            CurrentTask {
+                task_type: t.task_type,
+                asset_id: t.asset_id,
+                filename,
+                progress: t.progress,
+                updated_at: t.updated_at,
+            }
+        });
 
     // Known stages in pipeline order.
     let known = [
@@ -207,6 +241,7 @@ pub async fn get_task_center(
         is_running,
         paused_types,
         stages,
+        current,
     })
 }
 

@@ -49,6 +49,8 @@ import {
   stopIndexing,
   cancelIndexing,
   getTaskCenter,
+  retryFailedTasks,
+  listRecentTasks,
   pickDirectory,
   exportAssets,
   getVideoSettings,
@@ -57,7 +59,7 @@ import {
   cleanupOrphans,
   AssetSortBy,
 } from './api';
-import { MediaAsset, TaskCenter, VideoIndexSettings, StoragePaths, CleanupReport } from './types';
+import { MediaAsset, TaskCenter, TaskRow, VideoIndexSettings, StoragePaths, CleanupReport } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 
@@ -1295,11 +1297,17 @@ const STAGE_LABELS: Record<string, string> = {
 
 const TaskCenterPage: React.FC = () => {
   const [data, setData] = useState<TaskCenter | null>(null);
+  const [recent, setRecent] = useState<TaskRow[]>([]);
   const [busy, setBusy] = useState(false);
+  const [ffmpegOk, setFfmpegOk] = useState<boolean | null>(null);
+  const [modelReady, setModelReady] = useState<boolean | null>(null);
+  const [note, setNote] = useState('');
 
   const load = async () => {
     try {
-      setData(await getTaskCenter());
+      const [tc, rows] = await Promise.all([getTaskCenter(), listRecentTasks(30)]);
+      setData(tc);
+      setRecent(rows);
     } catch {
       /* ignore transient errors */
     }
@@ -1307,7 +1315,11 @@ const TaskCenterPage: React.FC = () => {
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 2000);
+    checkFfmpeg().then(setFfmpegOk).catch(() => {});
+    getModelInfo()
+      .then((m) => setModelReady(m.models_available))
+      .catch(() => {});
+    const timer = setInterval(load, 1500);
     return () => clearInterval(timer);
   }, []);
 
@@ -1321,6 +1333,19 @@ const TaskCenterPage: React.FC = () => {
     }
   };
 
+  const totals = (data?.stages ?? []).reduce(
+    (acc, s) => ({
+      pending: acc.pending + s.pending,
+      running: acc.running + s.running,
+      completed: acc.completed + s.completed,
+      failed: acc.failed + s.failed,
+      total: acc.total + s.total,
+    }),
+    { pending: 0, running: 0, completed: 0, failed: 0, total: 0 },
+  );
+
+  const current = data?.current ?? null;
+
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
@@ -1332,7 +1357,12 @@ const TaskCenterPage: React.FC = () => {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => run(startIndexing)}
+            onClick={() =>
+              run(async () => {
+                const n = await startIndexing();
+                setNote(`Queued ${n} tasks`);
+              })
+            }
             disabled={busy || data?.is_running}
             className="bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-medium"
           >
@@ -1352,8 +1382,82 @@ const TaskCenterPage: React.FC = () => {
           >
             Cancel queue
           </button>
+          <button
+            onClick={() =>
+              run(async () => {
+                const n = await retryFailedTasks();
+                setNote(n > 0 ? `Re-queued ${n} failed tasks` : 'No failed tasks to retry');
+              })
+            }
+            disabled={busy || totals.failed === 0}
+            className="bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-medium"
+          >
+            Retry failed{totals.failed > 0 ? ` (${totals.failed})` : ''}
+          </button>
         </div>
       </div>
+
+      {/* Environment prerequisites — explains why a stage may not run. */}
+      {(ffmpegOk === false || modelReady === false) && (
+        <div className="mb-4 space-y-2">
+          {ffmpegOk === false && (
+            <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg px-4 py-2.5 text-xs text-yellow-300">
+              ffmpeg was not found on PATH — video keyframe extraction is disabled. Install ffmpeg
+              and restart MediaMind to index videos.
+            </div>
+          )}
+          {modelReady === false && (
+            <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg px-4 py-2.5 text-xs text-yellow-300">
+              No AI model installed — only thumbnails will be generated. Install a model in
+              Settings → AI Models to enable semantic search and video frame embeddings.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Current activity window */}
+      <div className="bg-surface-800 rounded-xl p-4 border border-surface-700 mb-4">
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-white font-semibold text-sm">Current activity</h2>
+          <span className="text-xs text-surface-500">
+            {totals.completed} done · {totals.pending} pending · {totals.running} running ·{' '}
+            {totals.failed} failed
+          </span>
+        </div>
+        {current ? (
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="text-surface-200 truncate">
+                <span className="text-primary-400">
+                  {STAGE_LABELS[current.task_type] ?? current.task_type}
+                </span>
+                {' · '}
+                {current.filename ?? (current.asset_id ? `asset #${current.asset_id}` : '—')}
+              </span>
+              <span className="text-surface-400 shrink-0 ml-3">
+                {current.progress > 0 ? `${Math.round(current.progress)}%` : 'starting'}
+              </span>
+            </div>
+            <div className="h-2 bg-surface-700 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-primary-500 to-primary-400 transition-all duration-500"
+                style={{ width: `${Math.max(2, current.progress)}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-surface-600 mt-1.5">
+              last update {new Date(current.updated_at * 1000).toLocaleTimeString()}
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-surface-500">
+            {data?.is_running
+              ? 'Worker is running but no task is claimed yet — waiting for the queue…'
+              : 'No task running. Click “Start indexing” to begin.'}
+          </p>
+        )}
+      </div>
+
+      {note && <p className="text-xs text-primary-400 mb-3">{note}</p>}
 
       <div className="space-y-3">
         {(data?.stages ?? []).map((stage) => {
@@ -1413,6 +1517,62 @@ const TaskCenterPage: React.FC = () => {
           );
         })}
       </div>
+
+      {/* Recent tasks with failure reasons */}
+      <div className="mt-6">
+        <h2 className="text-white font-semibold text-sm mb-2">Recent tasks</h2>
+        {recent.length === 0 ? (
+          <p className="text-sm text-surface-500">No tasks yet.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-surface-700">
+            <table className="w-full text-xs">
+              <thead className="bg-surface-800 text-surface-400">
+                <tr>
+                  <th className="text-left px-3 py-2">Stage</th>
+                  <th className="text-left px-3 py-2">Status</th>
+                  <th className="text-right px-3 py-2">Progress</th>
+                  <th className="text-left px-3 py-2">Error</th>
+                  <th className="text-right px-3 py-2">Updated</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recent.map((t) => (
+                  <tr key={t.id} className="border-t border-surface-800">
+                    <td className="px-3 py-2 text-surface-300 whitespace-nowrap">
+                      {STAGE_LABELS[t.task_type] ?? t.task_type}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span
+                        className={
+                          t.status === 'failed'
+                            ? 'text-red-400'
+                            : t.status === 'running'
+                              ? 'text-primary-400'
+                              : t.status === 'completed'
+                                ? 'text-green-400'
+                                : 'text-surface-400'
+                        }
+                      >
+                        {t.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-right text-surface-400">
+                      {Math.round(t.progress)}%
+                    </td>
+                    <td className="px-3 py-2 text-red-300/90 max-w-xs truncate" title={t.error_message ?? ''}>
+                      {t.error_message ?? ''}
+                    </td>
+                    <td className="px-3 py-2 text-right text-surface-500 whitespace-nowrap">
+                      {new Date(t.updated_at * 1000).toLocaleTimeString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       <p className="text-xs text-surface-600 mt-4">
         Pause stops the queue but keeps pending tasks; Cancel removes pending tasks. Completed
         indexing is never discarded.
