@@ -158,8 +158,21 @@ export async function getFavorites(): Promise<number[]> {
   return invoke('get_favorites');
 }
 
-export async function getTimeline(sourceId?: string, limit?: number): Promise<TimelineGroup[]> {
-  return invoke('get_timeline', { sourceId: sourceId ?? null, limit: limit ?? 1000 });
+/** Batch add or remove favorites for multi-select. */
+export async function setFavorites(assetIds: number[], favorite: boolean): Promise<void> {
+  return invoke('set_favorites', { assetIds, favorite });
+}
+
+export async function getTimeline(
+  sourceId?: string,
+  limit?: number,
+  offset?: number,
+): Promise<TimelineGroup[]> {
+  return invoke('get_timeline', {
+    sourceId: sourceId ?? null,
+    limit: limit ?? 1000,
+    offset: offset ?? 0,
+  });
 }
 
 export async function getAssetsByIds(ids: number[]): Promise<MediaAsset[]> {
@@ -271,6 +284,14 @@ export async function checkFfprobe(): Promise<boolean> {
 
 export async function getModelInfo(): Promise<ModelInfo> {
   return invoke('get_model_info');
+}
+
+export async function importModelFile(modelId: string, sourcePath: string): Promise<string> {
+  return invoke('import_model_file', { modelId, sourcePath });
+}
+
+export async function importTokenizerFile(sourcePath: string): Promise<string> {
+  return invoke('import_tokenizer_file', { sourcePath });
 }
 
 export async function backupDatabase(backupPath: string) {

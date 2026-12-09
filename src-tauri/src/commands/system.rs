@@ -48,11 +48,14 @@ pub async fn get_model_info() -> Result<ModelInfo, MediaMindError> {
     let model_dir = crate::ai::model::default_model_dir();
     let manager = crate::ai::model::ModelManager::new(&model_dir);
     let missing = manager.check_prerequisites()?;
+    let tokenizer_installed = model_dir.join("tokenizer.json").is_file();
 
     Ok(ModelInfo {
         model_dir: model_dir.to_string_lossy().to_string(),
         missing_models: missing.clone(),
-        models_available: missing.is_empty(),
+        models_available: missing.is_empty() && tokenizer_installed,
+        models: manager.statuses(),
+        tokenizer_installed,
     })
 }
 
@@ -61,6 +64,27 @@ pub struct ModelInfo {
     pub model_dir: String,
     pub missing_models: Vec<String>,
     pub models_available: bool,
+    pub models: Vec<crate::ai::model::ModelFileStatus>,
+    pub tokenizer_installed: bool,
+}
+
+/// Import a model file (.onnx) chosen by the user into the models directory.
+#[tauri::command]
+pub async fn import_model_file(
+    model_id: String,
+    source_path: String,
+) -> Result<String, MediaMindError> {
+    let manager = crate::ai::model::ModelManager::new(&crate::ai::model::default_model_dir());
+    let dest = manager.import_model_file(&model_id, std::path::Path::new(&source_path))?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+/// Import a tokenizer.json chosen by the user into the models directory.
+#[tauri::command]
+pub async fn import_tokenizer_file(source_path: String) -> Result<String, MediaMindError> {
+    let manager = crate::ai::model::ModelManager::new(&crate::ai::model::default_model_dir());
+    let dest = manager.import_tokenizer(std::path::Path::new(&source_path))?;
+    Ok(dest.to_string_lossy().to_string())
 }
 
 /// Backup database to a file

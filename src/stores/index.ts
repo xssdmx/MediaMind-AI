@@ -1,7 +1,7 @@
 // Zustand Stores for MediaMind AI State Management
 import { create } from 'zustand';
 import { MediaSourceInfo, MediaAsset, DbStats, IndexProgress, CollectionWithCount, SearchResult } from '../types';
-import { toggleFavorite } from '../api';
+import { toggleFavorite, setFavorites as setFavoritesApi } from '../api';
 
 interface SourcesState {
   sources: MediaSourceInfo[];
@@ -125,6 +125,7 @@ interface FavoritesState {
   setIds: (ids: number[]) => void;
   isFavorite: (id: number) => boolean;
   toggleFavorite: (id: number) => Promise<void>;
+  setFavorites: (ids: number[], favorite: boolean) => Promise<void>;
 }
 
 export const useFavoritesStore = create<FavoritesState>((set, get) => ({
@@ -148,6 +149,21 @@ export const useFavoritesStore = create<FavoritesState>((set, get) => ({
       // Roll back on failure.
       set({ ids: before });
       throw new Error('Failed to update favorite');
+    }
+  },
+  setFavorites: async (ids, favorite) => {
+    if (ids.length === 0) return;
+    const before = get().ids;
+    set({
+      ids: favorite
+        ? Array.from(new Set([...before, ...ids]))
+        : before.filter((x) => !ids.includes(x)),
+    });
+    try {
+      await setFavoritesApi(ids, favorite);
+    } catch {
+      set({ ids: before });
+      throw new Error('Failed to update favorites');
     }
   },
 }));

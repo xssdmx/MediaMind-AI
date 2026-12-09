@@ -217,18 +217,14 @@ winget install Gyan.FFmpeg
 
 ### 启用 AI 搜索 (可选)
 
-AI 模型需要单独下载放到 `~/.local/share/MediaMind-AI/models/`:
+AI 模型需要单独准备。推荐在应用的 **Settings → AI Models** 里点 **Import...**
+分别导入以下文件（会复制到模型目录并显示安装状态与体积）：
 
-```bash
-# 创建目录
-mkdir -p ~/.local/share/MediaMind-AI/models
+- `clip_vit_b32_image.onnx` (~330MB)
+- `clip_vit_b32_text.onnx`  (~260MB)
+- `tokenizer.json`
 
-# 下载 OpenCLIP ViT-B/32 ONNX 转换版本 + 对应 tokenizer
-# (待发布：我们会提供转换好的 .onnx 文件下载链接与 SHA-256)
-# - clip_vit_b32_image.onnx  (~330MB)
-# - clip_vit_b32_text.onnx   (~260MB)
-# - tokenizer.json
-```
+也可以手动放到 `~/.local/share/MediaMind-AI/models/`。
 
 模型放到目录后，使用 `ai` feature 构建以启用本地推理：
 

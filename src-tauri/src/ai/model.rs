@@ -82,6 +82,17 @@ pub fn available_models() -> Vec<ModelVersion> {
     ]
 }
 
+/// Per-file install status shown in Settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelFileStatus {
+    pub model_id: String,
+    pub name: String,
+    pub filename: String,
+    pub installed: bool,
+    pub size_bytes: u64,
+    pub path: String,
+}
+
 /// Model manager
 pub struct ModelManager {
     model_dir: PathBuf,
@@ -149,6 +160,65 @@ impl ModelManager {
             }
         }
         Ok(missing)
+    }
+
+    /// Install status for every registered model file.
+    pub fn statuses(&self) -> Vec<ModelFileStatus> {
+        let mut list: Vec<ModelFileStatus> = self
+            .models
+            .values()
+            .map(|m| {
+                let path = self.model_dir.join(&m.filename);
+                let size_bytes = std::fs::metadata(&path).map(|md| md.len()).unwrap_or(0);
+                ModelFileStatus {
+                    model_id: m.model_id.clone(),
+                    name: m.name.clone(),
+                    filename: m.filename.clone(),
+                    installed: size_bytes > 0,
+                    size_bytes,
+                    path: path.to_string_lossy().to_string(),
+                }
+            })
+            .collect();
+        list.sort_by(|a, b| a.filename.cmp(&b.filename));
+        list
+    }
+
+    /// Import a user-provided model file into the model directory. An existing
+    /// file is replaced, since this is an explicit user action.
+    pub fn import_model_file(
+        &self,
+        model_id: &str,
+        source: &Path,
+    ) -> Result<PathBuf, MediaMindError> {
+        let model = self
+            .models
+            .get(model_id)
+            .ok_or_else(|| MediaMindError::Inference(format!("Model not found: {}", model_id)))?;
+        if !source.is_file() {
+            return Err(MediaMindError::NotFound(format!(
+                "File not found: {}",
+                source.display()
+            )));
+        }
+        std::fs::create_dir_all(&self.model_dir)?;
+        let dest = self.model_dir.join(&model.filename);
+        std::fs::copy(source, &dest)?;
+        Ok(dest)
+    }
+
+    /// Import the tokenizer.json required by the CLIP text encoder.
+    pub fn import_tokenizer(&self, source: &Path) -> Result<PathBuf, MediaMindError> {
+        if !source.is_file() {
+            return Err(MediaMindError::NotFound(format!(
+                "File not found: {}",
+                source.display()
+            )));
+        }
+        std::fs::create_dir_all(&self.model_dir)?;
+        let dest = self.model_dir.join("tokenizer.json");
+        std::fs::copy(source, &dest)?;
+        Ok(dest)
     }
 }
 

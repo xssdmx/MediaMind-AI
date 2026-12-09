@@ -1,5 +1,5 @@
 import React from 'react';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import Sidebar from './components/Sidebar';
 import SearchBar from './components/SearchBar';
 import MediaGrid from './components/MediaGrid';
@@ -29,6 +29,8 @@ import {
   getDuplicates,
   checkFfmpeg,
   getModelInfo,
+  importModelFile,
+  importTokenizerFile,
   search,
   fileUrl,
   thumbUrl,
@@ -42,6 +44,8 @@ import {
   stopIndexing,
   cancelIndexing,
   getTaskCenter,
+  pickDirectory,
+  exportAssets,
   AssetSortBy,
 } from './api';
 import { MediaAsset, TaskCenter } from './types';
@@ -153,10 +157,15 @@ const AllMediaPage: React.FC = () => {
   const toggleAddSource = useUIStore((s) => s.toggleAddSource);
   const sources = useSourcesStore((s) => s.sources);
   const { query, results } = useSearchStore();
+  const setFavorites = useFavoritesStore((s) => s.setFavorites);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [folders, setFolders] = useState<{ path: string; count: number }[]>([]);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchMsg, setBatchMsg] = useState('');
+  const lastSelectIdx = useRef<number | null>(null);
   const isSearching = query.trim().length > 0;
   const displayedAssets: MediaAsset[] = isSearching
     ? results.map((r) => r.asset!).filter(Boolean)
@@ -257,6 +266,70 @@ const AllMediaPage: React.FC = () => {
     }
     return Array.from(map.entries()).map(([folder, items]) => ({ folder, items }));
   })();
+
+  // Clear selection whenever the visible result set changes.
+  useEffect(() => {
+    setSelectedIds([]);
+    setBatchMsg('');
+    lastSelectIdx.current = null;
+  }, [filter.mediaType, filter.sourceId, filter.folder, filter.sortBy, filter.sortOrder]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedIds([]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const visibleIds = displayedAssets.map((a) => a.id).filter((id): id is number => !!id);
+
+  const toggleSelect = (asset: MediaAsset, shiftKey: boolean) => {
+    const id = asset.id;
+    if (!id) return;
+    const idx = visibleIds.indexOf(id);
+    if (shiftKey && lastSelectIdx.current != null && idx >= 0) {
+      const start = Math.min(lastSelectIdx.current, idx);
+      const end = Math.max(lastSelectIdx.current, idx);
+      setSelectedIds(Array.from(new Set([...selectedIds, ...visibleIds.slice(start, end + 1)])));
+      return;
+    }
+    lastSelectIdx.current = idx;
+    setSelectedIds(
+      selectedIds.includes(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id],
+    );
+  };
+
+  const handleBatchFavorite = async (favorite: boolean) => {
+    setBatchBusy(true);
+    setBatchMsg('');
+    try {
+      await setFavorites(selectedIds, favorite);
+      setBatchMsg(favorite ? 'Added to favorites' : 'Removed from favorites');
+    } catch {
+      setBatchMsg('Failed to update favorites');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchExport = async () => {
+    const dir = await pickDirectory();
+    if (!dir) return;
+    setBatchBusy(true);
+    setBatchMsg('');
+    try {
+      const r = await exportAssets(selectedIds, dir);
+      setBatchMsg(`Exported ${r.exported}${r.failed ? `, ${r.failed} failed` : ''}`);
+    } catch {
+      setBatchMsg('Export failed');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const allLoadedSelected =
+    visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
 
   // First-run onboarding when the library has no sources yet.
   if (!isSearching && sources.length === 0 && !loading) {
@@ -406,6 +479,8 @@ const AllMediaPage: React.FC = () => {
                 assets={group.items}
                 onAssetClick={(a) => openAssetExternally(a)}
                 onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelect}
               />
             </div>
           ))}
@@ -420,8 +495,53 @@ const AllMediaPage: React.FC = () => {
             const hit = results.find((r) => r.asset?.id === a.id);
             openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
           }}
+          selectedIds={selectedIds}
+          onToggleSelect={toggleSelect}
           emptyMessage={isSearching ? 'No media matches your search.' : undefined}
         />
+      )}
+
+      {selectedIds.length > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-surface-800/95 backdrop-blur border border-surface-700 rounded-xl px-4 py-2.5 shadow-2xl">
+          <span className="text-sm text-white font-medium mr-1">{selectedIds.length} selected</span>
+          <button
+            onClick={() => setSelectedIds(allLoadedSelected ? [] : visibleIds)}
+            className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
+          >
+            {allLoadedSelected ? 'Deselect all' : 'Select all loaded'}
+          </button>
+          <button
+            disabled={batchBusy}
+            onClick={() => handleBatchFavorite(true)}
+            className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
+          >
+            Favorite
+          </button>
+          <button
+            disabled={batchBusy}
+            onClick={() => handleBatchFavorite(false)}
+            className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
+          >
+            Unfavorite
+          </button>
+          <button
+            disabled={batchBusy}
+            onClick={handleBatchExport}
+            className="text-xs px-2.5 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white"
+          >
+            {batchBusy ? 'Working...' : 'Export'}
+          </button>
+          <button
+            onClick={() => {
+              setSelectedIds([]);
+              setBatchMsg('');
+            }}
+            className="text-xs px-2.5 py-1.5 rounded-lg text-surface-400 hover:text-white"
+          >
+            Clear
+          </button>
+          {batchMsg && <span className="text-xs text-surface-400 ml-1">{batchMsg}</span>}
+        </div>
       )}
 
       {!isSearching && hasMore && displayedAssets.length > 0 && (
@@ -513,23 +633,59 @@ const SearchHandler: React.FC<{ onSearch: (text: string) => Promise<void> }> = (
 };
 
 // Timeline page
+const TIMELINE_PAGE = 500;
+
 const TimelinePage: React.FC = () => {
   const [timeline, setTimeline] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const { openAssetDetail } = useUIStore();
+  const offsetRef = useRef(0);
+
+  const mergeGroups = (prev: any[], next: any[]) => {
+    const map = new Map(prev.map((g) => [g.date, { ...g, asset_ids: [...g.asset_ids] }]));
+    for (const g of next) {
+      const cur = map.get(g.date);
+      if (cur) {
+        cur.asset_ids.push(...g.asset_ids);
+        cur.count += g.count;
+      } else {
+        map.set(g.date, { ...g, asset_ids: [...g.asset_ids] });
+      }
+    }
+    return Array.from(map.values());
+  };
 
   useEffect(() => {
     (async () => {
       setLoading(true);
       try {
-        const groups = await getTimeline(undefined, 2000);
+        const groups = await getTimeline(undefined, TIMELINE_PAGE, 0);
         setTimeline(groups);
+        const fetched = groups.reduce((n: number, g: any) => n + g.count, 0);
+        offsetRef.current = fetched;
+        setHasMore(fetched >= TIMELINE_PAGE);
       } finally {
         setLoading(false);
       }
     })();
   }, []);
+
+  const loadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const groups = await getTimeline(undefined, TIMELINE_PAGE, offsetRef.current);
+      const fetched = groups.reduce((n: number, g: any) => n + g.count, 0);
+      offsetRef.current += fetched;
+      setTimeline((prev) => mergeGroups(prev, groups));
+      setHasMore(fetched >= TIMELINE_PAGE);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   return (
     <div className="p-6">
@@ -565,6 +721,17 @@ const TimelinePage: React.FC = () => {
               </div>
             </div>
           ))}
+          {hasMore && (
+            <div className="flex justify-center pt-2">
+              <button
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="bg-surface-800 hover:bg-surface-700 disabled:opacity-60 text-white px-6 py-2.5 rounded-lg font-medium transition-colors"
+              >
+                {loadingMore ? 'Loading...' : 'Load more'}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -1232,6 +1399,8 @@ const TaskCenterPage: React.FC = () => {
 // Settings page
 const SettingsPage: React.FC = () => {
   const [modelInfo, setModelInfo] = useState<any>(null);
+  const [modelBusy, setModelBusy] = useState('');
+  const [modelMsg, setModelMsg] = useState('');
   const [ffmpegOk, setFfmpegOk] = useState<boolean | null>(null);
   const [stats, setStats] = useState<any>(null);
   const imageOpener = useSettingsStore((s) => s.imageOpener);
@@ -1249,6 +1418,47 @@ const SettingsPage: React.FC = () => {
     checkFfmpeg().then(setFfmpegOk).catch(() => {});
     getStats().then(setStats).catch(() => {});
   }, []);
+
+  const refreshModels = () => getModelInfo().then(setModelInfo).catch(() => {});
+
+  const handleImportModel = async (modelId: string) => {
+    const source = await pickFile();
+    if (!source) return;
+    setModelBusy(modelId);
+    setModelMsg('');
+    try {
+      await importModelFile(modelId, source);
+      await refreshModels();
+      setModelMsg('Model imported. Restart indexing to generate embeddings.');
+    } catch (e: any) {
+      setModelMsg(`Import failed: ${String(e)}`);
+    } finally {
+      setModelBusy('');
+    }
+  };
+
+  const handleImportTokenizer = async () => {
+    const source = await pickFile();
+    if (!source) return;
+    setModelBusy('tokenizer');
+    setModelMsg('');
+    try {
+      await importTokenizerFile(source);
+      await refreshModels();
+      setModelMsg('Tokenizer imported.');
+    } catch (e: any) {
+      setModelMsg(`Import failed: ${String(e)}`);
+    } finally {
+      setModelBusy('');
+    }
+  };
+
+  const formatBytes = (bytes: number) => {
+    if (!bytes) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+    return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  };
 
   return (
     <div className="p-6 max-w-3xl">
@@ -1274,26 +1484,102 @@ const SettingsPage: React.FC = () => {
 
         {/* AI Models */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
-          <h2 className="text-white font-semibold mb-4">AI Models</h2>
+          <h2 className="text-white font-semibold mb-1">AI Models</h2>
+          <p className="text-surface-500 text-xs mb-4">
+            Local CLIP encoders power semantic search. Import the .onnx files and tokenizer.json
+            once; everything runs offline.
+          </p>
           {modelInfo && (
             <div className="space-y-3">
               <div className="bg-surface-900/50 rounded-lg p-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-surface-300 text-sm">Models Directory</p>
-                    <p className="text-surface-500 text-xs font-mono">{modelInfo.model_dir}</p>
+                    <p className="text-surface-500 text-xs font-mono break-all">
+                      {modelInfo.model_dir}
+                    </p>
                   </div>
-                  <p className={modelInfo.models_available ? 'text-green-400 text-sm' : 'text-yellow-400 text-sm'}>
+                  <p
+                    className={
+                      modelInfo.models_available
+                        ? 'text-green-400 text-sm'
+                        : 'text-yellow-400 text-sm'
+                    }
+                  >
                     {modelInfo.models_available ? 'Ready' : 'Missing'}
                   </p>
                 </div>
               </div>
+
+              {(modelInfo.models ?? []).map((m: any) => (
+                <div
+                  key={m.model_id}
+                  className="flex items-center justify-between bg-surface-900/50 rounded-lg p-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-surface-300 text-sm truncate">{m.name}</p>
+                    <p className="text-surface-500 text-xs font-mono truncate">
+                      {m.filename} · {m.installed ? formatBytes(m.size_bytes) : 'not installed'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 ml-3">
+                    <span
+                      className={
+                        m.installed
+                          ? 'text-green-400 text-xs'
+                          : 'text-yellow-400 text-xs'
+                      }
+                    >
+                      {m.installed ? 'OK' : 'Missing'}
+                    </span>
+                    <button
+                      disabled={modelBusy === m.model_id}
+                      onClick={() => handleImportModel(m.model_id)}
+                      className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
+                    >
+                      {modelBusy === m.model_id ? 'Importing...' : 'Import...'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              <div className="flex items-center justify-between bg-surface-900/50 rounded-lg p-3">
+                <div>
+                  <p className="text-surface-300 text-sm">Tokenizer</p>
+                  <p className="text-surface-500 text-xs font-mono">tokenizer.json</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={
+                      modelInfo.tokenizer_installed
+                        ? 'text-green-400 text-xs'
+                        : 'text-yellow-400 text-xs'
+                    }
+                  >
+                    {modelInfo.tokenizer_installed ? 'OK' : 'Missing'}
+                  </span>
+                  <button
+                    disabled={modelBusy === 'tokenizer'}
+                    onClick={handleImportTokenizer}
+                    className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
+                  >
+                    {modelBusy === 'tokenizer' ? 'Importing...' : 'Import...'}
+                  </button>
+                </div>
+              </div>
+
+              {modelMsg && <p className="text-xs text-surface-400">{modelMsg}</p>}
+
               {modelInfo.missing_models?.length > 0 && (
                 <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">
-                  <p className="text-yellow-400 text-sm mb-2">Missing models:</p>
+                  <p className="text-yellow-400 text-sm mb-2">
+                    Without these files, search falls back to keywords and metadata:
+                  </p>
                   <ul className="space-y-1">
                     {modelInfo.missing_models.map((m: string, i: number) => (
-                      <li key={i} className="text-surface-400 text-xs">- {m}</li>
+                      <li key={i} className="text-surface-400 text-xs">
+                        - {m}
+                      </li>
                     ))}
                   </ul>
                 </div>

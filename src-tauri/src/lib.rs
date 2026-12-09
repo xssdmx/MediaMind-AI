@@ -133,6 +133,7 @@ pub fn run() {
             commands::assets::toggle_favorite,
             commands::assets::is_favorite,
             commands::assets::get_favorites,
+            commands::assets::set_favorites,
             commands::assets::get_timeline,
             commands::assets::get_assets_by_ids,
             // Search
@@ -163,6 +164,8 @@ pub fn run() {
             commands::system::check_ffmpeg,
             commands::system::check_ffprobe,
             commands::system::get_model_info,
+            commands::system::import_model_file,
+            commands::system::import_tokenizer_file,
             commands::system::backup_database,
             commands::system::reveal_in_file_manager,
             commands::system::open_path_with,

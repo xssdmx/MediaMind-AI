@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Heart, ExternalLink, Clock, Info } from 'lucide-react';
+import { Play, Heart, ExternalLink, Clock, Info, Check } from 'lucide-react';
 import { MediaAsset } from '../types';
 import { fileUrl, getAssetPath, thumbUrl } from '../api';
 import { useFavoritesStore } from '../stores';
@@ -11,10 +11,21 @@ interface MediaCardProps {
   onClick?: () => void;
   /** Click on the properties button: open the detail panel. */
   onInfo?: () => void;
+  /** Whether this card is part of a multi-selection. */
+  selected?: boolean;
+  /** Toggle selection; receives shift state for range selection. */
+  onToggleSelect?: (shiftKey: boolean) => void;
   compact?: boolean;
 }
 
-const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, onInfo, compact = false }) => {
+const MediaCard: React.FC<MediaCardProps> = ({
+  asset,
+  onClick,
+  onInfo,
+  selected = false,
+  onToggleSelect,
+  compact = false,
+}) => {
   const favorite = useFavoritesStore((s) => (asset.id ? s.ids.includes(asset.id) : false));
   const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
   const [originalPath, setOriginalPath] = React.useState('');
@@ -49,7 +60,10 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, onInfo, compact =
   return (
     <div
       onClick={onClick}
-      className="media-card relative rounded-lg overflow-hidden bg-surface-800 cursor-pointer group"
+      className={clsx(
+        'media-card relative rounded-lg overflow-hidden bg-surface-800 cursor-pointer group',
+        selected && 'ring-2 ring-primary-500',
+      )}
       style={{ aspectRatio: compact ? 'auto' : aspectRatio }}
     >
       {/* Thumbnail or placeholder */}
@@ -128,8 +142,32 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, onInfo, compact =
         />
       </button>
 
+      {/* Multi-select checkbox (Shift+click selects a range). */}
+      {onToggleSelect && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect(e.shiftKey);
+          }}
+          title="Select"
+          className={clsx(
+            'absolute top-2 left-2 z-10 w-5 h-5 rounded border flex items-center justify-center transition-all',
+            selected
+              ? 'bg-primary-600 border-primary-400 opacity-100'
+              : 'bg-black/40 border-white/60 opacity-0 group-hover:opacity-100',
+          )}
+        >
+          {selected && <Check className="w-3.5 h-3.5 text-white" />}
+        </button>
+      )}
+
       {/* File indicator */}
-      <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/40 backdrop-blur-sm text-xs text-white/80 uppercase tracking-wide">
+      <div
+        className={clsx(
+          'absolute top-2 px-2 py-0.5 rounded bg-black/40 backdrop-blur-sm text-xs text-white/80 uppercase tracking-wide',
+          onToggleSelect ? 'left-9' : 'left-2',
+        )}
+      >
         {asset.media_type === 'video' ? 'Video' : 'Photo'}
       </div>
 

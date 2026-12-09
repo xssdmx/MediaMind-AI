@@ -10,6 +10,10 @@ interface MediaGridProps {
   onAssetClick?: (asset: MediaAsset) => void;
   /** Called by the card's properties button: open the detail panel. */
   onAssetInfo?: (asset: MediaAsset) => void;
+  /** Ids currently selected for batch operations. */
+  selectedIds?: number[];
+  /** Toggle selection; shift enables range selection in the parent. */
+  onToggleSelect?: (asset: MediaAsset, shiftKey: boolean) => void;
   emptyMessage?: string;
 }
 
@@ -18,6 +22,8 @@ const MediaGrid: React.FC<MediaGridProps> = ({
   loading = false,
   onAssetClick,
   onAssetInfo,
+  selectedIds,
+  onToggleSelect,
   emptyMessage = 'No media found. Try adding a source from the sidebar.',
 }) => {
   if (loading) {
@@ -55,6 +61,12 @@ const MediaGrid: React.FC<MediaGridProps> = ({
             asset={asset}
             onClick={() => onAssetClick?.(asset)}
             onInfo={() => onAssetInfo?.(asset)}
+            selected={!!asset.id && !!selectedIds?.includes(asset.id)}
+            onToggleSelect={
+              onToggleSelect && asset.id
+                ? (shiftKey) => onToggleSelect(asset, shiftKey)
+                : undefined
+            }
           />
         </div>
       ))}

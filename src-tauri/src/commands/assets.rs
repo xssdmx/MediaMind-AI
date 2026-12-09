@@ -154,6 +154,25 @@ pub async fn get_favorites(state: State<'_, Arc<AppState>>) -> Result<Vec<i64>, 
     repo.list()
 }
 
+/// Batch add/remove favorites (used by multi-select in the grid).
+#[tauri::command]
+pub async fn set_favorites(
+    state: State<'_, Arc<AppState>>,
+    asset_ids: Vec<i64>,
+    favorite: bool,
+) -> Result<(), MediaMindError> {
+    let db = state.db.read().await;
+    let repo = FavoriteRepository::new(&db);
+    for id in asset_ids {
+        if favorite {
+            repo.add(id)?;
+        } else {
+            repo.remove(id)?;
+        }
+    }
+    Ok(())
+}
+
 /// Get timeline data - assets grouped by date
 #[derive(Debug, Serialize)]
 pub struct TimelineGroup {
@@ -167,6 +186,7 @@ pub async fn get_timeline(
     state: State<'_, Arc<AppState>>,
     source_id: Option<String>,
     limit: Option<i64>,
+    offset: Option<i64>,
 ) -> Result<Vec<TimelineGroup>, MediaMindError> {
     let db = state.db.read().await;
 
@@ -183,8 +203,9 @@ pub async fn get_timeline(
         params.push(Box::new(sid.clone()));
     }
 
-    sql.push_str(" ORDER BY asset_time DESC LIMIT ?");
+    sql.push_str(" ORDER BY asset_time DESC LIMIT ? OFFSET ?");
     params.push(Box::new(limit.unwrap_or(1000)));
+    params.push(Box::new(offset.unwrap_or(0)));
 
     let params_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
 

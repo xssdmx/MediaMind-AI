@@ -136,10 +136,21 @@ export interface ExportResult {
   errors: string[];
 }
 
+export interface ModelFileStatus {
+  model_id: string;
+  name: string;
+  filename: string;
+  installed: boolean;
+  size_bytes: number;
+  path: string;
+}
+
 export interface ModelInfo {
   model_dir: string;
   missing_models: string[];
   models_available: boolean;
+  models: ModelFileStatus[];
+  tokenizer_installed: boolean;
 }
 
 export interface DirEntry {
