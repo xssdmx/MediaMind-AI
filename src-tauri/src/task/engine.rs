@@ -215,6 +215,16 @@ impl TaskEngine {
 
     /// Check if engine is running
     pub async fn is_running(&self) -> bool {
+        // `is_running` is set by start() and cleared by stop(). Nothing clears
+        // it when the queue simply drains, which left the top bar stuck on
+        // "Pause" at 100% after a finished run. An empty queue means idle.
+        let open = TaskRepository::new(&self.db).queue_count().unwrap_or(0);
+        if open == 0 {
+            let mut state = self.state.write().await;
+            state.is_running = false;
+            state.current_task = None;
+            return false;
+        }
         self.state.read().await.is_running
     }
 
