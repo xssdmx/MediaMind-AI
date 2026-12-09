@@ -80,7 +80,7 @@ impl HybridSearchEngine {
 
         // Try semantic text embedding first. When no text model is available we
         // fall back to keyword matching, but we never pretend semantic ran.
-        let text_embedding = self.compute_text_embedding(&parsed.semantic_text);
+        let text_embedding = self.compute_text_embedding(&expand_cjk_query(&parsed.semantic_text));
 
         // Step 1: Build candidate set from metadata + (if no semantic) keywords.
         let mut candidates = self.filter_candidates(query, &parsed, text_embedding.is_none())?;
@@ -561,6 +561,81 @@ fn like_keyword(keyword: &str) -> String {
 }
 
 /// Parse search query into components
+/// Map common Chinese query words to English before CLIP text encoding.
+///
+/// The bundled CLIP text tower was trained on English; feeding Chinese
+/// directly yields embeddings that match almost nothing. Translating a small,
+/// high-frequency vocabulary makes queries such as “女人” or “脸” work without
+/// shipping a second model.
+fn expand_cjk_query(text: &str) -> String {
+    const MAP: &[(&str, &str)] = &[
+        ("女人", "woman"),
+        ("女性", "woman"),
+        ("男人", "man"),
+        ("女孩", "girl"),
+        ("男孩", "boy"),
+        ("孩子", "child"),
+        ("婴儿", "baby"),
+        ("老人", "elderly person"),
+        ("脸", "face"),
+        ("人脸", "face"),
+        ("人物", "person"),
+        ("人", "person"),
+        ("自拍", "selfie"),
+        ("合影", "group photo"),
+        ("全家福", "family photo"),
+        ("猫", "cat"),
+        ("狗", "dog"),
+        ("动物", "animal"),
+        ("鸟", "bird"),
+        ("海滩", "beach"),
+        ("海边", "beach"),
+        ("海", "sea"),
+        ("日落", "sunset"),
+        ("日出", "sunrise"),
+        ("山", "mountain"),
+        ("树", "tree"),
+        ("花", "flower"),
+        ("城市", "city"),
+        ("街道", "street"),
+        ("建筑", "building"),
+        ("汽车", "car"),
+        ("天空", "sky"),
+        ("雪", "snow"),
+        ("雨", "rain"),
+        ("夜晚", "night"),
+        ("风景", "landscape"),
+        ("水", "water"),
+        ("食物", "food"),
+        ("美食", "food"),
+        ("咖啡", "coffee"),
+        ("婚礼", "wedding"),
+        ("微笑", "smile"),
+        ("运动", "sport"),
+        ("电脑", "computer"),
+        ("手机", "phone"),
+        ("屏幕", "screen"),
+        ("文档", "document"),
+        ("室内", "indoor"),
+        ("室外", "outdoor"),
+        ("头发", "hair"),
+        ("眼睛", "eyes"),
+    ];
+
+    let mut extra: Vec<&str> = Vec::new();
+    for (zh, en) in MAP {
+        if text.contains(zh) && !extra.contains(en) {
+            extra.push(en);
+        }
+    }
+
+    if extra.is_empty() {
+        text.to_string()
+    } else {
+        format!("{} {}", text, extra.join(" "))
+    }
+}
+
 pub fn parse_query(text: &str) -> ParsedQuery {
     let mut filters = Vec::new();
     let mut keywords = Vec::new();
@@ -600,14 +675,13 @@ pub fn parse_query(text: &str) -> ParsedQuery {
             continue;
         }
 
-        // Ignore single-character tokens: they match nearly every filename and
-        // subtitle line, making it impossible to get "no results".
-        if word.chars().count() < 2 {
-            continue;
-        }
-
         semantic_words.push(word.to_string());
-        keywords.push(word.to_string());
+        // FTS/LIKE only takes 2+ character tokens (a single character matches
+        // almost everything). Keep single characters for the semantic encoder,
+        // where "脸" still maps to a useful embedding.
+        if word.chars().count() >= 2 {
+            keywords.push(word.to_string());
+        }
     }
 
     ParsedQuery {
