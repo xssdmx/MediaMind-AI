@@ -1,7 +1,7 @@
 import React from 'react';
-import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock } from 'lucide-react';
-import { MediaAsset, MediaSourceInfo } from '../types';
-import { getAssetPath, fileUrl, thumbUrl, openPathWith, revealInFileManager, pickDirectory, exportAssets } from '../api';
+import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock, RefreshCw } from 'lucide-react';
+import { MediaAsset, MediaSourceInfo, MovieMeta } from '../types';
+import { getAssetPath, fileUrl, thumbUrl, openPathWith, revealInFileManager, pickDirectory, exportAssets, getMovieMeta, reindexVideo } from '../api';
 import { useUIStore, useFavoritesStore, useSettingsStore } from '../stores';
 
 interface AssetDetailProps {
@@ -47,6 +47,29 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
 
   const isVideo = asset.media_type === 'video';
   const opener = isVideo ? videoOpener : imageOpener;
+  const [movieMeta, setMovieMeta] = React.useState<MovieMeta | null>(null);
+  const [reindexBusy, setReindexBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!isVideo || !asset.id) {
+      setMovieMeta(null);
+      return;
+    }
+    getMovieMeta(asset.id).then(setMovieMeta).catch(() => setMovieMeta(null));
+  }, [asset.id, isVideo]);
+
+  const handleReindex = async () => {
+    if (!asset.id) return;
+    setReindexBusy(true);
+    try {
+      await reindexVideo(asset.id);
+      setActionMsg('Video re-indexing queued. Frames, subtitles and metadata will be refreshed.');
+    } catch (e) {
+      setActionMsg(`Re-index failed: ${String(e)}`);
+    } finally {
+      setReindexBusy(false);
+    }
+  };
 
   const handleOpenFile = async () => {
     if (!filePath) return;
@@ -140,8 +163,10 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             ) : (
               <FileImage className="w-5 h-5 text-primary-400" />
             )}
-            <span className="text-white font-medium truncate max-w-xs">
-              {asset.filename}
+            <span className="text-white font-medium truncate max-w-xs" title={asset.filename}>
+              {movieMeta?.title
+                ? `${movieMeta.title}${movieMeta.year ? ` (${movieMeta.year})` : ''}`
+                : asset.filename}
             </span>
           </div>
           <div className="flex items-center gap-1">
@@ -250,6 +275,16 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           >
             <Download className="w-5 h-5" />
           </button>
+          {isVideo && (
+            <button
+              onClick={handleReindex}
+              disabled={reindexBusy}
+              className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors disabled:opacity-40"
+              title="Re-index video (frames, subtitles, metadata)"
+            >
+              <RefreshCw className={'w-5 h-5 ' + (reindexBusy ? 'animate-spin' : '')} />
+            </button>
+          )}
         </div>
 
         {actionMsg && (
@@ -328,6 +363,28 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
               valueClass={asset.ai_indexed ? 'text-green-400' : 'text-yellow-400'}
             />
           </div>
+
+          {/* Movie metadata (title / cast parsed locally) */}
+          {isVideo && movieMeta && (movieMeta.title || movieMeta.actors.length > 0) && (
+            <div className="bg-surface-800/50 rounded-lg p-3">
+              <p className="text-xs text-surface-500 mb-2">Movie</p>
+              <p className="text-sm text-surface-200 font-medium">
+                {movieMeta.title || asset.filename}
+                {movieMeta.year ? ` (${movieMeta.year})` : ''}
+              </p>
+              {movieMeta.director && (
+                <p className="text-xs text-surface-400 mt-1">Director: {movieMeta.director}</p>
+              )}
+              {movieMeta.actors.length > 0 && (
+                <p className="text-xs text-surface-400 mt-1">
+                  Cast: {movieMeta.actors.join(', ')}
+                </p>
+              )}
+              {movieMeta.plot && (
+                <p className="text-xs text-surface-500 mt-2 line-clamp-3">{movieMeta.plot}</p>
+              )}
+            </div>
+          )}
 
           {/* Source info */}
           {source && (

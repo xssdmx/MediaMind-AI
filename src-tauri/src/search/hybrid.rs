@@ -12,12 +12,14 @@
 use crate::ai::embedding::cosine_similarity;
 use crate::ai::model::ModelManager;
 use crate::db::database::Database;
-use crate::db::models::{MatchType, MediaAsset, MediaType, SearchResult};
+use crate::db::models::{MatchType, MediaAsset, MediaType, MovieMeta, SearchResult};
 use crate::db::repository::{
     cosine_similarity as db_cosine, EmbeddingRepository, FrameRepository, FullTextRepository,
-    MediaAssetRepository,
+    MediaAssetRepository, MovieMetaRepository, TranscriptRepository,
 };
 use crate::error::MediaMindError;
+use chrono::Datelike;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Search query parameters
@@ -81,61 +83,90 @@ impl HybridSearchEngine {
         let text_embedding = self.compute_text_embedding(&parsed.semantic_text);
 
         // Step 1: Build candidate set from metadata + (if no semantic) keywords.
-        let candidates = self.filter_candidates(query, &parsed, text_embedding.is_none())?;
+        let mut candidates = self.filter_candidates(query, &parsed, text_embedding.is_none())?;
+
+        // Subtitle matches are a separate candidate source: a line of dialogue
+        // is strong evidence even when no visual frame matches.
+        let subtitle_hits = self.subtitle_matches(&parsed.keywords);
+        let subtitle_score = |asset_id: i64| subtitle_hits.get(&asset_id).copied();
+        if !subtitle_hits.is_empty() {
+            let existing: HashSet<i64> = candidates.iter().filter_map(|a| a.id).collect();
+            let missing: Vec<i64> = subtitle_hits
+                .keys()
+                .filter(|id| !existing.contains(id))
+                .copied()
+                .collect();
+            if !missing.is_empty() {
+                if let Ok(extras) = MediaAssetRepository::new(&self.db).get_many(&missing) {
+                    for asset in extras {
+                        if self.asset_matches_query(&asset, query, &parsed) {
+                            candidates.push(asset);
+                        }
+                    }
+                }
+            }
+        }
 
         if candidates.is_empty() {
             return Ok(vec![]);
         }
 
         let emb_repo = EmbeddingRepository::new(&self.db);
+        let movie_meta = MovieMetaRepository::new(&self.db)
+            .get_many(&candidates.iter().filter_map(|a| a.id).collect::<Vec<_>>())
+            .unwrap_or_default();
 
         // Step 3: Score each candidate
         let mut results: Vec<SearchResult> = Vec::new();
 
         for asset in &candidates {
-            // Keyword score from filename/path. Works immediately after a scan
-            // and does not depend on the optional FTS index being rebuilt.
-            let keyword_score = self.compute_metadata_score(asset, &parsed);
+            let asset_id = asset.id.unwrap_or(0);
+            // Keyword score from filename/path, movie title/actors. Works
+            // immediately after a scan and does not depend on FTS.
+            let keyword_score =
+                self.compute_metadata_score(asset, &parsed, movie_meta.get(&asset_id));
+            let subtitle = subtitle_score(asset_id);
+            let text_score = keyword_score.max(subtitle.map(|(score, _)| score).unwrap_or(0.0));
 
             // Semantic score (best matching embedding for this asset). Track
             // which frame produced the best score so a video hit can carry the
             // timestamp to jump to; photo embeddings have frame_id = None.
             let (semantic_score, best_frame_id) = match &text_embedding {
-                Some(text_emb) => {
-                    let asset_id = asset.id.unwrap_or(0);
-                    match emb_repo.get_by_asset(asset_id) {
-                        Ok(embeddings) => embeddings
-                            .iter()
-                            .filter(|e| e.vector.len() == text_emb.len())
-                            .map(|e| (cosine_similarity(text_emb, &e.vector) as f64, e.frame_id))
-                            .fold((0.0f64, None), |(best_s, best_f), (s, f)| {
-                                if s > best_s {
-                                    (s, f)
-                                } else {
-                                    (best_s, best_f)
-                                }
-                            }),
-                        Err(_) => (0.0, None),
-                    }
-                }
+                Some(text_emb) => match emb_repo.get_by_asset(asset_id) {
+                    Ok(embeddings) => embeddings
+                        .iter()
+                        .filter(|e| e.vector.len() == text_emb.len())
+                        .map(|e| (cosine_similarity(text_emb, &e.vector) as f64, e.frame_id))
+                        .fold((0.0f64, None), |(best_s, best_f), (s, f)| {
+                            if s > best_s {
+                                (s, f)
+                            } else {
+                                (best_s, best_f)
+                            }
+                        }),
+                    Err(_) => (0.0, None),
+                },
                 None => (0.0, None),
             };
 
-            // Resolve the matched frame's timestamp (videos only).
-            let frame_timestamp_ms = best_frame_id.and_then(|fid| {
-                FrameRepository::new(&self.db)
-                    .get(fid)
-                    .ok()
-                    .flatten()
-                    .map(|f| f.timestamp_ms)
-            });
+            // Resolve the matched frame's timestamp (videos only). Subtitle
+            // hits provide a timestamp even when no frame vector matched.
+            let frame_timestamp_ms = best_frame_id
+                .and_then(|fid| {
+                    FrameRepository::new(&self.db)
+                        .get(fid)
+                        .ok()
+                        .flatten()
+                        .map(|f| f.timestamp_ms)
+                })
+                .or_else(|| subtitle.map(|(_, start_ms)| start_ms));
 
-            // Ranking: semantic leads when available; otherwise keyword only.
+            // Ranking: semantic leads when available; otherwise text only.
             // Recency/quality are intentionally excluded (see module docs).
             let combined = if text_embedding.is_some() {
-                0.8 * semantic_score + 0.2 * keyword_score
+                0.8 * semantic_score + 0.2 * text_score
             } else {
-                keyword_score
+                text_score
             };
 
             if let Some(min) = query.min_score {
@@ -144,18 +175,18 @@ impl HybridSearchEngine {
                 }
             }
 
-            let match_type = if semantic_score > 0.1 && keyword_score > 0.1 {
+            let match_type = if semantic_score > 0.1 && text_score > 0.1 {
                 MatchType::Hybrid
             } else if semantic_score > 0.1 {
                 MatchType::Semantic
-            } else if keyword_score > 0.1 {
+            } else if text_score > 0.1 {
                 MatchType::Text
             } else {
                 MatchType::Metadata
             };
 
             results.push(SearchResult {
-                asset_id: asset.id.unwrap_or(0),
+                asset_id,
                 score: combined,
                 asset: Some(asset.clone()),
                 frame_timestamp_ms,
@@ -266,10 +297,17 @@ impl HybridSearchEngine {
                 if index > 0 {
                     sql.push_str(" OR ");
                 }
-                sql.push_str("(LOWER(filename) LIKE ? OR LOWER(relative_path) LIKE ?)");
+                sql.push_str(
+                    "(LOWER(filename) LIKE ? OR LOWER(relative_path) LIKE ? OR EXISTS (
+                        SELECT 1 FROM media_movie_meta mm
+                        WHERE mm.asset_id = media_asset.id
+                          AND (LOWER(COALESCE(mm.title, '')) LIKE ?
+                               OR LOWER(COALESCE(mm.actors, '')) LIKE ?)))",
+                );
                 let pattern = format!("%{}%", like_keyword(keyword));
-                params.push(Box::new(pattern.clone()));
-                params.push(Box::new(pattern));
+                for _ in 0..4 {
+                    params.push(Box::new(pattern.clone()));
+                }
             }
             sql.push_str(")");
         }
@@ -333,8 +371,13 @@ impl HybridSearchEngine {
         }
     }
 
-    /// Compute metadata matching score
-    fn compute_metadata_score(&self, asset: &MediaAsset, parsed: &ParsedQuery) -> f64 {
+    /// Compute metadata matching score, including movie title/actors.
+    fn compute_metadata_score(
+        &self,
+        asset: &MediaAsset,
+        parsed: &ParsedQuery,
+        movie_meta: Option<&MovieMeta>,
+    ) -> f64 {
         let mut score = 0.0f64;
         let filename_lower = asset.filename.to_lowercase();
         let path_lower = asset.relative_path.to_lowercase();
@@ -348,9 +391,123 @@ impl HybridSearchEngine {
             if path_lower.contains(&kw_lower) {
                 score += 0.2;
             }
+            if let Some(meta) = movie_meta {
+                if meta
+                    .title
+                    .as_ref()
+                    .map(|title| title.to_lowercase().contains(&kw_lower))
+                    .unwrap_or(false)
+                {
+                    score += 0.5;
+                }
+                if meta
+                    .actors
+                    .iter()
+                    .any(|actor| actor.to_lowercase().contains(&kw_lower))
+                {
+                    score += 0.35;
+                }
+            }
         }
 
         score.min(1.0)
+    }
+
+    /// Map assets to `(score, timestamp)` for subtitle cues that contain any
+    /// query keyword.
+    fn subtitle_matches(&self, keywords: &[String]) -> HashMap<i64, (f64, i64)> {
+        let repo = TranscriptRepository::new(&self.db);
+        let mut hits: HashMap<i64, (f64, i64)> = HashMap::new();
+
+        for keyword in keywords {
+            let Ok(rows) = repo.search(keyword, 100) else {
+                continue;
+            };
+            for (asset_id, start_ms, _) in rows {
+                let entry = hits.entry(asset_id).or_insert((0.0, start_ms));
+                entry.0 = entry.0.max(0.85);
+                if start_ms < entry.1 {
+                    entry.1 = start_ms;
+                }
+            }
+        }
+
+        hits
+    }
+
+    /// Apply the same type/source/date filters used by the SQL candidate query
+    /// to assets discovered through subtitles.
+    fn asset_matches_query(
+        &self,
+        asset: &MediaAsset,
+        query: &SearchQuery,
+        parsed: &ParsedQuery,
+    ) -> bool {
+        if !query.include_offline && asset.status != "active" {
+            return false;
+        }
+        if let Some(media_type) = &query.media_type {
+            if &asset.media_type != media_type {
+                return false;
+            }
+        }
+        if let Some(source_id) = &query.source_id {
+            if &asset.source_id != source_id {
+                return false;
+            }
+        }
+
+        let timestamp = asset.captured_at.or(asset.modified_at).unwrap_or(0);
+        if let Some(start) = query.start_date {
+            if timestamp < start {
+                return false;
+            }
+        }
+        if let Some(end) = query.end_date {
+            if timestamp > end {
+                return false;
+            }
+        }
+
+        let datetime = chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp, 0)
+            .map(|value| value.naive_utc());
+        for filter in &parsed.filters {
+            match filter {
+                FilterToken::Year(year) => {
+                    let matches = datetime
+                        .map(|dt| dt.year() as i64 == *year)
+                        .unwrap_or(false);
+                    if !matches {
+                        return false;
+                    }
+                }
+                FilterToken::Month(month) => {
+                    let matches = datetime
+                        .map(|dt| dt.month() as i64 == *month)
+                        .unwrap_or(false);
+                    if !matches {
+                        return false;
+                    }
+                }
+                FilterToken::MediaType(media_type) => {
+                    if &asset.media_type != media_type {
+                        return false;
+                    }
+                }
+                FilterToken::Before(ts) => {
+                    if timestamp > *ts {
+                        return false;
+                    }
+                }
+                FilterToken::After(ts) => {
+                    if timestamp < *ts {
+                        return false;
+                    }
+                }
+                FilterToken::Source(_) => {}
+            }
+        }
+        true
     }
 
     /// Quick search for autocomplete suggestions

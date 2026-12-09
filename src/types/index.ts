@@ -201,3 +201,26 @@ export interface DirEntry {
   size: number;
   modified: number | null;
 }
+
+export type VideoIndexMode = 'fast' | 'scene';
+
+export interface VideoIndexSettings {
+  mode: VideoIndexMode;
+  max_frames: number;
+  min_interval_ms: number;
+  frame_width: number;
+  dedup_threshold: number;
+  scene_threshold: number;
+  keep_frames: boolean;
+  low_priority: boolean;
+}
+
+export interface MovieMeta {
+  asset_id: number;
+  title: string | null;
+  year: number | null;
+  actors: string[];
+  director: string | null;
+  plot: string | null;
+  source: string | null;
+}

@@ -229,10 +229,13 @@ impl ThumbnailGenerator {
         asset_id: i64,
         max_frames: usize,
         duration_ms: Option<i64>,
+        min_interval_ms: i64,
+        frame_width: u32,
     ) -> Result<Vec<KeyframeInfo>, MediaMindError> {
         std::fs::create_dir_all(&self.config.output_dir)?;
 
-        let timestamps = select_keyframe_timestamps(duration_ms.unwrap_or(0), max_frames);
+        let timestamps =
+            select_keyframe_timestamps(duration_ms.unwrap_or(0), max_frames, min_interval_ms);
         let mut keyframes = Vec::with_capacity(timestamps.len());
 
         for (idx, ts_ms) in timestamps.iter().enumerate() {
@@ -242,6 +245,7 @@ impl ThumbnailGenerator {
                 .join(format!("{}_frame_{}.jpg", asset_id, idx));
 
             let timestamp_secs = (*ts_ms as f64) / 1000.0;
+            let scale = format!("scale={}:-1", frame_width.clamp(160, 1280));
             let result = crate::process::command("ffmpeg")
                 .args([
                     "-y",
@@ -252,7 +256,7 @@ impl ThumbnailGenerator {
                     "-vframes",
                     "1",
                     "-vf",
-                    "scale=320:-1",
+                    &scale,
                     "-q:v",
                     "2",
                     frame_path.to_string_lossy().as_ref(),
@@ -269,6 +273,110 @@ impl ThumbnailGenerator {
             }
         }
 
+        Ok(keyframes)
+    }
+
+    /// Extract scene-change frames in a single decode pass.
+    ///
+    /// Returns an empty vector when ffmpeg fails or detects no cuts so the
+    /// caller can fall back to even sampling. At most `max_frames` JPEGs are
+    /// kept; the rest of the temporary scene frames are removed.
+    pub fn extract_video_scene_frames(
+        &self,
+        video_path: &Path,
+        asset_id: i64,
+        max_frames: usize,
+        scene_threshold: f32,
+        frame_width: u32,
+        duration_ms: i64,
+    ) -> Result<Vec<KeyframeInfo>, MediaMindError> {
+        let max_frames = max_frames.clamp(1, 600);
+        std::fs::create_dir_all(&self.config.output_dir)?;
+
+        let temp_dir = self.config.output_dir.join(format!("scenes_{}", asset_id));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir)?;
+
+        let pattern = temp_dir.join("%05d.jpg");
+        let video_arg = video_path.to_string_lossy().to_string();
+        let pattern_arg = pattern.to_string_lossy().to_string();
+        let filter = format!(
+            "select='gt(scene,{:.3})',scale={}:-1,showinfo",
+            scene_threshold.clamp(0.05, 0.95),
+            frame_width.clamp(160, 1280)
+        );
+        let output = crate::process::command("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                video_arg.as_str(),
+                "-vf",
+                filter.as_str(),
+                "-vsync",
+                "vfr",
+                "-q:v",
+                "2",
+                pattern_arg.as_str(),
+            ])
+            .output();
+
+        let output = match output {
+            Ok(o) if o.status.success() => o,
+            _ => {
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                return Ok(Vec::new());
+            }
+        };
+
+        let times = parse_showinfo_times(&String::from_utf8_lossy(&output.stderr));
+
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&temp_dir)?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jpg"))
+            .collect();
+        files.sort();
+
+        if files.is_empty() {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Ok(Vec::new());
+        }
+
+        let total = files.len();
+        let keep = total.min(max_frames);
+        let keep_indices: Vec<usize> = if keep == total {
+            (0..total).collect()
+        } else if keep == 1 {
+            vec![0]
+        } else {
+            (0..keep)
+                .map(|i| ((i as f64 * (total - 1) as f64) / (keep - 1) as f64).round() as usize)
+                .collect()
+        };
+
+        let mut keyframes = Vec::with_capacity(keep_indices.len());
+        for (out_idx, &src_idx) in keep_indices.iter().enumerate() {
+            let dest = self
+                .config
+                .output_dir
+                .join(format!("{}_frame_{}.jpg", asset_id, out_idx));
+            if std::fs::rename(&files[src_idx], &dest).is_err() {
+                std::fs::copy(&files[src_idx], &dest)?;
+            }
+            let timestamp_ms = if times.len() == total {
+                times[src_idx]
+            } else if duration_ms > 0 {
+                (src_idx as f64 * duration_ms as f64 / total as f64).round() as i64
+            } else {
+                0
+            };
+            keyframes.push(KeyframeInfo {
+                timestamp_ms,
+                thumbnail_path: Some(dest),
+            });
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
         Ok(keyframes)
     }
 
@@ -359,33 +467,59 @@ fn apply_orientation(img: image::DynamicImage, orientation: u8) -> image::Dynami
     }
 }
 
-/// Pick evenly-spaced keyframe timestamps (in milliseconds) across a video.
+/// Pick timestamps (in milliseconds) across a video.
 ///
-/// * Always starts at `t=0` so the first frame is usable as a poster.
-/// * Spacing grows with duration but the count is capped so a long video never
-///   produces an unbounded number of frames.
-/// * When `duration_ms <= 0` (unknown), fall back to one frame every 5s up to
-///   `max_frames`, which bounds the work for unreadable files.
+/// The count is driven by `min_interval_ms` (never denser), capped by
+/// `max_frames` (never more), so a 60-minute movie with a 2s minimum and a
+/// 240-frame cap lands at one frame every 30 seconds instead of every 4
+/// minutes. Always starts at `t=0`.
 ///
 /// This is pure (no ffmpeg) so it can be unit-tested without media binaries.
-pub fn select_keyframe_timestamps(duration_ms: i64, max_frames: usize) -> Vec<i64> {
-    const HARD_CAP: usize = 60;
+pub fn select_keyframe_timestamps(
+    duration_ms: i64,
+    max_frames: usize,
+    min_interval_ms: i64,
+) -> Vec<i64> {
+    const HARD_CAP: usize = 600;
     const FALLBACK_STEP_MS: i64 = 5_000;
 
     if max_frames == 0 {
         return Vec::new();
     }
-    let n = max_frames.min(HARD_CAP);
+    let max_frames = max_frames.min(HARD_CAP);
 
     if duration_ms <= 0 {
+        // Unknown duration: bound the work instead of probing forever.
+        let n = max_frames.min(60);
         return (0..n as i64).map(|i| i * FALLBACK_STEP_MS).collect();
     }
-    if n == 1 || duration_ms <= 1_000 {
+
+    let min_interval = min_interval_ms.max(500);
+    let by_interval = ((duration_ms as f64) / (min_interval as f64)).ceil() as usize;
+    let n = by_interval.clamp(1, max_frames);
+    if n == 1 {
         return vec![0];
     }
 
     let step = duration_ms as f64 / n as f64;
-    (0..n).map(|i| (i as f64 * step) as i64).collect()
+    (0..n).map(|i| (i as f64 * step).round() as i64).collect()
+}
+
+/// Parse `pts_time:` values from ffmpeg's `showinfo` filter output.
+fn parse_showinfo_times(stderr: &str) -> Vec<i64> {
+    let mut times = Vec::new();
+    for line in stderr.lines() {
+        if let Some(pos) = line.find("pts_time:") {
+            let rest = &line[pos + "pts_time:".len()..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                .unwrap_or(rest.len());
+            if let Ok(secs) = rest[..end].parse::<f64>() {
+                times.push((secs * 1000.0).round() as i64);
+            }
+        }
+    }
+    times
 }
 
 /// Drop frames that are near-duplicates of the previous kept frame.
@@ -417,7 +551,7 @@ mod tests {
 
     #[test]
     fn scheduler_starts_at_zero_and_respects_cap() {
-        let ts = select_keyframe_timestamps(60_000, 4);
+        let ts = select_keyframe_timestamps(60_000, 4, 1_000);
         assert_eq!(ts[0], 0);
         assert_eq!(ts.len(), 4);
         // Even spread over 60s / 4 frames => ~15s apart.
@@ -427,18 +561,38 @@ mod tests {
 
     #[test]
     fn scheduler_unknown_duration_falls_back_every_5s() {
-        let ts = select_keyframe_timestamps(0, 3);
+        let ts = select_keyframe_timestamps(0, 3, 2_000);
         assert_eq!(ts, vec![0, 5_000, 10_000]);
     }
 
     #[test]
     fn scheduler_hard_caps_frame_count() {
-        assert_eq!(select_keyframe_timestamps(3_600_000, 1000).len(), 60);
+        assert_eq!(
+            select_keyframe_timestamps(3_600_000, 1000, 1_000).len(),
+            600
+        );
     }
 
     #[test]
     fn scheduler_short_video_returns_single_frame() {
-        assert_eq!(select_keyframe_timestamps(500, 10), vec![0]);
+        assert_eq!(select_keyframe_timestamps(500, 10, 1_000), vec![0]);
+    }
+
+    #[test]
+    fn scheduler_respects_min_interval() {
+        // 10 minutes with a 30s minimum => at most 20 frames even if the cap is 240.
+        let ts = select_keyframe_timestamps(600_000, 240, 30_000);
+        assert_eq!(ts.len(), 20);
+        assert_eq!(ts[0], 0);
+        assert!((ts[1] - 30_000).abs() <= 1);
+    }
+
+    #[test]
+    fn showinfo_times_are_parsed() {
+        let stderr = "[Parsed_showinfo_2 @ 0x1] n:0 pts:0 pts_time:0.000 duration:40\n\
+                      [Parsed_showinfo_2 @ 0x1] n:1 pts:1234 pts_time:12.345 duration:40\n\
+                      frame= 1 fps=0.0 q=2.0 size=1kB time=00:00:00.04";
+        assert_eq!(parse_showinfo_times(stderr), vec![0, 12_345]);
     }
 
     #[test]

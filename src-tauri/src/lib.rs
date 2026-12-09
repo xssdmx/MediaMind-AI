@@ -22,15 +22,15 @@ pub mod scanner;
 pub mod search;
 pub mod task;
 pub mod thumbnail;
+pub mod video;
 
 pub use error::MediaMindError;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tracing_subscriber::EnvFilter;
-
 /// Shared application state
 pub struct AppState {
     pub db: Arc<tokio::sync::RwLock<db::database::Database>>,
@@ -113,6 +113,25 @@ pub fn run() {
                 let window = app.get_webview_window("main").unwrap();
                 window.open_devtools();
             }
+
+            // Forward background task events (including per-frame video
+            // progress) to the webview. Without this the engine's broadcast
+            // channel has no consumer.
+            let app_handle = app.handle().clone();
+            let state = app.state::<Arc<AppState>>().inner().clone();
+            let mut events = state.task_engine.event_receiver();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match events.recv().await {
+                        Ok(event) => {
+                            let _ = app_handle.emit("task-event", &event);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -153,6 +172,11 @@ pub fn run() {
             commands::tasks::is_indexing,
             commands::tasks::get_task_center,
             commands::tasks::set_task_type_paused,
+            // Video indexing
+            commands::video::get_video_settings,
+            commands::video::set_video_settings,
+            commands::video::get_movie_meta,
+            commands::video::reindex_video,
             // Collections
             commands::collections::create_collection,
             commands::collections::list_collections,

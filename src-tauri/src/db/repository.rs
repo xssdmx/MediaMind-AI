@@ -297,6 +297,25 @@ impl<'a> MediaAssetRepository<'a> {
         })
     }
 
+    pub fn get_many(&self, ids: &[i64]) -> Result<Vec<MediaAsset>, MediaMindError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.db.with_conn(|conn| {
+            let placeholders = vec!["?"; ids.len()].join(", ");
+            let sql = format!("SELECT * FROM media_asset WHERE id IN ({})", placeholders);
+            let mut stmt = conn.prepare(&sql)?;
+            let refs: Vec<&dyn rusqlite::ToSql> =
+                ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+            let assets = stmt
+                .query_map(rusqlite::params_from_iter(refs.iter()), |row| {
+                    Self::read_asset(row)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(assets)
+        })
+    }
+
     pub fn get(&self, id: i64) -> Result<Option<MediaAsset>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut stmt = conn.prepare("SELECT * FROM media_asset WHERE id = ?1")?;
@@ -994,6 +1013,56 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
+    /// Atomically claim the next pending task.
+    ///
+    /// The select + `running` update run in one transaction, so the main worker
+    /// and the dedicated frame-extraction worker can never claim the same row.
+    pub fn claim_next(
+        &self,
+        only_type: Option<&str>,
+        exclude_types: &[String],
+    ) -> Result<Option<MediaTask>, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_tx(|tx| {
+            let mut sql = String::from(
+                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries",
+            );
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+            if let Some(tt) = only_type {
+                sql.push_str(" AND task_type = ?");
+                params.push(Box::new(tt.to_string()));
+            }
+            if !exclude_types.is_empty() {
+                let placeholders = vec!["?"; exclude_types.len()].join(", ");
+                sql.push_str(&format!(" AND task_type NOT IN ({})", placeholders));
+                for t in exclude_types {
+                    params.push(Box::new(t.clone()));
+                }
+            }
+            sql.push_str(" ORDER BY created_at ASC, id ASC LIMIT 1");
+
+            let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|b| b.as_ref()).collect();
+            let task = {
+                let mut stmt = tx.prepare(&sql)?;
+                stmt.query_row(rusqlite::params_from_iter(refs.iter()), |row| {
+                    Self::read_task(row)
+                })
+                .ok()
+            };
+
+            if let Some(task) = &task {
+                if let Some(id) = task.id {
+                    tx.execute(
+                        "UPDATE media_task SET status = 'running', updated_at = ?1 WHERE id = ?2",
+                        rusqlite::params![now, id],
+                    )?;
+                }
+            }
+            Ok(task)
+        })
+    }
+
     pub fn update_status(
         &self,
         id: i64,
@@ -1431,4 +1500,215 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f64 {
     }
 
     dot / (norm_a * norm_b)
+}
+
+/// Repository for movie-level metadata (title / year / actors).
+pub struct MovieMetaRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> MovieMetaRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn upsert(&self, meta: &MovieMeta) -> Result<(), MediaMindError> {
+        let actors = serde_json::to_string(&meta.actors)?;
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"INSERT INTO media_movie_meta (asset_id, title, year, actors, director, plot, source, updated_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                   ON CONFLICT(asset_id) DO UPDATE SET
+                       title = excluded.title,
+                       year = excluded.year,
+                       actors = excluded.actors,
+                       director = excluded.director,
+                       plot = excluded.plot,
+                       source = excluded.source,
+                       updated_at = excluded.updated_at"#,
+                rusqlite::params![
+                    meta.asset_id,
+                    meta.title,
+                    meta.year,
+                    actors,
+                    meta.director,
+                    meta.plot,
+                    meta.source,
+                    now
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn get(&self, asset_id: i64) -> Result<Option<MovieMeta>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT asset_id, title, year, actors, director, plot, source
+                 FROM media_movie_meta WHERE asset_id = ?1",
+            )?;
+            let meta = stmt
+                .query_row(rusqlite::params![asset_id], Self::read_meta)
+                .ok();
+            Ok(meta)
+        })
+    }
+
+    pub fn get_many(
+        &self,
+        asset_ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, MovieMeta>, MediaMindError> {
+        if asset_ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        self.db.with_conn(|conn| {
+            let placeholders = vec!["?"; asset_ids.len()].join(", ");
+            let sql = format!(
+                "SELECT asset_id, title, year, actors, director, plot, source
+                 FROM media_movie_meta WHERE asset_id IN ({})",
+                placeholders
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let refs: Vec<&dyn rusqlite::ToSql> = asset_ids
+                .iter()
+                .map(|id| id as &dyn rusqlite::ToSql)
+                .collect();
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(refs.iter()), Self::read_meta)?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows.into_iter().map(|m| (m.asset_id, m)).collect())
+        })
+    }
+
+    fn read_meta(row: &rusqlite::Row) -> rusqlite::Result<MovieMeta> {
+        let actors_json: Option<String> = row.get(3)?;
+        let actors = actors_json
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .unwrap_or_default();
+        Ok(MovieMeta {
+            asset_id: row.get(0)?,
+            title: row.get(1)?,
+            year: row.get(2)?,
+            actors,
+            director: row.get(4)?,
+            plot: row.get(5)?,
+            source: row.get(6)?,
+        })
+    }
+}
+
+/// Repository for subtitle/transcript cues.
+pub struct TranscriptRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> TranscriptRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    /// Replace every cue for an asset (idempotent re-indexing).
+    pub fn replace_for_asset(
+        &self,
+        asset_id: i64,
+        cues: &[MediaTranscript],
+    ) -> Result<(), MediaMindError> {
+        self.db.with_tx(|tx| {
+            tx.execute(
+                "DELETE FROM media_transcript WHERE asset_id = ?1",
+                rusqlite::params![asset_id],
+            )?;
+            {
+                let mut stmt = tx.prepare(
+                    "INSERT INTO media_transcript (asset_id, start_ms, end_ms, content)
+                     VALUES (?1, ?2, ?3, ?4)",
+                )?;
+                for cue in cues {
+                    stmt.execute(rusqlite::params![
+                        asset_id,
+                        cue.start_ms,
+                        cue.end_ms,
+                        cue.content
+                    ])?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn get_by_asset(&self, asset_id: i64) -> Result<Vec<MediaTranscript>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, asset_id, COALESCE(start_ms, 0), COALESCE(end_ms, 0), COALESCE(content, '')
+                 FROM media_transcript WHERE asset_id = ?1 ORDER BY start_ms",
+            )?;
+            let cues = stmt
+                .query_map(rusqlite::params![asset_id], |row| {
+                    Ok(MediaTranscript {
+                        id: row.get(0)?,
+                        asset_id: row.get(1)?,
+                        start_ms: row.get(2)?,
+                        end_ms: row.get(3)?,
+                        content: row.get(4)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(cues)
+        })
+    }
+
+    /// Search subtitle text. Returns `(asset_id, start_ms, content)` ordered by
+    /// relevance. Uses trigram FTS for phrases of 3+ characters and LIKE for
+    /// very short queries that trigram cannot index.
+    pub fn search(
+        &self,
+        phrase: &str,
+        limit: i64,
+    ) -> Result<Vec<(i64, i64, String)>, MediaMindError> {
+        let phrase = phrase.trim();
+        if phrase.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if phrase.chars().count() >= 3 {
+            let match_expr = format!("\"{}\"", phrase.replace('"', "\"\""));
+            self.db.with_conn(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT t.asset_id, COALESCE(t.start_ms, 0), COALESCE(t.content, '')
+                     FROM transcript_fts f
+                     JOIN media_transcript t ON t.id = f.rowid
+                     WHERE transcript_fts MATCH ?1
+                     ORDER BY bm25(transcript_fts)
+                     LIMIT ?2",
+                )?;
+                let rows = stmt
+                    .query_map(rusqlite::params![match_expr, limit], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+        } else {
+            let pattern = format!(
+                "%{}%",
+                phrase.to_lowercase().replace('%', "").replace('_', "")
+            );
+            self.db.with_conn(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT asset_id, COALESCE(start_ms, 0), COALESCE(content, '')
+                     FROM media_transcript
+                     WHERE LOWER(content) LIKE ?1
+                     ORDER BY asset_id, start_ms
+                     LIMIT ?2",
+                )?;
+                let rows = stmt
+                    .query_map(rusqlite::params![pattern, limit], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+        }
+    }
 }

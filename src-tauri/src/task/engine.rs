@@ -80,6 +80,11 @@ impl TaskEngine {
         self.event_tx.clone()
     }
 
+    /// Fresh receiver for forwarding task events to the UI.
+    pub fn event_receiver(&self) -> broadcast::Receiver<TaskEvent> {
+        self.event_tx.subscribe()
+    }
+
     /// Start processing tasks (non-blocking - runs in background)
     pub async fn start(&self) {
         {
@@ -100,39 +105,65 @@ impl TaskEngine {
         let state = self.state.clone();
         let event_tx = self.event_tx.clone();
 
+        // Main worker: thumbnails, embeddings and any future task type.
+        let db_main = db.clone();
+        let state_main = state.clone();
+        let events_main = event_tx.clone();
         tokio::spawn(async move {
-            loop {
-                let is_running = state.read().await.is_running;
-                if !is_running {
-                    break;
-                }
+            Self::worker_loop(db_main, state_main, events_main, None).await;
+        });
 
-                // Get next pending task, skipping individually paused stages so
-                // one paused task type does not block the others.
-                let task_repo = TaskRepository::new(&db);
-                let paused: Vec<String> = {
-                    let s = state.read().await;
-                    s.paused_types.iter().cloned().collect()
-                };
-                let next_tasks = match task_repo.get_next_excluding(&paused, 5) {
-                    Ok(tasks) if !tasks.is_empty() => tasks,
-                    _ => {
-                        // No tasks available, sleep a bit
-                        tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-                        continue;
-                    }
-                };
+        // Dedicated video worker: a 2-hour movie must not block thumbnails or
+        // photo embeddings behind it in the queue.
+        tokio::spawn(async move {
+            Self::worker_loop(db, state, event_tx, Some("frame_extraction")).await;
+        });
+    }
 
-                for task in next_tasks {
-                    let is_running = state.read().await.is_running;
-                    if !is_running {
-                        break;
-                    }
+    /// One worker loop. `only_type = Some("frame_extraction")` runs the video
+    /// worker; `None` runs everything else.
+    async fn worker_loop(
+        db: Database,
+        state: Arc<RwLock<EngineState>>,
+        event_tx: broadcast::Sender<TaskEvent>,
+        only_type: Option<&'static str>,
+    ) {
+        loop {
+            if !state.read().await.is_running {
+                break;
+            }
 
-                    let _ = Self::process_task(&db, &task, &event_tx, &state).await;
+            let paused: Vec<String> = {
+                let guard = state.read().await;
+                guard.paused_types.iter().cloned().collect()
+            };
+
+            if let Some(task_type) = only_type {
+                if paused.iter().any(|paused_type| paused_type == task_type) {
+                    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+                    continue;
                 }
             }
-        });
+
+            // The main worker leaves frame extraction to the video worker.
+            let mut exclude = paused.clone();
+            if only_type.is_none() {
+                exclude.push("frame_extraction".to_string());
+            }
+
+            match TaskRepository::new(&db).claim_next(only_type, &exclude) {
+                Ok(Some(task)) => {
+                    let _ = Self::process_task(&db, &task, &event_tx, &state).await;
+                }
+                Ok(None) => {
+                    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to claim task: {}", e);
+                    tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+                }
+            }
+        }
     }
 
     /// Stop the task engine
@@ -287,7 +318,7 @@ impl TaskEngine {
         let result = match task.task_type.as_str() {
             "thumbnail" => Self::process_thumbnail(db, task).await,
             "embedding" => Self::process_embedding(db, task).await,
-            "frame_extraction" => Self::process_frame_extraction(db, task).await,
+            "frame_extraction" => Self::process_frame_extraction(db, task, event_tx).await,
             _ => Ok(()), // Skip unknown task types
         };
 
@@ -474,11 +505,16 @@ impl TaskEngine {
     async fn process_frame_extraction(
         db: &Database,
         task: &MediaTask,
+        event_tx: &broadcast::Sender<TaskEvent>,
     ) -> Result<(), MediaMindError> {
+        use crate::video::settings::{VideoIndexMode, VideoIndexSettings};
+
         let asset_id = task.asset_id.ok_or_else(|| {
             MediaMindError::Task("No asset_id for frame extraction task".to_string())
         })?;
 
+        let settings: VideoIndexSettings = crate::video::settings::load(db);
+        let task_repo = TaskRepository::new(db);
         let asset_repo = crate::db::repository::MediaAssetRepository::new(db);
         let source_repo = MediaSourceRepository::new(db);
         let frame_repo = FrameRepository::new(db);
@@ -522,12 +558,51 @@ impl TaskEngine {
             }
         }
 
-        // 2. Extract sparse keyframes.
+        // Movie title/actors and subtitles are cheap relative to frame
+        // decoding, so collect them even when the video has no usable frames.
+        let _ = crate::video::movie::extract_and_store(db, path, asset_id);
+        let _ = crate::video::subtitles::extract_and_store(db, path, asset_id);
+
+        // 2. Extract keyframes. Scene mode does one decode pass; fast mode
+        //    seeks evenly. Scene detection falls back to even sampling when
+        //    ffmpeg reports no cuts or fails.
         let thumb_config = crate::thumbnail::thumbnail::ThumbnailConfig::default();
         let generator = crate::thumbnail::thumbnail::ThumbnailGenerator::new(thumb_config);
-        let max_frames = 30;
-        let keyframes =
-            generator.extract_video_keyframes(path, asset_id, max_frames, duration_ms)?;
+        let keyframes = if settings.mode == VideoIndexMode::Scene {
+            let scenes = generator.extract_video_scene_frames(
+                path,
+                asset_id,
+                settings.max_frames,
+                settings.scene_threshold,
+                settings.frame_width,
+                duration_ms.unwrap_or(0),
+            )?;
+            if scenes.is_empty() {
+                tracing::info!(
+                    "Scene detection found no frames for asset {}; falling back to even sampling",
+                    asset_id
+                );
+                generator.extract_video_keyframes(
+                    path,
+                    asset_id,
+                    settings.max_frames,
+                    duration_ms,
+                    settings.min_interval_ms,
+                    settings.frame_width,
+                )?
+            } else {
+                scenes
+            }
+        } else {
+            generator.extract_video_keyframes(
+                path,
+                asset_id,
+                settings.max_frames,
+                duration_ms,
+                settings.min_interval_ms,
+                settings.frame_width,
+            )?
+        };
 
         if keyframes.is_empty() {
             // Unreadable stream / decode failure — not a crash, but the video
@@ -547,8 +622,11 @@ impl TaskEngine {
             .filter_map(|k| k.thumbnail_path.as_ref())
             .map(|p| crate::metadata::metadata::compute_difference_hash(p).unwrap_or_default())
             .collect();
-        let kept_indices =
-            crate::thumbnail::thumbnail::dedup_consecutive_by_hash(&hashable, &hashes, 5);
+        let kept_indices = crate::thumbnail::thumbnail::dedup_consecutive_by_hash(
+            &hashable,
+            &hashes,
+            settings.dedup_threshold,
+        );
 
         // 4. Persist frames + optional per-frame embeddings. Clear any frames
         //    / vectors from a previous run first so re-indexing (e.g. after
@@ -566,12 +644,16 @@ impl TaskEngine {
         let store = SqliteVectorStore::new(db);
         let mut embedded_any = false;
 
-        for &idx in &kept_indices {
+        let total_frames = kept_indices.len();
+        for (position, &idx) in kept_indices.iter().enumerate() {
             let kf = hashable[idx];
-            let thumb_str = kf
-                .thumbnail_path
-                .as_ref()
-                .map(|p| p.to_string_lossy().to_string());
+            let thumb_str = if settings.keep_frames {
+                kf.thumbnail_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().to_string())
+            } else {
+                None
+            };
             let frame_id = frame_repo.insert(&crate::db::models::MediaFrame {
                 id: None,
                 asset_id,
@@ -596,6 +678,34 @@ impl TaskEngine {
                         }
                     }
                 }
+            }
+
+            if !settings.keep_frames {
+                if let Some(frame_path) = &kf.thumbnail_path {
+                    let _ = std::fs::remove_file(frame_path);
+                }
+            }
+
+            // Report progress and yield periodically so a long movie does not
+            // monopolise the worker or the UI.
+            if position % 5 == 0 || position + 1 == total_frames {
+                let percent = ((position + 1) as f64 / total_frames.max(1) as f64) * 100.0;
+                let _ = event_tx.send(TaskEvent::Progress {
+                    task_type: "frame_extraction".to_string(),
+                    progress: percent,
+                    current: Some(format!(
+                        "{} ({}/{})",
+                        asset.filename,
+                        position + 1,
+                        total_frames
+                    )),
+                });
+                if let Some(task_id) = task.id {
+                    let _ = task_repo.set_progress(task_id, percent);
+                }
+            }
+            if settings.low_priority && position % 10 == 0 {
+                tokio::time::sleep(tokio::time::Duration::from_millis(80)).await;
             }
         }
 

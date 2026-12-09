@@ -145,6 +145,28 @@ pub struct MediaEmbedding {
     pub vector: Vec<f32>,
 }
 
+/// One subtitle/transcript cue.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaTranscript {
+    pub id: Option<i64>,
+    pub asset_id: i64,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub content: String,
+}
+
+/// Movie-level metadata shown in the asset detail panel.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MovieMeta {
+    pub asset_id: i64,
+    pub title: Option<String>,
+    pub year: Option<i64>,
+    pub actors: Vec<String>,
+    pub director: Option<String>,
+    pub plot: Option<String>,
+    pub source: Option<String>,
+}
+
 /// Search result with score
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {

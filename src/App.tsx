@@ -51,9 +51,11 @@ import {
   getTaskCenter,
   pickDirectory,
   exportAssets,
+  getVideoSettings,
+  setVideoSettings,
   AssetSortBy,
 } from './api';
-import { MediaAsset, TaskCenter } from './types';
+import { MediaAsset, TaskCenter, VideoIndexSettings } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 
@@ -1526,6 +1528,69 @@ const SettingsPage: React.FC = () => {
     if (p) setter(p);
   };
 
+  const [videoSettings, setVideoSettingsState] = useState<VideoIndexSettings | null>(null);
+  const [videoBusy, setVideoBusy] = useState(false);
+  const [videoMsg, setVideoMsg] = useState('');
+
+  useEffect(() => {
+    getVideoSettings().then(setVideoSettingsState).catch(() => {});
+  }, []);
+
+  const patchVideo = (patch: Partial<VideoIndexSettings>) =>
+    setVideoSettingsState((prev) => (prev ? { ...prev, ...patch } : prev));
+
+  const applyVideoPreset = (preset: 'balanced' | 'precise' | 'compact') => {
+    if (preset === 'balanced') {
+      patchVideo({
+        mode: 'fast',
+        max_frames: 240,
+        min_interval_ms: 2000,
+        frame_width: 320,
+        dedup_threshold: 5,
+        scene_threshold: 0.3,
+        keep_frames: true,
+        low_priority: true,
+      });
+    } else if (preset === 'precise') {
+      patchVideo({
+        mode: 'scene',
+        max_frames: 480,
+        min_interval_ms: 1000,
+        frame_width: 480,
+        dedup_threshold: 4,
+        scene_threshold: 0.25,
+        keep_frames: true,
+        low_priority: true,
+      });
+    } else {
+      patchVideo({
+        mode: 'fast',
+        max_frames: 120,
+        min_interval_ms: 5000,
+        frame_width: 240,
+        dedup_threshold: 8,
+        scene_threshold: 0.35,
+        keep_frames: false,
+        low_priority: true,
+      });
+    }
+  };
+
+  const handleSaveVideoSettings = async () => {
+    if (!videoSettings) return;
+    setVideoBusy(true);
+    setVideoMsg('');
+    try {
+      const saved = await setVideoSettings(videoSettings);
+      setVideoSettingsState(saved);
+      setVideoMsg('Saved. Re-index a video (or start indexing) to apply.');
+    } catch (e) {
+      setVideoMsg(`Save failed: ${String(e)}`);
+    } finally {
+      setVideoBusy(false);
+    }
+  };
+
   useEffect(() => {
     getModelInfo().then(setModelInfo).catch(() => {});
     getModelCatalog().then(setCatalog).catch(() => {});
@@ -1662,6 +1727,172 @@ const SettingsPage: React.FC = () => {
               <p className="text-surface-300">v0.1.0</p>
             </div>
           </div>
+        </section>
+
+        {/* Video Indexing */}
+        <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
+          <h2 className="text-white font-semibold mb-1">Video Indexing</h2>
+          <p className="text-surface-500 text-xs mb-4">
+            Controls how frames are sampled from videos. Changes apply to newly indexed or
+            manually re-indexed videos; existing videos keep their current frames until re-indexed.
+          </p>
+
+          {!videoSettings ? (
+            <p className="text-surface-500 text-sm">Loading…</p>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                {[
+                  ['balanced', 'Balanced'],
+                  ['precise', 'High precision'],
+                  ['compact', 'Save space'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    onClick={() => applyVideoPreset(key as 'balanced' | 'precise' | 'compact')}
+                    className="text-xs px-3 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <label className="block">
+                  <span className="text-surface-400 text-xs">Sampling mode</span>
+                  <select
+                    value={videoSettings.mode}
+                    onChange={(e) =>
+                      patchVideo({ mode: e.target.value as VideoIndexSettings['mode'] })
+                    }
+                    className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
+                  >
+                    <option value="fast">Fast (even sampling)</option>
+                    <option value="scene">Scene detection (slower)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-surface-400 text-xs">Max frames per video</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={600}
+                    value={videoSettings.max_frames}
+                    onChange={(e) => patchVideo({ max_frames: Number(e.target.value) })}
+                    className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-surface-400 text-xs">Minimum interval (seconds)</span>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={60}
+                    step={0.5}
+                    value={videoSettings.min_interval_ms / 1000}
+                    onChange={(e) =>
+                      patchVideo({ min_interval_ms: Number(e.target.value) * 1000 })
+                    }
+                    className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-surface-400 text-xs">Frame width</span>
+                  <select
+                    value={videoSettings.frame_width}
+                    onChange={(e) => patchVideo({ frame_width: Number(e.target.value) })}
+                    className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
+                  >
+                    <option value={240}>240 px (smallest)</option>
+                    <option value={320}>320 px (recommended)</option>
+                    <option value={480}>480 px (sharper previews)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-surface-400 text-xs">Duplicate threshold (0–32)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={32}
+                    value={videoSettings.dedup_threshold}
+                    onChange={(e) => patchVideo({ dedup_threshold: Number(e.target.value) })}
+                    className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-surface-400 text-xs">
+                    Scene threshold (0.05–0.95)
+                  </span>
+                  <input
+                    type="number"
+                    min={0.05}
+                    max={0.95}
+                    step={0.05}
+                    disabled={videoSettings.mode !== 'scene'}
+                    value={videoSettings.scene_threshold}
+                    onChange={(e) => patchVideo({ scene_threshold: Number(e.target.value) })}
+                    className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white disabled:opacity-40"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-4 text-sm text-surface-300">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={videoSettings.keep_frames}
+                    onChange={(e) => patchVideo({ keep_frames: e.target.checked })}
+                  />
+                  Keep frame previews
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={videoSettings.low_priority}
+                    onChange={(e) => patchVideo({ low_priority: e.target.checked })}
+                  />
+                  Low-priority indexing
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[11px] text-surface-500">
+                  {(() => {
+                    const frames = Math.min(
+                      videoSettings.max_frames,
+                      Math.max(
+                        1,
+                        Math.ceil(7_200_000 / Math.max(500, videoSettings.min_interval_ms)),
+                      ),
+                    );
+                    const perFrame = videoSettings.keep_frames
+                      ? videoSettings.frame_width >= 480
+                        ? 32
+                        : videoSettings.frame_width >= 320
+                          ? 20
+                          : 12
+                      : 2;
+                    const mb = (frames * perFrame) / 1024;
+                    return `≈ ${frames} frames · ≈ ${mb.toFixed(1)} MB per 2-hour movie`;
+                  })()}
+                  {videoSettings.mode === 'scene' ? ' · scene detection needs a full decode' : ''}
+                </p>
+                <button
+                  onClick={handleSaveVideoSettings}
+                  disabled={videoBusy}
+                  className="text-xs px-3 py-2 rounded-lg bg-primary-600 hover:bg-primary-500 disabled:opacity-40 text-white"
+                >
+                  {videoBusy ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+              {videoMsg && <p className="text-xs text-surface-400">{videoMsg}</p>}
+            </div>
+          )}
         </section>
 
         {/* AI Models */}

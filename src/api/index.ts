@@ -16,6 +16,8 @@ import {
   ModelCatalog,
   DirEntry,
   ExportResult,
+  VideoIndexSettings,
+  MovieMeta,
 } from '../types';
 
 /**
@@ -316,6 +318,25 @@ export async function verifyModel(
 
 export async function reloadManifest(manifestUrl?: string): Promise<ModelCatalog> {
   return invoke('reload_manifest', { manifestUrl: manifestUrl || null });
+}
+
+// ---- Video indexing ----
+export async function getVideoSettings(): Promise<VideoIndexSettings> {
+  return invoke('get_video_settings');
+}
+
+export async function setVideoSettings(
+  settings: VideoIndexSettings,
+): Promise<VideoIndexSettings> {
+  return invoke('set_video_settings', { settings });
+}
+
+export async function getMovieMeta(assetId: number): Promise<MovieMeta | null> {
+  return invoke('get_movie_meta', { assetId });
+}
+
+export async function reindexVideo(assetId: number): Promise<number> {
+  return invoke('reindex_video', { assetId });
 }
 
 export async function backupDatabase(backupPath: string) {

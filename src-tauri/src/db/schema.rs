@@ -4,7 +4,8 @@
 ///
 /// v1: initial schema
 /// v2: add ai_model table + media_asset.ai_model_id binding for model upgrades
-pub const SCHEMA_VERSION: i32 = 2;
+/// v3: video/movie metadata: frame indexes, movie meta, transcript FTS
+pub const SCHEMA_VERSION: i32 = 3;
 
 /// Initialize the database with all required tables and indexes
 pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -78,6 +79,8 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             thumbnail_path TEXT,
             FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE
         );
+        CREATE INDEX IF NOT EXISTS idx_frame_asset ON media_frame(asset_id);
+        CREATE INDEX IF NOT EXISTS idx_frame_asset_ts ON media_frame(asset_id, timestamp_ms);
         "#,
     )?;
 
@@ -101,6 +104,7 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_embedding_asset ON media_embedding(asset_id);
         CREATE INDEX IF NOT EXISTS idx_embedding_model ON media_embedding(model_id);
+        CREATE INDEX IF NOT EXISTS idx_embedding_frame ON media_embedding(frame_id);
         "#,
     )?;
 
@@ -115,6 +119,41 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             content TEXT,
             FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE
         );
+        CREATE INDEX IF NOT EXISTS idx_transcript_asset ON media_transcript(asset_id);
+        CREATE INDEX IF NOT EXISTS idx_transcript_asset_start ON media_transcript(asset_id, start_ms);
+
+        -- Subtitle-text search. Trigram tokenizer keeps Chinese phrases
+        -- searchable without a language-specific tokenizer.
+        CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(
+            content,
+            content='media_transcript',
+            content_rowid='id',
+            tokenize='trigram'
+        );
+        CREATE TRIGGER IF NOT EXISTS transcript_fts_ai AFTER INSERT ON media_transcript BEGIN
+            INSERT INTO transcript_fts(rowid, content) VALUES (new.id, new.content);
+        END;
+        CREATE TRIGGER IF NOT EXISTS transcript_fts_ad AFTER DELETE ON media_transcript BEGIN
+            INSERT INTO transcript_fts(transcript_fts, rowid, content) VALUES ('delete', old.id, old.content);
+        END;
+        CREATE TRIGGER IF NOT EXISTS transcript_fts_au AFTER UPDATE ON media_transcript BEGIN
+            INSERT INTO transcript_fts(transcript_fts, rowid, content) VALUES ('delete', old.id, old.content);
+            INSERT INTO transcript_fts(rowid, content) VALUES (new.id, new.content);
+        END;
+
+        -- Movie-level metadata parsed from filename, NFO or embedded tags.
+        CREATE TABLE IF NOT EXISTS media_movie_meta (
+            asset_id INTEGER PRIMARY KEY,
+            title TEXT,
+            year INTEGER,
+            actors TEXT,
+            director TEXT,
+            plot TEXT,
+            source TEXT,
+            updated_at INTEGER NOT NULL,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_movie_title ON media_movie_meta(title);
         "#,
     )?;
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { useEffect } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { Play, Pause } from 'lucide-react';
 import { useIndexingStore } from '../stores';
 import { isIndexing, getIndexProgress, startIndexing, stopIndexing } from '../api';
@@ -7,6 +8,24 @@ import { isIndexing, getIndexProgress, startIndexing, stopIndexing } from '../ap
 const IndexingStatus: React.FC = () => {
   const { isRunning, progress, setRunning, setProgress } = useIndexingStore();
   const [polling, setPolling] = React.useState<ReturnType<typeof setInterval> | null>(null);
+  const [frameProgress, setFrameProgress] = React.useState<{
+    current: string | null;
+    progress: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const unlisten = listen<any>('task-event', (event) => {
+      const payload = event.payload;
+      if (payload?.type === 'Progress' && payload.task_type === 'frame_extraction') {
+        setFrameProgress({ current: payload.current ?? null, progress: payload.progress ?? 0 });
+      } else if (payload?.type === 'Completed' && payload.task_type === 'frame_extraction') {
+        setFrameProgress(null);
+      }
+    });
+    return () => {
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     const check = async () => {
@@ -99,9 +118,15 @@ const IndexingStatus: React.FC = () => {
       )}
 
       {isRunning && (
-        <div className="flex items-center gap-2 text-xs text-surface-500">
-          <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-          AI Indexing in progress
+        <div className="flex items-center gap-2 text-xs text-surface-500 min-w-0">
+          <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse shrink-0" />
+          {frameProgress?.current ? (
+            <span className="truncate max-w-xs">
+              {frameProgress.current} · {Math.round(frameProgress.progress)}%
+            </span>
+          ) : (
+            <span>AI Indexing in progress</span>
+          )}
         </div>
       )}
     </div>
