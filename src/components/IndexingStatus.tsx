@@ -22,7 +22,6 @@ const TASK_LABELS: Record<string, string> = {
 const IndexingStatus: React.FC = () => {
   const { isRunning, progress, setRunning, setProgress } = useIndexingStore();
   const navigate = useNavigate();
-  const [polling, setPolling] = React.useState<ReturnType<typeof setInterval> | null>(null);
   const [modelReady, setModelReady] = React.useState<boolean | null>(null);
   const [current, setCurrent] = React.useState<{
     taskType: string | null;
@@ -39,6 +38,7 @@ const IndexingStatus: React.FC = () => {
       if (!payload || !payload.type) return;
 
       if (payload.type === 'Progress') {
+        setRunning(true);
         setCurrent({
           taskType: payload.task_type ?? null,
           current: payload.current ?? null,
@@ -58,6 +58,7 @@ const IndexingStatus: React.FC = () => {
           progress: 0,
         });
       } else if (payload.type === 'Started') {
+        setRunning(true);
         setCurrent({
           taskType: payload.task_type ?? null,
           current: null,
@@ -71,7 +72,16 @@ const IndexingStatus: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const check = async () => {
+    getModelInfo()
+      .then((m) => setModelReady(m.models_available))
+      .catch(() => {});
+  }, []);
+
+  // Always poll the engine state (not only when locally *we* started it).
+  // Indexing can be started from the Task Center or auto-resumed, and the
+  // top bar must reflect that instead of claiming it is idle.
+  useEffect(() => {
+    const tick = async () => {
       try {
         const running = await isIndexing();
         setRunning(running);
@@ -81,29 +91,10 @@ const IndexingStatus: React.FC = () => {
         }
       } catch {}
     };
-    check();
-    getModelInfo()
-      .then((m) => setModelReady(m.models_available))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (isRunning && !polling) {
-      const interval = setInterval(async () => {
-        try {
-          const p = await getIndexProgress();
-          setProgress(p);
-        } catch {}
-      }, 2000);
-      setPolling(interval);
-    } else if (!isRunning && polling) {
-      clearInterval(polling);
-      setPolling(null);
-    }
-    return () => {
-      if (polling) clearInterval(polling);
-    };
-  }, [isRunning]);
+    tick();
+    const interval = setInterval(tick, 2000);
+    return () => clearInterval(interval);
+  }, [setRunning, setProgress]);
 
   // Auto-detect engine "stuck" state: running but no task progress events
   // and no current_task from the DB. Surface this so the user can see it.
