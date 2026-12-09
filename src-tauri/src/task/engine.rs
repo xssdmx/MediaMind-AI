@@ -200,16 +200,49 @@ impl TaskEngine {
             .collect()
     }
 
+    /// Which task types are candidates for each media type + feature flag
+    /// combination. Kept as a free function so `queue_indexing` and the new
+    /// parameterised variant can both share the same rules.
+    fn candidate_types(media_type: &str, can_embed: bool, ffmpeg_ok: bool) -> Vec<&'static str> {
+        let mut v = vec!["thumbnail"];
+        if media_type == "photo" && can_embed {
+            v.push("embedding");
+        }
+        if media_type == "video" && ffmpeg_ok {
+            v.push("frame_extraction");
+        }
+        v
+    }
+
     /// Queue tasks for all unindexed assets.
     ///
     /// Skips assets that already have a pending/running task of the same type so
     /// repeated "start indexing" does not create duplicates.
     pub fn queue_indexing(&self) -> Result<i64, MediaMindError> {
+        self.queue_indexing_with(None, None, None, None)
+    }
+
+    /// Queue tasks with optional filters. Passing `None` on every filter is
+    /// equivalent to `queue_indexing` — everything goes in.
+    ///
+    /// * `source_id` — only assets from this source
+    /// * `asset_ids` — only these specific assets (takes precedence over
+    ///   `source_id`)
+    /// * `only_types` — only queue these task types (e.g. `["thumbnail",
+    ///   "embedding"]`); `None` means "whatever the media type normally needs"
+    /// * `force` — if true, recreates a task even when an active one already
+    ///   exists (for explicit "re-index this one" actions)
+    pub fn queue_indexing_with(
+        &self,
+        source_id: Option<&str>,
+        asset_ids: Option<&[i64]>,
+        only_types: Option<&[String]>,
+        force: Option<bool>,
+    ) -> Result<i64, MediaMindError> {
         let asset_repo = crate::db::repository::MediaAssetRepository::new(&self.db);
         let task_repo = TaskRepository::new(&self.db);
+        let force = force.unwrap_or(false);
 
-        // Only queue embedding work when a usable image model exists. Otherwise
-        // every photo would fail, which is noisy and misleading.
         let model_manager = Arc::new(crate::ai::model::ModelManager::new(
             &crate::ai::model::default_model_dir(),
         ));
@@ -217,52 +250,70 @@ impl TaskEngine {
             .can_generate_image_embeddings();
         let ffmpeg_ok = ffmpeg_available();
 
-        let unindexed = asset_repo.get_unindexed(i64::MAX)?;
+        let assets = if let Some(ids) = asset_ids {
+            if ids.is_empty() {
+                return Ok(0);
+            }
+            asset_repo.get_many(ids)?
+        } else if let Some(src) = source_id {
+            asset_repo.get_unindexed_by_source(src, i64::MAX)?
+        } else {
+            asset_repo.get_unindexed(i64::MAX)?
+        };
+
         let mut queued = 0i64;
-
-        for asset in &unindexed {
+        for asset in &assets {
             let Some(asset_id) = asset.id else { continue };
-
-            // Queue thumbnail task when there is no cached thumbnail, or when
-            // the cached path is from an older single-tier scheme (not `_480.`).
-            // This upgrades existing libraries to the three-tier layout once.
-            let needs_thumb = match &asset.thumbnail_path {
-                None => true,
-                Some(p) => !p.contains("_480."),
+            let candidates: Vec<&str> = if let Some(only) = only_types {
+                only.iter().map(|s| s.as_str()).collect()
+            } else {
+                Self::candidate_types(&asset.media_type, can_embed, ffmpeg_ok)
             };
-            if needs_thumb && !task_repo.active_exists(asset_id, "thumbnail")? {
-                let _ = task_repo.create("thumbnail", Some(asset_id), Some(&asset.source_id));
-            }
 
-            // Queue embedding task for photos
-            if can_embed
-                && asset.media_type == "photo"
-                && !task_repo.active_exists(asset_id, "embedding")?
-            {
-                let _ = task_repo.create("embedding", Some(asset_id), Some(&asset.source_id));
-            }
+            for tt in candidates {
+                // Skip frame_extraction if ffmpeg is missing — we still want
+                // to queue the other stages (thumbnail, embedding).
+                if tt == "frame_extraction" && !ffmpeg_ok {
+                    continue;
+                }
+                if tt == "embedding" && !can_embed {
+                    continue;
+                }
 
-            // Queue frame extraction for videos (requires ffmpeg). Frame
-            // embeddings are generated inside frame_extraction when an image
-            // model is available, so no separate video embedding task is
-            // queued.
-            if asset.media_type == "video"
-                && ffmpeg_ok
-                && !task_repo.active_exists(asset_id, "frame_extraction")?
-            {
-                let _ =
-                    task_repo.create("frame_extraction", Some(asset_id), Some(&asset.source_id));
-            }
+                if !force && task_repo.active_exists(asset_id, tt)? {
+                    continue;
+                }
+                if force {
+                    let _ = task_repo.delete_by_asset_and_type(asset_id, tt);
+                }
 
-            queued += 1;
+                // thumbnail task has an extra heuristic: if the asset already
+                // has a `_480.` thumbnail, skip it unless we are forcing.
+                if tt == "thumbnail" && !force {
+                    let needs = match &asset.thumbnail_path {
+                        None => true,
+                        Some(p) => !p.contains("_480."),
+                    };
+                    if !needs {
+                        continue;
+                    }
+                }
+
+                let source_str = asset.source_id.as_str();
+                let _ = task_repo.create(tt, Some(asset_id), Some(source_str));
+                queued += 1;
+            }
         }
 
         Ok(queued)
     }
 
-    /// Get current index progress
+    /// Get current index progress. Queries the DB directly for the running
+    /// task so a fresh client sees a useful `current_task`/`current_file` even
+    /// if it missed the broadcast events around claim time.
     pub async fn index_progress(&self) -> Result<IndexProgress, MediaMindError> {
         let asset_repo = crate::db::repository::MediaAssetRepository::new(&self.db);
+        let task_repo = TaskRepository::new(&self.db);
         let total = asset_repo.count(None)?;
         let pending = asset_repo.count_unindexed()?;
         let indexed = total - pending;
@@ -273,14 +324,36 @@ impl TaskEngine {
             0.0
         };
 
+        // Pull whichever task the worker last put into EngineState first — it
+        // is the most up-to-date reflection of what's *actually* running
+        // (the DB row could already be `running` but the event lagged).
+        let (task_type, current_file) = {
+            let state = self.state.read().await;
+            if let Some(cur) = state.current_task.as_ref() {
+                let asset = cur
+                    .asset_id
+                    .and_then(|id| asset_repo.get(id).ok().flatten());
+                let fname = asset.map(|a| a.filename.clone());
+                (cur.task_type.clone(), fname)
+            } else if let Some(running) = task_repo.current_running().ok().flatten() {
+                let asset = running
+                    .asset_id
+                    .and_then(|id| asset_repo.get(id).ok().flatten());
+                let fname = asset.map(|a| a.filename.clone());
+                (running.task_type, fname)
+            } else {
+                (String::new(), None)
+            }
+        };
+
         let state = self.state.read().await;
 
         Ok(IndexProgress {
             total_assets: total,
             indexed_assets: indexed,
             pending_assets: pending,
-            current_task: state.current_task.as_ref().map(|t| t.task_type.clone()),
-            current_file: None,
+            current_task: (!task_type.is_empty()).then_some(task_type),
+            current_file,
             percentage: pct,
             is_running: state.is_running,
         })
@@ -316,8 +389,8 @@ impl TaskEngine {
 
         // Execute task based on type
         let result = match task.task_type.as_str() {
-            "thumbnail" => Self::process_thumbnail(db, task).await,
-            "embedding" => Self::process_embedding(db, task).await,
+            "thumbnail" => Self::process_thumbnail(db, task, event_tx).await,
+            "embedding" => Self::process_embedding(db, task, event_tx).await,
             "frame_extraction" => Self::process_frame_extraction(db, task, event_tx).await,
             _ => Ok(()), // Skip unknown task types
         };
@@ -363,7 +436,11 @@ impl TaskEngine {
     }
 
     /// Process thumbnail task
-    async fn process_thumbnail(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
+    async fn process_thumbnail(
+        db: &Database,
+        task: &MediaTask,
+        event_tx: &broadcast::Sender<TaskEvent>,
+    ) -> Result<(), MediaMindError> {
         let asset_id = task
             .asset_id
             .ok_or_else(|| MediaMindError::Task("No asset_id for thumbnail task".to_string()))?;
@@ -374,6 +451,12 @@ impl TaskEngine {
         let asset = asset_repo
             .get(asset_id)?
             .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
+
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "thumbnail".to_string(),
+            progress: 10.0,
+            current: Some(format!("{} (generating)", asset.filename)),
+        });
 
         let source = source_repo.get(&asset.source_id)?.ok_or_else(|| {
             MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
@@ -406,6 +489,12 @@ impl TaskEngine {
             None
         };
 
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "thumbnail".to_string(),
+            progress: 100.0,
+            current: Some(format!("{} (done)", asset.filename)),
+        });
+
         // Only persist the path when the file actually exists. Writing a path
         // to a missing file would make the grid render the original full-size
         // image again, defeating the thumbnail cache.
@@ -422,7 +511,11 @@ impl TaskEngine {
     }
 
     /// Process embedding task: generate a CLIP image vector and persist it.
-    async fn process_embedding(db: &Database, task: &MediaTask) -> Result<(), MediaMindError> {
+    async fn process_embedding(
+        db: &Database,
+        task: &MediaTask,
+        event_tx: &broadcast::Sender<TaskEvent>,
+    ) -> Result<(), MediaMindError> {
         let asset_id = task
             .asset_id
             .ok_or_else(|| MediaMindError::Task("No asset_id for embedding task".to_string()))?;
@@ -433,6 +526,12 @@ impl TaskEngine {
         let asset = asset_repo
             .get(asset_id)?
             .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
+
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "embedding".to_string(),
+            progress: 10.0,
+            current: Some(format!("{} (encoding)", asset.filename)),
+        });
 
         // Only photos are embedded here; video frames are handled separately.
         if asset.media_type != "photo" {
@@ -485,6 +584,12 @@ impl TaskEngine {
         });
 
         tracing::info!("Embedded asset {} ({} dims)", asset_id, vector.len());
+
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "embedding".to_string(),
+            progress: 100.0,
+            current: Some(format!("{} (done)", asset.filename)),
+        });
         Ok(())
     }
 

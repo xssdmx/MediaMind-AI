@@ -3,8 +3,168 @@
 use crate::db::database::{Database, DbStats};
 use crate::error::MediaMindError;
 use crate::AppState;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::State;
+
+/// Storage locations shown in Settings → Storage so the user can see where
+/// their cache, DB, and model files actually live — and how big they are.
+#[derive(Debug, Serialize)]
+pub struct StorageEntry {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StoragePaths {
+    pub data_dir: String,
+    pub db_path: String,
+    pub db_size_bytes: u64,
+    pub thumbnails_dir: String,
+    pub thumbnails_size_bytes: u64,
+    pub models_dir: String,
+    pub models_size_bytes: u64,
+    pub config_path: String,
+}
+
+fn dir_size(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let Some(rd) = std::fs::read_dir(path).ok() else {
+        return 0;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            total += p.metadata().map(|m| m.len()).unwrap_or(0);
+        } else if p.is_dir() {
+            total += dir_size(&p);
+        }
+    }
+    total
+}
+
+#[tauri::command]
+pub async fn get_storage_paths(
+    state: State<'_, Arc<AppState>>,
+) -> Result<StoragePaths, MediaMindError> {
+    let db_path = PathBuf::from(&state.config_path.replace("config.json", "mediamind.db"));
+    // AppState stores `config_path` but not `db_path` directly; the two live
+    // side-by-side under the same `MediaMind-AI` directory so derive it.
+    let data_dir = db_path
+        .parent()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("."));
+    let thumbnails_dir = data_dir.join("thumbnails");
+    let models_dir = data_dir.join("models");
+    let config_path = data_dir.join("config.json");
+
+    let db_size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+    let thumbs_size = if thumbnails_dir.exists() {
+        dir_size(&thumbnails_dir)
+    } else {
+        0
+    };
+    let models_size = if models_dir.exists() {
+        dir_size(&models_dir)
+    } else {
+        0
+    };
+
+    Ok(StoragePaths {
+        data_dir: data_dir.to_string_lossy().to_string(),
+        db_path: db_path.to_string_lossy().to_string(),
+        db_size_bytes: db_size,
+        thumbnails_dir: thumbnails_dir.to_string_lossy().to_string(),
+        thumbnails_size_bytes: thumbs_size,
+        models_dir: models_dir.to_string_lossy().to_string(),
+        models_size_bytes,
+        config_path: config_path.to_string_lossy().to_string(),
+    })
+}
+
+/// Delete orphaned DB rows and cache files that reference assets which are
+/// no longer in the library (removed via "Remove source" or file delete).
+/// Reports what was removed so the user knows what changed.
+#[derive(Debug, Serialize)]
+pub struct CleanupReport {
+    pub orphan_frames_deleted: i64,
+    pub orphan_embeddings_deleted: i64,
+    pub orphan_transcripts_deleted: i64,
+    pub orphan_movie_meta_deleted: i64,
+    pub orphan_thumb_files_deleted: i64,
+    pub completed_tasks_deleted: i64,
+}
+
+#[tauri::command]
+pub async fn cleanup_orphans(
+    state: State<'_, Arc<AppState>>,
+) -> Result<CleanupReport, MediaMindError> {
+    let db = state.db.read().await;
+    let conn = db.conn();
+    let mut out = CleanupReport {
+        orphan_frames_deleted: 0,
+        orphan_embeddings_deleted: 0,
+        orphan_transcripts_deleted: 0,
+        orphan_movie_meta_deleted: 0,
+        orphan_thumb_files_deleted: 0,
+        completed_tasks_deleted: 0,
+    };
+
+    // 1. DB rows pointing at assets that no longer exist.
+    out.orphan_frames_deleted = conn.lock().execute(
+        "DELETE FROM media_frame WHERE asset_id NOT IN (SELECT id FROM media_asset)",
+        [],
+    )? as i64;
+    out.orphan_embeddings_deleted = conn.lock().execute(
+        "DELETE FROM media_embedding WHERE asset_id NOT IN (SELECT id FROM media_asset)",
+        [],
+    )? as i64;
+    out.orphan_transcripts_deleted = conn.lock().execute(
+        "DELETE FROM media_transcript WHERE asset_id NOT IN (SELECT id FROM media_asset)",
+        [],
+    )? as i64;
+    out.orphan_movie_meta_deleted = conn.lock().execute(
+        "DELETE FROM media_movie_meta WHERE asset_id NOT IN (SELECT id FROM media_asset)",
+        [],
+    )? as i64;
+    out.completed_tasks_deleted =
+        conn.lock()
+            .execute("DELETE FROM media_task WHERE status = 'completed'", [])? as i64;
+
+    // 2. Thumbnail files on disk that are no longer referenced. We can't
+    //    reliably match every file — the table stores relative paths, not the
+    //    thumbnail basenames — so we delete any JPG/WebP inside the cache
+    //    directory whose asset_id prefix is not present in media_asset.
+    let thumbs_dir = state.config_path.replace("config.json", "thumbnails");
+    let dir = PathBuf::from(&thumbs_dir);
+    if dir.is_dir() {
+        let asset_ids: std::collections::HashSet<i64> = conn
+            .lock()
+            .prepare("SELECT id FROM media_asset")?
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<Result<_, _>>()
+            .unwrap_or_default();
+
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if let Some(prefix) = name.split('_').next() {
+                    if let Ok(id) = prefix.parse::<i64>() {
+                        if !asset_ids.contains(&id) {
+                            let _ = std::fs::remove_file(entry.path());
+                            out.orphan_thumb_files_deleted += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(out)
+}
 
 /// Get application and database stats
 #[tauri::command]

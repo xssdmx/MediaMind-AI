@@ -109,6 +109,37 @@ export interface TaskCenter {
   stages: TaskStageStat[];
 }
 
+export interface TaskRow {
+  id: number;
+  asset_id: number | null;
+  task_type: string;
+  status: string;
+  progress: number;
+  error_message: string | null;
+  retry_count: number;
+  updated_at: number;
+}
+
+export interface StoragePaths {
+  data_dir: string;
+  db_path: string;
+  db_size_bytes: number;
+  thumbnails_dir: string;
+  thumbnails_size_bytes: number;
+  models_dir: string;
+  models_size_bytes: number;
+  config_path: string;
+}
+
+export interface CleanupReport {
+  orphan_frames_deleted: number;
+  orphan_embeddings_deleted: number;
+  orphan_transcripts_deleted: number;
+  orphan_movie_meta_deleted: number;
+  orphan_thumb_files_deleted: number;
+  completed_tasks_deleted: number;
+}
+
 export interface ScanProgress {
   source_id: string;
   total_files: number;

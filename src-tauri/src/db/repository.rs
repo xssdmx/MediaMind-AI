@@ -702,6 +702,26 @@ impl<'a> MediaAssetRepository<'a> {
         })
     }
 
+    pub fn get_unindexed_by_source(
+        &self,
+        source_id: &str,
+        limit: i64,
+    ) -> Result<Vec<MediaAsset>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM media_asset \
+                 WHERE ai_indexed = 0 AND status = 'active' AND source_id = ?1 \
+                 LIMIT ?2",
+            )?;
+            let assets = stmt
+                .query_map(rusqlite::params![source_id, limit], |row| {
+                    Self::read_asset(row)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(assets)
+        })
+    }
+
     pub fn delete_by_source(&self, source_id: &str) -> Result<(), MediaMindError> {
         self.db.with_conn(|conn| {
             conn.execute(
@@ -1165,6 +1185,63 @@ impl<'a> TaskRepository<'a> {
                 |row| row.get(0),
             )?;
             Ok(count > 0)
+        })
+    }
+
+    /// Delete every task (any status) for a given asset + type. Used before
+    /// re-enqueueing in force mode so explicit "re-index" never duplicates.
+    pub fn delete_by_asset_and_type(
+        &self,
+        asset_id: i64,
+        task_type: &str,
+    ) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let affected = conn.execute(
+                "DELETE FROM media_task WHERE asset_id = ?1 AND task_type = ?2",
+                rusqlite::params![asset_id, task_type],
+            )?;
+            Ok(affected as i64)
+        })
+    }
+
+    /// Reset every `failed` row back to `pending` with an incremented retry
+    /// count. Used by the Task Center's "retry all failed" action.
+    pub fn retry_all_failed(&self) -> Result<i64, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            let affected = conn.execute(
+                "UPDATE media_task
+                    SET status = 'pending', retry_count = retry_count + 1,
+                        error_message = NULL, updated_at = ?1
+                  WHERE status = 'failed'",
+                rusqlite::params![now],
+            )?;
+            Ok(affected as i64)
+        })
+    }
+
+    /// Recent tasks ordered by id DESC (most recent first). Used by the Task
+    /// Center to show the error message on failed rows.
+    pub fn list_recent(&self, limit: i64) -> Result<Vec<MediaTask>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM media_task ORDER BY id DESC LIMIT ?1")?;
+            let tasks = stmt
+                .query_map(rusqlite::params![limit], |row| Self::read_task(row))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(tasks)
+        })
+    }
+
+    /// The single task currently marked `running`, if any. Cheaper than
+    /// subscribing to the broadcast channel; useful when a fresh client wants
+    /// to know what's in flight right now.
+    pub fn current_running(&self) -> Result<Option<MediaTask>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM media_task WHERE status = 'running' ORDER BY id DESC LIMIT 1",
+            )?;
+            let task = stmt.query_row([], |row| Self::read_task(row)).ok();
+            Ok(task)
         })
     }
 

@@ -1,7 +1,7 @@
 import React from 'react';
 import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock, RefreshCw } from 'lucide-react';
 import { MediaAsset, MediaSourceInfo, MovieMeta } from '../types';
-import { getAssetPath, fileUrl, thumbUrl, openPathWith, revealInFileManager, pickDirectory, exportAssets, getMovieMeta, reindexVideo } from '../api';
+import { getAssetPath, fileUrl, thumbUrl, openPathWith, revealInFileManager, pickDirectory, exportAssets, getMovieMeta, queueSingleAsset } from '../api';
 import { useUIStore, useFavoritesStore, useSettingsStore } from '../stores';
 
 interface AssetDetailProps {
@@ -62,8 +62,12 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
     if (!asset.id) return;
     setReindexBusy(true);
     try {
-      await reindexVideo(asset.id);
-      setActionMsg('Video re-indexing queued. Frames, subtitles and metadata will be refreshed.');
+      await queueSingleAsset(asset.id, true);
+      setActionMsg(
+        isVideo
+          ? 'Video re-indexing queued. Frames, subtitles and metadata will be refreshed.'
+          : 'Re-indexing queued. Thumbnail and AI embedding will be regenerated.',
+      );
     } catch (e) {
       setActionMsg(`Re-index failed: ${String(e)}`);
     } finally {
@@ -275,16 +279,14 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           >
             <Download className="w-5 h-5" />
           </button>
-          {isVideo && (
-            <button
-              onClick={handleReindex}
-              disabled={reindexBusy}
-              className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors disabled:opacity-40"
-              title="Re-index video (frames, subtitles, metadata)"
-            >
-              <RefreshCw className={'w-5 h-5 ' + (reindexBusy ? 'animate-spin' : '')} />
-            </button>
-          )}
+          <button
+            onClick={handleReindex}
+            disabled={reindexBusy}
+            className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors disabled:opacity-40"
+            title={isVideo ? 'Re-index video (frames, subtitles, metadata)' : 'Regenerate thumbnail and AI tag'}
+          >
+            <RefreshCw className={'w-5 h-5 ' + (reindexBusy ? 'animate-spin' : '')} />
+          </button>
         </div>
 
         {actionMsg && (

@@ -11,6 +11,7 @@ import {
   TimelineGroup,
   IndexProgress,
   TaskCenter,
+  TaskRow,
   DbStats,
   ModelInfo,
   ModelCatalog,
@@ -18,6 +19,8 @@ import {
   ExportResult,
   VideoIndexSettings,
   MovieMeta,
+  StoragePaths,
+  CleanupReport,
 } from '../types';
 
 /**
@@ -207,6 +210,37 @@ export async function startIndexing(): Promise<number> {
   return invoke('start_indexing');
 }
 
+export async function queueIndexingRange(params: {
+  sourceId?: string | null;
+  assetIds?: number[] | null;
+  onlyTypes?: string[] | null;
+  force?: boolean | null;
+  startEngine?: boolean | null;
+}): Promise<number> {
+  return invoke('queue_indexing_range', {
+    sourceId: params.sourceId ?? null,
+    assetIds: params.assetIds ?? null,
+    onlyTypes: params.onlyTypes ?? null,
+    force: params.force ?? null,
+    startEngine: params.startEngine ?? null,
+  });
+}
+
+export async function queueSingleAsset(
+  assetId: number,
+  force?: boolean,
+): Promise<number> {
+  return invoke('queue_single_asset', { assetId, force: force ?? null });
+}
+
+export async function retryFailedTasks(): Promise<number> {
+  return invoke('retry_failed_tasks');
+}
+
+export async function listRecentTasks(limit?: number): Promise<TaskRow[]> {
+  return invoke('list_recent_tasks', { limit: limit ?? null });
+}
+
 export async function stopIndexing() {
   return invoke('stop_indexing');
 }
@@ -229,6 +263,15 @@ export async function getIndexProgress(): Promise<IndexProgress> {
 
 export async function isIndexing(): Promise<boolean> {
   return invoke('is_indexing');
+}
+
+// Storage / privacy
+export async function getStoragePaths(): Promise<StoragePaths> {
+  return invoke('get_storage_paths');
+}
+
+export async function cleanupOrphans(): Promise<CleanupReport> {
+  return invoke('cleanup_orphans');
 }
 
 // Collections

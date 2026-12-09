@@ -53,9 +53,11 @@ import {
   exportAssets,
   getVideoSettings,
   setVideoSettings,
+  getStoragePaths,
+  cleanupOrphans,
   AssetSortBy,
 } from './api';
-import { MediaAsset, TaskCenter, VideoIndexSettings } from './types';
+import { MediaAsset, TaskCenter, VideoIndexSettings, StoragePaths, CleanupReport } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 
@@ -1531,6 +1533,43 @@ const SettingsPage: React.FC = () => {
   const [videoSettings, setVideoSettingsState] = useState<VideoIndexSettings | null>(null);
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState('');
+  const [storage, setStorage] = useState<StoragePaths | null>(null);
+  const [cleanupMsg, setCleanupMsg] = useState('');
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+
+  const refreshStorage = async () => {
+    try {
+      setStorage(await getStoragePaths());
+    } catch {}
+  };
+
+  const handleCleanup = async () => {
+    setCleanupBusy(true);
+    setCleanupMsg('');
+    try {
+      const r: CleanupReport = await cleanupOrphans();
+      const parts: string[] = [];
+      if (r.orphan_frames_deleted) parts.push(`${r.orphan_frames_deleted} frame rows`);
+      if (r.orphan_embeddings_deleted)
+        parts.push(`${r.orphan_embeddings_deleted} embedding rows`);
+      if (r.orphan_transcripts_deleted)
+        parts.push(`${r.orphan_transcripts_deleted} transcript rows`);
+      if (r.orphan_movie_meta_deleted)
+        parts.push(`${r.orphan_movie_meta_deleted} movie meta rows`);
+      if (r.orphan_thumb_files_deleted)
+        parts.push(`${r.orphan_thumb_files_deleted} orphan thumbnail files`);
+      if (r.completed_tasks_deleted)
+        parts.push(`${r.completed_tasks_deleted} completed task rows`);
+      setCleanupMsg(
+        parts.length > 0 ? `Cleaned up: ${parts.join(', ')}` : 'Nothing to clean up.',
+      );
+      await refreshStorage();
+    } catch (e: any) {
+      setCleanupMsg(`Cleanup failed: ${String(e)}`);
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
 
   useEffect(() => {
     getVideoSettings().then(setVideoSettingsState).catch(() => {});
@@ -1596,11 +1635,14 @@ const SettingsPage: React.FC = () => {
     getModelCatalog().then(setCatalog).catch(() => {});
     checkFfmpeg().then(setFfmpegOk).catch(() => {});
     getStats().then(setStats).catch(() => {});
+    refreshStorage();
     const unlisten = listen<any>('model-download', (e) => {
       const p = e.payload;
       setProgress((prev) => ({ ...prev, [p.filename]: p }));
       if (p.status === 'done') {
         getModelCatalog().then(setCatalog).catch(() => {});
+        getModelInfo().then(setModelInfo).catch(() => {});
+        refreshStorage();
       }
     });
     return () => {
@@ -2150,6 +2192,103 @@ const SettingsPage: React.FC = () => {
           )}
         </section>
 
+        {/* Storage (privacy & cache paths) */}
+        <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
+          <div className="flex items-start justify-between mb-4">
+            <div>
+              <h2 className="text-white font-semibold">Storage & Privacy</h2>
+              <p className="text-surface-500 text-xs mt-0.5">
+                Everything MediaMind AI stores lives under this folder. You can safely delete
+                orphaned thumbnails / vectors from here.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => refreshStorage()}
+                className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
+              >
+                Refresh
+              </button>
+              <button
+                onClick={handleCleanup}
+                disabled={cleanupBusy}
+                className="text-xs px-2.5 py-1.5 rounded-lg bg-yellow-500/15 text-yellow-300 hover:bg-yellow-500/25 disabled:opacity-50"
+                title="Deletes cache files and DB rows whose asset no longer exists on disk"
+              >
+                {cleanupBusy ? 'Cleaning…' : 'Clean orphaned data'}
+              </button>
+            </div>
+          </div>
+
+          {storage ? (
+            <div className="space-y-2 text-xs">
+              <StorageRow
+                label="Data folder"
+                path={storage.data_dir}
+                size={null}
+              />
+              <StorageRow
+                label="SQLite database"
+                path={storage.db_path}
+                size={storage.db_size_bytes}
+              />
+              <StorageRow
+                label="Thumbnail cache"
+                path={storage.thumbnails_dir}
+                size={storage.thumbnails_size_bytes}
+              />
+              <StorageRow
+                label="AI models"
+                path={storage.models_dir}
+                size={storage.models_size_bytes}
+              />
+              <StorageRow
+                label="Config file"
+                path={storage.config_path}
+                size={null}
+              />
+            </div>
+          ) : (
+            <p className="text-surface-500 text-sm">Loading storage paths…</p>
+          )}
+
+          {cleanupMsg && (
+            <p className="mt-3 text-xs text-green-400">{cleanupMsg}</p>
+          )}
+          <p className="text-xs text-surface-600 mt-3">
+            No media files are ever deleted by MediaMind. AI embeddings, thumbnails, and
+            subtitles can be re-generated from the originals at any time.
+          </p>
+        </section>
+
+        {/* Quick action when model just installed: one-click start indexing */}
+        {modelInfo?.models_available && !modelMsg.includes('already loaded') && (
+          <section className="bg-primary-500/10 border border-primary-500/30 rounded-xl p-4 flex items-center justify-between">
+            <div>
+              <p className="text-primary-300 font-medium text-sm">
+                ✨ AI model is installed
+              </p>
+              <p className="text-surface-400 text-xs mt-0.5">
+                MediaMind can now run semantic search. Start indexing to generate vectors for your
+                library.
+              </p>
+            </div>
+            <button
+              onClick={async () => {
+                try {
+                  const n = await startIndexing();
+                  setVerifyMsg(`Queued ${n} tasks for indexing.`);
+                } catch (e: any) {
+                  setVerifyMsg(`Failed: ${String(e)}`);
+                }
+              }}
+              className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg text-sm font-medium"
+            >
+              Start indexing
+            </button>
+          </section>
+        )}
+
         {/* Default opening programs */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
           <h2 className="text-white font-semibold mb-1">Default Opening Programs</h2>
@@ -2211,6 +2350,37 @@ const StatCard: React.FC<{ label: string; value: any; accent?: boolean }> = ({ l
     </p>
   </div>
 );
+
+const StorageRow: React.FC<{ label: string; path: string; size: number | null }> = ({
+  label,
+  path,
+  size,
+}) => {
+  const [copied, setCopied] = React.useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {}
+  };
+  return (
+    <div className="flex items-center gap-3 bg-surface-900/50 rounded-lg px-3 py-2">
+      <span className="text-surface-400 w-28 shrink-0">{label}</span>
+      <span
+        className="font-mono text-surface-300 flex-1 truncate cursor-pointer hover:text-white"
+        onClick={copy}
+        title="Click to copy full path"
+      >
+        {path}
+      </span>
+      {size != null && (
+        <span className="text-surface-500 shrink-0">{formatBytes(size)}</span>
+      )}
+      {copied && <span className="text-green-400 shrink-0">copied</span>}
+    </div>
+  );
+};
 
 function formatBytes(bytes: number | null): string {
   if (!bytes) return 'Unknown size';

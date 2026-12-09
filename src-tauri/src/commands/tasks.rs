@@ -1,6 +1,6 @@
 //! Task management commands
 
-use crate::db::models::IndexProgress;
+use crate::db::models::{IndexProgress, MediaTask};
 use crate::db::repository::TaskRepository;
 use crate::error::MediaMindError;
 use crate::AppState;
@@ -12,6 +12,52 @@ use tauri::State;
 #[tauri::command]
 pub async fn start_indexing(state: State<'_, Arc<AppState>>) -> Result<i64, MediaMindError> {
     let queued = state.task_engine.queue_indexing()?;
+    state.task_engine.start().await;
+    Ok(queued)
+}
+
+/// Start indexing with optional filters so the user can scope the queue to a
+/// single source, specific assets, or only certain stages.
+///
+/// Any filter may be null. `asset_ids` takes precedence over `source_id` when
+/// both are supplied. `force = true` recreates tasks that already exist —
+/// useful for per-asset "re-index" actions.
+#[tauri::command]
+pub async fn queue_indexing_range(
+    state: State<'_, Arc<AppState>>,
+    source_id: Option<String>,
+    asset_ids: Option<Vec<i64>>,
+    only_types: Option<Vec<String>>,
+    force: Option<bool>,
+    start_engine: Option<bool>,
+) -> Result<i64, MediaMindError> {
+    let queued = state.task_engine.queue_indexing_with(
+        source_id.as_deref(),
+        asset_ids.as_deref().map(|v| v.as_slice()),
+        only_types.as_deref(),
+        force,
+    )?;
+    if start_engine.unwrap_or(true) {
+        state.task_engine.start().await;
+    }
+    Ok(queued)
+}
+
+/// Convenience: queue a single asset for re-indexing (both thumbnail + AI
+/// work, regardless of media type). Used by the Asset detail panel's
+/// "Re-index" button.
+#[tauri::command]
+pub async fn queue_single_asset(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+    force: Option<bool>,
+) -> Result<i64, MediaMindError> {
+    let queued = state.task_engine.queue_indexing_with(
+        None,
+        Some(&[asset_id]),
+        None,
+        Some(force.unwrap_or(true)),
+    )?;
     state.task_engine.start().await;
     Ok(queued)
 }
@@ -31,6 +77,14 @@ pub async fn cancel_indexing(state: State<'_, Arc<AppState>>) -> Result<i64, Med
     state.task_engine.stop().await;
     let db = state.db.read().await;
     TaskRepository::new(&db).delete_pending()
+}
+
+/// Reset every failed task back to pending so it gets retried by the running
+/// engine (or when the engine is next started).
+#[tauri::command]
+pub async fn retry_failed_tasks(state: State<'_, Arc<AppState>>) -> Result<i64, MediaMindError> {
+    let db = state.db.read().await;
+    TaskRepository::new(&db).retry_all_failed()
 }
 
 /// Get current indexing progress
@@ -123,8 +177,6 @@ pub async fn get_task_center(
         .collect::<Result<Vec<_>, _>>()?;
 
     for (task_type, status, count) in rows {
-        // Find (or append) the stage for this task type. Using an index keeps
-        // the immutable lookup borrow separate from the later mutable update.
         let idx = match stages.iter().position(|s| s.task_type == task_type) {
             Some(i) => i,
             None => {
@@ -155,4 +207,45 @@ pub async fn get_task_center(
         paused_types,
         stages,
     })
+}
+
+/// A single task row as shown in the Task Center's "recent" / "failed" list.
+///
+/// Error messages are deliberately surfaced so the user can tell why a file
+/// did not index (missing ffmpeg? onnx model absent? filesystem gone?).
+#[derive(Debug, Serialize)]
+pub struct TaskRow {
+    pub id: i64,
+    pub asset_id: Option<i64>,
+    pub task_type: String,
+    pub status: String,
+    pub progress: f64,
+    pub error_message: Option<String>,
+    pub retry_count: i64,
+    pub updated_at: i64,
+}
+
+/// Recent tasks ordered by most-recent-first. The limit is capped at 200 so
+/// even a long history stays cheap.
+#[tauri::command]
+pub async fn list_recent_tasks(
+    state: State<'_, Arc<AppState>>,
+    limit: Option<i64>,
+) -> Result<Vec<TaskRow>, MediaMindError> {
+    let db = state.db.read().await;
+    let limit = limit.unwrap_or(50).min(200);
+    let rows = TaskRepository::new(&db).list_recent(limit)?;
+    Ok(rows
+        .into_iter()
+        .map(|t: MediaTask| TaskRow {
+            id: t.id.unwrap_or(0),
+            asset_id: t.asset_id,
+            task_type: t.task_type,
+            status: t.status,
+            progress: t.progress.unwrap_or(0.0),
+            error_message: t.error_message,
+            retry_count: t.retry_count,
+            updated_at: t.updated_at,
+        })
+        .collect())
 }

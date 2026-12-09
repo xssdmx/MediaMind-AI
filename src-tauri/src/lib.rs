@@ -168,10 +168,14 @@ pub fn run() {
             commands::tasks::start_indexing,
             commands::tasks::stop_indexing,
             commands::tasks::cancel_indexing,
+            commands::tasks::queue_indexing_range,
+            commands::tasks::queue_single_asset,
+            commands::tasks::retry_failed_tasks,
             commands::tasks::get_index_progress,
             commands::tasks::is_indexing,
             commands::tasks::get_task_center,
             commands::tasks::set_task_type_paused,
+            commands::tasks::list_recent_tasks,
             // Video indexing
             commands::video::get_video_settings,
             commands::video::set_video_settings,
@@ -196,6 +200,8 @@ pub fn run() {
             commands::system::import_model_file,
             commands::system::import_tokenizer_file,
             commands::system::backup_database,
+            commands::system::get_storage_paths,
+            commands::system::cleanup_orphans,
             commands::system::reveal_in_file_manager,
             commands::system::open_path_with,
         ])

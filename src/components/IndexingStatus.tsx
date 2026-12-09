@@ -1,25 +1,64 @@
 import React from 'react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { Play, Pause } from 'lucide-react';
 import { useIndexingStore } from '../stores';
-import { isIndexing, getIndexProgress, startIndexing, stopIndexing } from '../api';
+import {
+  isIndexing,
+  getIndexProgress,
+  startIndexing,
+  stopIndexing,
+  retryFailedTasks,
+} from '../api';
+
+const TASK_LABELS: Record<string, string> = {
+  thumbnail: 'Thumbnails',
+  embedding: 'AI image index',
+  frame_extraction: 'Video keyframes',
+};
 
 const IndexingStatus: React.FC = () => {
   const { isRunning, progress, setRunning, setProgress } = useIndexingStore();
   const [polling, setPolling] = React.useState<ReturnType<typeof setInterval> | null>(null);
-  const [frameProgress, setFrameProgress] = React.useState<{
+  const [current, setCurrent] = React.useState<{
+    taskType: string | null;
     current: string | null;
     progress: number;
   } | null>(null);
+  const latestProgressTs = useRef<number>(0);
 
+  // React to `task-event` broadcasts from the engine. We show whichever stage
+  // last emitted a Progress event, and clear on Completed.
   useEffect(() => {
     const unlisten = listen<any>('task-event', (event) => {
       const payload = event.payload;
-      if (payload?.type === 'Progress' && payload.task_type === 'frame_extraction') {
-        setFrameProgress({ current: payload.current ?? null, progress: payload.progress ?? 0 });
-      } else if (payload?.type === 'Completed' && payload.task_type === 'frame_extraction') {
-        setFrameProgress(null);
+      if (!payload || !payload.type) return;
+
+      if (payload.type === 'Progress') {
+        setCurrent({
+          taskType: payload.task_type ?? null,
+          current: payload.current ?? null,
+          progress: payload.progress ?? 0,
+        });
+        latestProgressTs.current = Date.now();
+      } else if (payload.type === 'Completed') {
+        // If it was the currently-shown stage, drop it so a subsequent
+        // Progress from another stage can take over.
+        setCurrent((prev) =>
+          prev?.taskType === payload.task_type ? null : prev,
+        );
+      } else if (payload.type === 'Failed') {
+        setCurrent({
+          taskType: payload.task_type ?? null,
+          current: `FAILED: ${payload.error ?? 'unknown error'}`,
+          progress: 0,
+        });
+      } else if (payload.type === 'Started') {
+        setCurrent({
+          taskType: payload.task_type ?? null,
+          current: null,
+          progress: 0,
+        });
       }
     });
     return () => {
@@ -59,6 +98,22 @@ const IndexingStatus: React.FC = () => {
     };
   }, [isRunning]);
 
+  // Auto-detect engine "stuck" state: running but no task progress events
+  // and no current_task from the DB. Surface this so the user can see it.
+  const [stuck, setStuck] = React.useState(false);
+  useEffect(() => {
+    if (!isRunning) {
+      setStuck(false);
+      return;
+    }
+    const t = setInterval(() => {
+      const noCurrentTask = !progress?.current_task;
+      const noRecentProgress = Date.now() - latestProgressTs.current > 10_000;
+      setStuck(noCurrentTask && noRecentProgress);
+    }, 3000);
+    return () => clearInterval(t);
+  }, [isRunning, progress?.current_task]);
+
   const handleToggle = async () => {
     if (isRunning) {
       await stopIndexing();
@@ -66,10 +121,23 @@ const IndexingStatus: React.FC = () => {
     } else {
       const queued = await startIndexing();
       setRunning(true);
-      console.log(`Queued ${queued} assets for indexing`);
+      console.log(`Queued ${queued} tasks`);
     }
   };
 
+  const handleRetryFailed = async () => {
+    try {
+      const n = await retryFailedTasks();
+      console.log(`Retried ${n} failed tasks`);
+      if (!isRunning) {
+        setRunning(true);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  // If the library is completely empty there's nothing to show in this bar.
   if (!isRunning && progress && progress.total_assets === 0) {
     return null;
   }
@@ -88,7 +156,7 @@ const IndexingStatus: React.FC = () => {
         {isRunning ? (
           <>
             <Pause className="w-4 h-4" />
-            Stop Indexing
+            Pause
           </>
         ) : (
           <>
@@ -103,14 +171,17 @@ const IndexingStatus: React.FC = () => {
           <div className="flex-1 max-w-md">
             <div className="flex items-center justify-between text-xs text-surface-400 mb-1">
               <span>
-                {progress.indexed_assets} / {progress.total_assets} indexed
+                {progress.indexed_assets} / {progress.total_assets}{' '}
+                {progress.pending_assets > 0
+                  ? `· ${progress.pending_assets} pending`
+                  : ''}
               </span>
               <span>{progress.percentage.toFixed(1)}%</span>
             </div>
             <div className="h-1.5 bg-surface-700 rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-primary-500 to-primary-400 transition-all duration-500"
-                style={{ width: `${progress.percentage}%` }}
+                style={{ width: `${Math.max(1, progress.percentage)}%` }}
               />
             </div>
           </div>
@@ -120,12 +191,36 @@ const IndexingStatus: React.FC = () => {
       {isRunning && (
         <div className="flex items-center gap-2 text-xs text-surface-500 min-w-0">
           <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse shrink-0" />
-          {frameProgress?.current ? (
+          {stuck ? (
+            <span className="text-yellow-400">
+              No task running — press Start AI Indexing
+            </span>
+          ) : current?.current ? (
             <span className="truncate max-w-xs">
-              {frameProgress.current} · {Math.round(frameProgress.progress)}%
+              {current.taskType
+                ? `${TASK_LABELS[current.taskType] ?? current.taskType} · `
+                : ''}
+              {current.current}{' '}
+              {current.progress > 0 ? `· ${Math.round(current.progress)}%` : ''}
+            </span>
+          ) : progress?.current_file ? (
+            <span className="truncate max-w-xs">
+              {progress.current_task
+                ? `${TASK_LABELS[progress.current_task] ?? progress.current_task} · `
+                : ''}
+              {progress.current_file}
             </span>
           ) : (
             <span>AI Indexing in progress</span>
+          )}
+          {isRunning && (
+            <button
+              onClick={handleRetryFailed}
+              className="ml-2 text-xs px-2 py-0.5 rounded-md bg-surface-700 hover:bg-surface-600 text-surface-300"
+              title="Retry any previously-failed tasks"
+            >
+              Retry failed
+            </button>
           )}
         </div>
       )}
