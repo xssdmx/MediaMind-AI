@@ -160,6 +160,9 @@ pub fn run() {
             commands::models::reload_manifest,
             commands::assets::get_timeline,
             commands::assets::get_assets_by_ids,
+            commands::assets::get_asset_index_status,
+            commands::assets::get_asset_tags,
+            commands::assets::set_asset_tags,
             // Search
             commands::search::search,
             commands::search::suggest,

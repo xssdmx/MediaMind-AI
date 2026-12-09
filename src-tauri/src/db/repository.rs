@@ -805,6 +805,61 @@ impl<'a> MediaAssetRepository<'a> {
     }
 }
 
+/// Repository for user-editable asset tags
+///
+/// Uses the existing normalised `tag` / `asset_tag` tables (tag names are
+/// unique, `asset_tag` links asset -> tag). This keeps tag names deduplicated
+/// across the library.
+pub struct TagRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> TagRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn get(&self, asset_id: i64) -> Result<Vec<String>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT t.name FROM tag t
+                   JOIN asset_tag a ON a.tag_id = t.id
+                  WHERE a.asset_id = ?1
+                  ORDER BY t.name",
+            )?;
+            let tags = stmt
+                .query_map(rusqlite::params![asset_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(tags)
+        })
+    }
+
+    /// Replace all tags for an asset. Blank tags are dropped; tag names are
+    /// inserted once (`INSERT OR IGNORE`) so they stay deduplicated globally.
+    pub fn set(&self, asset_id: i64, tags: &[String]) -> Result<(), MediaMindError> {
+        self.db.with_tx(|tx| {
+            tx.execute(
+                "DELETE FROM asset_tag WHERE asset_id = ?1",
+                rusqlite::params![asset_id],
+            )?;
+            let mut upsert_tag = tx.prepare("INSERT OR IGNORE INTO tag (name) VALUES (?1)")?;
+            let mut link = tx.prepare(
+                "INSERT OR IGNORE INTO asset_tag (asset_id, tag_id)
+                 SELECT ?1, id FROM tag WHERE name = ?2",
+            )?;
+            for tag in tags {
+                let trimmed = tag.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                upsert_tag.execute(rusqlite::params![trimmed])?;
+                link.execute(rusqlite::params![asset_id, trimmed])?;
+            }
+            Ok(())
+        })
+    }
+}
+
 /// Repository for embeddings
 pub struct EmbeddingRepository<'a> {
     db: &'a Database,
@@ -1242,6 +1297,28 @@ impl<'a> TaskRepository<'a> {
             )?;
             let task = stmt.query_row([], |row| Self::read_task(row)).ok();
             Ok(task)
+        })
+    }
+
+    /// The latest task of each type for one asset. Used by the asset detail
+    /// panel to show per-stage status (queued / running / done / failed) and
+    /// the error message when a stage failed.
+    pub fn latest_by_type_for_asset(
+        &self,
+        asset_id: i64,
+    ) -> Result<Vec<MediaTask>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM media_task
+                  WHERE id IN (
+                      SELECT MAX(id) FROM media_task WHERE asset_id = ?1 GROUP BY task_type
+                  )
+                  ORDER BY task_type",
+            )?;
+            let tasks = stmt
+                .query_map(rusqlite::params![asset_id], |row| Self::read_task(row))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(tasks)
         })
     }
 

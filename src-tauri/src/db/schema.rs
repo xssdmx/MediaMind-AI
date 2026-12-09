@@ -254,8 +254,7 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     // models can be upgraded without mixing incompatible vectors in search.
     conn.execute_batch(
         r#"
-        CREATE TABLE IF NOT EXISTS ai_model (
-            id TEXT PRIMARY KEY,
+        CREATE TABLE IF NOT EXISTS ai_model (            id TEXT PRIMARY KEY,
             model_name TEXT NOT NULL,
             model_version TEXT NOT NULL,
             embedding_dim INTEGER NOT NULL,

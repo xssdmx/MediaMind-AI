@@ -19,6 +19,7 @@ import {
   ExportResult,
   VideoIndexSettings,
   MovieMeta,
+  AssetIndexStatus,
   StoragePaths,
   CleanupReport,
 } from '../types';
@@ -272,6 +273,19 @@ export async function getStoragePaths(): Promise<StoragePaths> {
 
 export async function cleanupOrphans(): Promise<CleanupReport> {
   return invoke('cleanup_orphans');
+}
+
+// Per-asset indexing status + editable tags
+export async function getAssetIndexStatus(assetId: number): Promise<AssetIndexStatus> {
+  return invoke('get_asset_index_status', { assetId });
+}
+
+export async function getAssetTags(assetId: number): Promise<string[]> {
+  return invoke('get_asset_tags', { assetId });
+}
+
+export async function setAssetTags(assetId: number, tags: string[]): Promise<string[]> {
+  return invoke('set_asset_tags', { assetId, tags });
 }
 
 // Collections

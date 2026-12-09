@@ -129,6 +129,20 @@ export interface TaskRow {
   updated_at: number;
 }
 
+export interface AssetTaskState {
+  task_type: string;
+  status: string;
+  progress: number;
+  error_message: string | null;
+  updated_at: number;
+}
+
+export interface AssetIndexStatus {
+  asset_id: number;
+  ai_indexed: boolean;
+  tasks: AssetTaskState[];
+}
+
 export interface StoragePaths {
   data_dir: string;
   db_path: string;

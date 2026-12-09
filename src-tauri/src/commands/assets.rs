@@ -2,7 +2,9 @@
 
 use crate::db::database::Database;
 use crate::db::models::MediaAsset;
-use crate::db::repository::{FavoriteRepository, MediaAssetRepository, MediaSourceRepository};
+use crate::db::repository::{
+    FavoriteRepository, MediaAssetRepository, MediaSourceRepository, TagRepository, TaskRepository,
+};
 use crate::error::MediaMindError;
 use crate::AppState;
 use serde::Serialize;
@@ -290,4 +292,73 @@ pub async fn get_assets_by_ids(
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(assets)
+}
+
+/// Per-stage indexing status for a single asset, shown in the detail panel.
+#[derive(Debug, Serialize)]
+pub struct AssetTaskState {
+    pub task_type: String,
+    pub status: String,
+    pub progress: f64,
+    pub error_message: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AssetIndexStatus {
+    pub asset_id: i64,
+    pub ai_indexed: bool,
+    pub tasks: Vec<AssetTaskState>,
+}
+
+/// Latest task of each type for one asset (thumbnail / embedding /
+/// frame_extraction) plus whether AI indexing is complete.
+#[tauri::command]
+pub async fn get_asset_index_status(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+) -> Result<AssetIndexStatus, MediaMindError> {
+    let db = state.db.read().await;
+    let asset = MediaAssetRepository::new(&db)
+        .get(asset_id)?
+        .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
+    let tasks = TaskRepository::new(&db).latest_by_type_for_asset(asset_id)?;
+
+    Ok(AssetIndexStatus {
+        asset_id,
+        ai_indexed: asset.ai_indexed,
+        tasks: tasks
+            .into_iter()
+            .map(|t| AssetTaskState {
+                task_type: t.task_type,
+                status: t.status,
+                progress: t.progress,
+                error_message: t.error_message,
+                updated_at: t.updated_at,
+            })
+            .collect(),
+    })
+}
+
+/// Get the user-editable tags for an asset.
+#[tauri::command]
+pub async fn get_asset_tags(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+) -> Result<Vec<String>, MediaMindError> {
+    let db = state.db.read().await;
+    TagRepository::new(&db).get(asset_id)
+}
+
+/// Replace the tags for an asset and return the stored list.
+#[tauri::command]
+pub async fn set_asset_tags(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+    tags: Vec<String>,
+) -> Result<Vec<String>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = TagRepository::new(&db);
+    repo.set(asset_id, &tags)?;
+    repo.get(asset_id)
 }

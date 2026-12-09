@@ -1,8 +1,42 @@
 import React from 'react';
-import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock, RefreshCw } from 'lucide-react';
-import { MediaAsset, MediaSourceInfo, MovieMeta } from '../types';
-import { getAssetPath, fileUrl, thumbUrl, openPathWith, revealInFileManager, pickDirectory, exportAssets, getMovieMeta, queueSingleAsset } from '../api';
+import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock, RefreshCw, Plus } from 'lucide-react';
+import { MediaAsset, MediaSourceInfo, MovieMeta, AssetIndexStatus } from '../types';
+import {
+  getAssetPath,
+  fileUrl,
+  thumbUrl,
+  openPathWith,
+  revealInFileManager,
+  pickDirectory,
+  exportAssets,
+  getMovieMeta,
+  queueSingleAsset,
+  getAssetTags,
+  setAssetTags,
+  getAssetIndexStatus,
+} from '../api';
 import { useUIStore, useFavoritesStore, useSettingsStore } from '../stores';
+
+const STAGE_LABEL: Record<string, string> = {
+  thumbnail: 'Thumbnail',
+  embedding: 'AI embedding',
+  frame_extraction: 'Video frames',
+  metadata: 'Metadata',
+  scan: 'Scan',
+};
+
+function statusColor(status: string): string {
+  switch (status) {
+    case 'completed':
+      return 'text-green-400';
+    case 'running':
+      return 'text-primary-400';
+    case 'failed':
+      return 'text-red-400';
+    default:
+      return 'text-surface-400';
+  }
+}
 
 interface AssetDetailProps {
   asset: MediaAsset;
@@ -49,6 +83,10 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   const opener = isVideo ? videoOpener : imageOpener;
   const [movieMeta, setMovieMeta] = React.useState<MovieMeta | null>(null);
   const [reindexBusy, setReindexBusy] = React.useState(false);
+  const [tags, setTags] = React.useState<string[]>([]);
+  const [tagInput, setTagInput] = React.useState('');
+  const [tagsBusy, setTagsBusy] = React.useState(false);
+  const [indexStatus, setIndexStatus] = React.useState<AssetIndexStatus | null>(null);
 
   React.useEffect(() => {
     if (!isVideo || !asset.id) {
@@ -58,20 +96,85 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
     getMovieMeta(asset.id).then(setMovieMeta).catch(() => setMovieMeta(null));
   }, [asset.id, isVideo]);
 
+  const loadStatus = React.useCallback(() => {
+    if (!asset.id) return;
+    getAssetIndexStatus(asset.id)
+      .then(setIndexStatus)
+      .catch(() => {});
+  }, [asset.id]);
+
+  const loadTags = React.useCallback(() => {
+    if (!asset.id) return;
+    getAssetTags(asset.id)
+      .then(setTags)
+      .catch(() => {});
+  }, [asset.id]);
+
+  React.useEffect(() => {
+    loadStatus();
+    loadTags();
+  }, [loadStatus, loadTags]);
+
+  // While a stage is pending/running, poll so the panel reflects real progress
+  // instead of staying frozen on the state it had when the panel opened.
+  const hasActiveStage =
+    indexStatus?.tasks.some((t) => t.status === 'pending' || t.status === 'running') ?? false;
+  React.useEffect(() => {
+    if (!hasActiveStage) return;
+    const timer = setInterval(loadStatus, 2000);
+    return () => clearInterval(timer);
+  }, [hasActiveStage, loadStatus]);
+
   const handleReindex = async () => {
     if (!asset.id) return;
     setReindexBusy(true);
     try {
-      await queueSingleAsset(asset.id, true);
+      const queued = await queueSingleAsset(asset.id, true);
       setActionMsg(
-        isVideo
-          ? 'Video re-indexing queued. Frames, subtitles and metadata will be refreshed.'
-          : 'Re-indexing queued. Thumbnail and AI embedding will be regenerated.',
+        queued > 0
+          ? `Queued ${queued} task${queued === 1 ? '' : 's'}. Progress is shown under AI Tags.`
+          : 'Nothing to re-index for this file (it may already be queued).',
       );
+      await loadStatus();
     } catch (e) {
       setActionMsg(`Re-index failed: ${String(e)}`);
     } finally {
       setReindexBusy(false);
+    }
+  };
+
+  const addTag = async () => {
+    const t = tagInput.trim();
+    if (!asset.id) return;
+    if (!t || tags.includes(t)) {
+      setTagInput('');
+      return;
+    }
+    setTagsBusy(true);
+    try {
+      const next = await setAssetTags(asset.id, [...tags, t]);
+      setTags(next);
+      setTagInput('');
+    } catch (e) {
+      setActionMsg(`Saving tags failed: ${String(e)}`);
+    } finally {
+      setTagsBusy(false);
+    }
+  };
+
+  const removeTag = async (tag: string) => {
+    if (!asset.id) return;
+    setTagsBusy(true);
+    try {
+      const next = await setAssetTags(
+        asset.id,
+        tags.filter((x) => x !== tag),
+      );
+      setTags(next);
+    } catch (e) {
+      setActionMsg(`Saving tags failed: ${String(e)}`);
+    } finally {
+      setTagsBusy(false);
     }
   };
 
@@ -408,20 +511,101 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             </div>
           )}
 
-          {/* Metadata tags section (placeholder for future implementation) */}
-          <div className="bg-surface-800/30 rounded-lg p-3 border border-dashed border-surface-700">
-            <p className="text-xs text-surface-500 mb-1">AI Tags</p>
-            <div className="flex flex-wrap gap-2 mt-2">
-              {asset.ai_indexed ? (
-                <>
-                  <Tag color="primary">photo</Tag>
-                  <Tag color="success">indexed</Tag>
-                </>
-              ) : (
-                <p className="text-xs text-surface-600">
-                  Run AI indexing to generate automatic tags
-                </p>
+          {/* AI indexing status + editable tags */}
+          <div className="bg-surface-800/50 rounded-lg p-3">
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs text-surface-500">AI Indexing & Tags</p>
+              <button
+                onClick={handleReindex}
+                disabled={reindexBusy}
+                className="flex items-center gap-1 text-xs px-2 py-1 rounded-md bg-primary-600/20 text-primary-300 hover:bg-primary-600/30 disabled:opacity-50"
+                title="Queue thumbnail, embedding and (for video) frame extraction for this file"
+              >
+                <RefreshCw className={'w-3.5 h-3.5 ' + (reindexBusy ? 'animate-spin' : '')} />
+                {reindexBusy ? 'Queuing…' : isVideo ? 'Re-index video' : 'Start AI indexing'}
+              </button>
+            </div>
+
+            {/* Per-stage status so the user can see what this file is doing */}
+            {indexStatus && indexStatus.tasks.length > 0 && (
+              <div className="space-y-1 mb-2">
+                {indexStatus.tasks.map((t) => (
+                  <div
+                    key={t.task_type}
+                    className="flex items-center justify-between text-[11px]"
+                  >
+                    <span className="text-surface-400">
+                      {STAGE_LABEL[t.task_type] ?? t.task_type}
+                    </span>
+                    <span className={statusColor(t.status)}>
+                      {t.status}
+                      {t.status === 'running' && t.progress > 0
+                        ? ` · ${Math.round(t.progress)}%`
+                        : ''}
+                    </span>
+                  </div>
+                ))}
+                {indexStatus.tasks
+                  .filter((t) => t.status === 'failed' && t.error_message)
+                  .map((t) => (
+                    <p
+                      key={`${t.task_type}-err`}
+                      className="text-[11px] text-red-300/90 break-all"
+                    >
+                      {t.error_message}
+                    </p>
+                  ))}
+              </div>
+            )}
+            {!indexStatus || indexStatus.tasks.length === 0 ? (
+              <p className="text-[11px] text-surface-600 mb-2">
+                Not indexed yet. Click “Start AI indexing” to queue this file.
+              </p>
+            ) : null}
+
+            {/* Editable tags */}
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {tags.map((t) => (
+                <span
+                  key={t}
+                  className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-primary-500/20 text-primary-300 border border-primary-500/30"
+                >
+                  {t}
+                  <button
+                    onClick={() => removeTag(t)}
+                    disabled={tagsBusy}
+                    className="text-primary-400/70 hover:text-primary-200 disabled:opacity-40"
+                    title="Remove tag"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {tags.length === 0 && (
+                <span className="text-xs text-surface-600">No tags yet</span>
               )}
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                value={tagInput}
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addTag();
+                  }
+                }}
+                placeholder="Add a tag and press Enter"
+                className="flex-1 bg-surface-900 border border-surface-700 rounded-md px-2 py-1 text-xs text-surface-200 placeholder-surface-600 focus:outline-none focus:border-primary-500"
+              />
+              <button
+                onClick={addTag}
+                disabled={tagsBusy || !tagInput.trim()}
+                className="flex items-center gap-1 text-xs px-2 py-1 rounded-md bg-surface-700 text-surface-200 hover:bg-surface-600 disabled:opacity-40"
+              >
+                <Plus className="w-3 h-3" />
+                Add
+              </button>
             </div>
           </div>
         </div>
@@ -444,26 +628,6 @@ const DetailItem: React.FC<{
     <p className={'text-sm font-medium truncate ' + valueClass}>{value}</p>
   </div>
 );
-
-const Tag: React.FC<{
-  children: React.ReactNode;
-  color?: 'primary' | 'success' | 'warning';
-}> = ({ children, color = 'primary' }) => {
-  const colors = {
-    primary: 'bg-primary-500/20 text-primary-400 border-primary-500/30',
-    success: 'bg-green-500/20 text-green-400 border-green-500/30',
-    warning: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-  };
-  return (
-    <span
-      className={
-        'text-xs px-2 py-0.5 rounded-full border ' + colors[color]
-      }
-    >
-      {children}
-    </span>
-  );
-};
 
 function formatFileSize(bytes: number | null): string {
   if (!bytes) return 'Unknown';
