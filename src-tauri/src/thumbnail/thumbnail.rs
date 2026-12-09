@@ -236,8 +236,66 @@ impl ThumbnailGenerator {
 
         let timestamps =
             select_keyframe_timestamps(duration_ms.unwrap_or(0), max_frames, min_interval_ms);
+        if timestamps.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut keyframes = Vec::with_capacity(timestamps.len());
 
+        let scale = format!("scale={}:-1", frame_width.clamp(160, 1280));
+        let video_arg = video_path.to_string_lossy().to_string();
+
+        // Fast path: one ffmpeg decode pass with an fps filter. The previous
+        // implementation started one ffmpeg process per frame, which dominated
+        // indexing time on long videos (hundreds of process launches).
+        if let Some(duration) = duration_ms.filter(|d| *d > 0) {
+            let duration_secs = duration as f64 / 1000.0;
+            let fps = timestamps.len() as f64 / duration_secs;
+            if fps > 0.0 {
+                let pattern = self
+                    .config
+                    .output_dir
+                    .join(format!("{}_frame_%04d.jpg", asset_id));
+                let pattern_arg = pattern.to_string_lossy().to_string();
+                let filter = format!("fps={:.6},{}", fps, scale);
+                let output = crate::process::command("ffmpeg")
+                    .args([
+                        "-y",
+                        "-i",
+                        video_arg.as_str(),
+                        "-vf",
+                        filter.as_str(),
+                        "-start_number",
+                        "0",
+                        "-q:v",
+                        "2",
+                        pattern_arg.as_str(),
+                    ])
+                    .output();
+
+                if let Ok(out) = output {
+                    if out.status.success() {
+                        for (idx, ts_ms) in timestamps.iter().enumerate() {
+                            let frame_path = self
+                                .config
+                                .output_dir
+                                .join(format!("{}_frame_{:04}.jpg", asset_id, idx));
+                            if frame_path.exists() {
+                                keyframes.push(KeyframeInfo {
+                                    timestamp_ms: *ts_ms,
+                                    thumbnail_path: Some(frame_path),
+                                });
+                            }
+                        }
+                        if !keyframes.is_empty() {
+                            return Ok(keyframes);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback: seek per timestamp. Used for clips with unknown duration
+        // or when the single-pass decode fails.
         for (idx, ts_ms) in timestamps.iter().enumerate() {
             let frame_path = self
                 .config
@@ -245,14 +303,13 @@ impl ThumbnailGenerator {
                 .join(format!("{}_frame_{}.jpg", asset_id, idx));
 
             let timestamp_secs = (*ts_ms as f64) / 1000.0;
-            let scale = format!("scale={}:-1", frame_width.clamp(160, 1280));
             let result = crate::process::command("ffmpeg")
                 .args([
                     "-y",
                     "-ss",
                     &timestamp_secs.to_string(),
                     "-i",
-                    video_path.to_string_lossy().as_ref(),
+                    video_arg.as_str(),
                     "-vframes",
                     "1",
                     "-vf",

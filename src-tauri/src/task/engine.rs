@@ -105,13 +105,21 @@ impl TaskEngine {
         let state = self.state.clone();
         let event_tx = self.event_tx.clone();
 
-        // Main worker: thumbnails, embeddings and any future task type.
-        let db_main = db.clone();
-        let state_main = state.clone();
-        let events_main = event_tx.clone();
-        tokio::spawn(async move {
-            Self::worker_loop(db_main, state_main, events_main, None).await;
-        });
+        // Photos are independent, so several workers process the queue in
+        // parallel instead of strictly one file at a time. claim_next() runs in
+        // a transaction, so two workers can never claim the same row.
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 4);
+        for _ in 0..workers {
+            let db_main = db.clone();
+            let state_main = state.clone();
+            let events_main = event_tx.clone();
+            tokio::spawn(async move {
+                Self::worker_loop(db_main, state_main, events_main, None).await;
+            });
+        }
 
         // Dedicated video worker: a 2-hour movie must not block thumbnails or
         // photo embeddings behind it in the queue.
@@ -910,7 +918,7 @@ impl TaskEngine {
                 }
             }
             if settings.low_priority && position % 10 == 0 {
-                tokio::time::sleep(tokio::time::Duration::from_millis(80)).await;
+                tokio::time::sleep(tokio::time::Duration::from_millis(30)).await;
             }
         }
 
