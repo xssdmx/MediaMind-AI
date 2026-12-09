@@ -28,6 +28,7 @@ import {
   deleteCollection,
   getDuplicates,
   checkFfmpeg,
+  installFfmpeg,
   getModelInfo,
   importModelFile,
   importTokenizerFile,
@@ -1686,6 +1687,8 @@ const SettingsPage: React.FC = () => {
   const [modelBusy, setModelBusy] = useState('');
   const [modelMsg, setModelMsg] = useState('');
   const [ffmpegOk, setFfmpegOk] = useState<boolean | null>(null);
+  const [ffmpegBusy, setFfmpegBusy] = useState(false);
+  const [ffmpegMsg, setFfmpegMsg] = useState('');
   const [stats, setStats] = useState<any>(null);
   const imageOpener = useSettingsStore((s) => s.imageOpener);
   const videoOpener = useSettingsStore((s) => s.videoOpener);
@@ -1707,6 +1710,28 @@ const SettingsPage: React.FC = () => {
   const refreshStorage = async () => {
     try {
       setStorage(await getStoragePaths());
+    } catch {}
+  };
+
+  const handleInstallFfmpeg = async () => {
+    setFfmpegBusy(true);
+    setFfmpegMsg('Downloading a static FFmpeg build — this can take a few minutes…');
+    try {
+      const r = await installFfmpeg();
+      setFfmpegOk(true);
+      setFfmpegMsg(`Installed to ${r.ffmpeg}`);
+      refreshStorage();
+    } catch (e) {
+      setFfmpegMsg(`Install failed: ${String(e)}`);
+      checkFfmpeg().then(setFfmpegOk).catch(() => {});
+    } finally {
+      setFfmpegBusy(false);
+    }
+  };
+
+  const refreshFfmpeg = async () => {
+    try {
+      setFfmpegOk(await checkFfmpeg());
     } catch {}
   };
 
@@ -1925,11 +1950,69 @@ const SettingsPage: React.FC = () => {
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
           <h2 className="text-white font-semibold mb-4">System</h2>
           <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="bg-surface-900/50 rounded-lg p-3">
-              <p className="text-surface-500 text-xs mb-1">FFmpeg</p>
-              <p className={ffmpegOk ? 'text-green-400' : 'text-yellow-400'}>
-                {ffmpegOk === null ? 'Checking...' : ffmpegOk ? 'Available' : 'Not installed'}
-              </p>
+            <div className="bg-surface-900/50 rounded-lg p-3 col-span-2">
+              <div className="flex items-center justify-between">
+                <p className="text-surface-500 text-xs">FFmpeg</p>
+                <p
+                  className={
+                    'text-xs ' +
+                    (ffmpegOk ? 'text-green-400' : 'text-yellow-400')
+                  }
+                >
+                  {ffmpegOk === null
+                    ? 'Checking...'
+                    : ffmpegOk
+                      ? 'Available'
+                      : 'Not installed'}
+                </p>
+              </div>
+
+              {ffmpegOk === false && (
+                <div className="mt-2 space-y-2">
+                  <p className="text-[11px] text-surface-500">
+                    Required for video thumbnails, keyframe extraction and
+                    subtitle search. Install a managed build without leaving the
+                    app, or use your package manager.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      onClick={handleInstallFfmpeg}
+                      disabled={ffmpegBusy}
+                      className="text-xs px-2.5 py-1 rounded-md bg-primary-600 hover:bg-primary-500 text-white disabled:opacity-50"
+                    >
+                      {ffmpegBusy ? 'Installing…' : 'Install FFmpeg'}
+                    </button>
+                    <button
+                      onClick={refreshFfmpeg}
+                      disabled={ffmpegBusy}
+                      className="text-xs px-2.5 py-1 rounded-md bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50"
+                    >
+                      Re-check
+                    </button>
+                  </div>
+                  <details className="text-[11px] text-surface-500">
+                    <summary className="cursor-pointer">Install manually instead</summary>
+                    <p className="mt-1 font-mono text-surface-400">macOS: brew install ffmpeg</p>
+                    <p className="font-mono text-surface-400">
+                      Windows: winget install Gyan.FFmpeg
+                    </p>
+                    <p className="font-mono text-surface-400">
+                      Debian/Ubuntu: sudo apt install ffmpeg
+                    </p>
+                  </details>
+                </div>
+              )}
+
+              {ffmpegMsg && (
+                <p
+                  className={
+                    'text-[11px] mt-2 break-all ' +
+                    (ffmpegOk ? 'text-green-400/80' : 'text-surface-400')
+                  }
+                >
+                  {ffmpegMsg}
+                </p>
+              )}
             </div>
             <div className="bg-surface-900/50 rounded-lg p-3">
               <p className="text-surface-500 text-xs mb-1">MediaMind AI</p>

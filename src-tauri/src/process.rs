@@ -7,7 +7,16 @@
 use std::process::Command;
 
 /// Create a `Command` that does not open a console window on Windows.
+///
+/// `ffmpeg` / `ffprobe` resolve to the copy managed by [`crate::ffmpeg`] when
+/// the user installed one from Settings; otherwise the bare name is used and
+/// the OS looks it up on `PATH`.
 pub fn command(program: &str) -> Command {
+    let program = match program {
+        "ffmpeg" | "ffprobe" => crate::ffmpeg::resolve(program),
+        _ => program.to_string(),
+    };
+
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]

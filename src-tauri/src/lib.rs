@@ -15,6 +15,7 @@ pub mod ai;
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod ffmpeg;
 pub mod fs;
 pub mod metadata;
 pub mod process;
@@ -198,6 +199,7 @@ pub fn run() {
             commands::system::get_stats,
             commands::system::get_app_data_dir,
             commands::system::check_ffmpeg,
+            commands::system::install_ffmpeg,
             commands::system::check_ffprobe,
             commands::system::get_model_info,
             commands::system::import_model_file,

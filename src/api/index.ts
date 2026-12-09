@@ -338,6 +338,13 @@ export async function checkFfmpeg(): Promise<boolean> {
   return invoke('check_ffmpeg');
 }
 
+export async function installFfmpeg(): Promise<{
+  ffmpeg: string;
+  ffprobe: string | null;
+}> {
+  return invoke('install_ffmpeg');
+}
+
 export async function checkFfprobe(): Promise<boolean> {
   return invoke('check_ffprobe');
 }

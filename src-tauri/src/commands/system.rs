@@ -199,6 +199,13 @@ pub async fn check_ffprobe() -> Result<bool, MediaMindError> {
         .unwrap_or(false))
 }
 
+/// Download and install a static FFmpeg build into the app data directory, so
+/// video features work without the user opening a terminal.
+#[tauri::command]
+pub async fn install_ffmpeg() -> Result<crate::ffmpeg::FfmpegInstallResult, MediaMindError> {
+    crate::ffmpeg::install().await
+}
+
 /// Get available AI models info
 #[tauri::command]
 pub async fn get_model_info() -> Result<ModelInfo, MediaMindError> {
