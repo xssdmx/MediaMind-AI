@@ -362,8 +362,10 @@ impl MediaScanner {
 
         for asset in &existing {
             if !discovered_paths.contains(&asset.relative_path) && asset.status == "active" {
-                repo.set_status(asset.id, "offline")?;
-                offline_ids.push(asset.id);
+                if let Some(asset_id) = asset.id {
+                    repo.set_status(asset_id, "offline")?;
+                    offline_ids.push(asset_id);
+                }
             }
         }
 
