@@ -3,7 +3,8 @@
 use crate::db::database::Database;
 use crate::db::models::MediaAsset;
 use crate::db::repository::{
-    FavoriteRepository, MediaAssetRepository, MediaSourceRepository, TagRepository, TaskRepository,
+    EmbeddingRepository, FavoriteRepository, FrameRepository, MediaAssetRepository,
+    MediaSourceRepository, TagRepository, TaskRepository, TranscriptRepository,
 };
 use crate::error::MediaMindError;
 use crate::AppState;
@@ -308,6 +309,15 @@ pub struct AssetTaskState {
 pub struct AssetIndexStatus {
     pub asset_id: i64,
     pub ai_indexed: bool,
+    /// Number of vectors stored for the asset (photos: 1, videos: one per
+    /// accepted keyframe).
+    pub embedding_count: i64,
+    /// Vector dimension, 0 when nothing was embedded.
+    pub embedding_dim: i64,
+    /// Keyframes kept for this asset.
+    pub frame_count: i64,
+    /// Subtitle cues stored for this asset.
+    pub transcript_count: i64,
     pub tasks: Vec<AssetTaskState>,
 }
 
@@ -324,9 +334,28 @@ pub async fn get_asset_index_status(
         .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
     let tasks = TaskRepository::new(&db).latest_by_type_for_asset(asset_id)?;
 
+    // Concrete artifacts the user can inspect, instead of only a boolean.
+    let embeddings = EmbeddingRepository::new(&db)
+        .get_by_asset(asset_id)
+        .unwrap_or_default();
+    let frames = FrameRepository::new(&db)
+        .get_by_asset(asset_id)
+        .unwrap_or_default();
+    let transcripts = TranscriptRepository::new(&db)
+        .get_by_asset(asset_id)
+        .unwrap_or_default();
+    let embedding_dim = embeddings
+        .first()
+        .map(|e| e.vector.len() as i64)
+        .unwrap_or(0);
+
     Ok(AssetIndexStatus {
         asset_id,
         ai_indexed: asset.ai_indexed,
+        embedding_count: embeddings.len() as i64,
+        embedding_dim,
+        frame_count: frames.len() as i64,
+        transcript_count: transcripts.len() as i64,
         tasks: tasks
             .into_iter()
             .map(|t| AssetTaskState {

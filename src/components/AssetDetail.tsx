@@ -587,6 +587,29 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
               ) : null
             )}
 
+            {/* What the analysis actually produced, not just a status line */}
+            {indexStatus && (
+              <div className="grid grid-cols-3 gap-2 mb-2 text-[11px]">
+                <div className="bg-surface-900/60 rounded p-2">
+                  <p className="text-surface-500">Image vectors</p>
+                  <p className="text-surface-200">
+                    {indexStatus.embedding_count}
+                    {indexStatus.embedding_dim > 0
+                      ? ` × ${indexStatus.embedding_dim}-d`
+                      : ''}
+                  </p>
+                </div>
+                <div className="bg-surface-900/60 rounded p-2">
+                  <p className="text-surface-500">Keyframes</p>
+                  <p className="text-surface-200">{indexStatus.frame_count}</p>
+                </div>
+                <div className="bg-surface-900/60 rounded p-2">
+                  <p className="text-surface-500">Subtitle cues</p>
+                  <p className="text-surface-200">{indexStatus.transcript_count}</p>
+                </div>
+              </div>
+            )}
+
             {/* Editable tags */}
             <div className="flex flex-wrap gap-1.5 mb-2">
               {tags.map((t) => (

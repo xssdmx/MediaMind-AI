@@ -140,6 +140,10 @@ export interface AssetTaskState {
 export interface AssetIndexStatus {
   asset_id: number;
   ai_indexed: boolean;
+  embedding_count: number;
+  embedding_dim: number;
+  frame_count: number;
+  transcript_count: number;
   tasks: AssetTaskState[];
 }
 
