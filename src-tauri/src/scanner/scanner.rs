@@ -359,17 +359,11 @@ impl MediaScanner {
 
         let existing = repo.list(Some(source_id), None, i64::MAX, 0)?;
         let mut offline_ids: Vec<i64> = Vec::new();
-        {
-            let conn = self.db.conn().lock();
 
-            for asset in &existing {
-                if !discovered_paths.contains(&asset.relative_path) && asset.status == "active" {
-                    conn.execute(
-                        "UPDATE media_asset SET status = 'offline' WHERE id = ?1",
-                        rusqlite::params![asset.id],
-                    )?;
-                    offline_ids.push(asset.id);
-                }
+        for asset in &existing {
+            if !discovered_paths.contains(&asset.relative_path) && asset.status == "active" {
+                repo.set_status(asset.id, "offline")?;
+                offline_ids.push(asset.id);
             }
         }
 
