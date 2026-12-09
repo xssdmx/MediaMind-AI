@@ -30,6 +30,7 @@ import {
   getModelInfo,
   search,
   fileUrl,
+  thumbUrl,
   openInShell,
   removeSource,
   scanSource,
@@ -418,6 +419,7 @@ const TimelinePage: React.FC = () => {
 const TimelineThumb: React.FC<{ assetId: number; onClick: () => void }> = ({ assetId, onClick }) => {
   const [asset, setAsset] = useState<MediaAsset | null>(null);
   const [originalPath, setOriginalPath] = useState('');
+  const [fallback, setFallback] = useState(false);
   useEffect(() => {
     getAsset(assetId).then(setAsset).catch(() => {});
   }, [assetId]);
@@ -431,12 +433,27 @@ const TimelineThumb: React.FC<{ assetId: number; onClick: () => void }> = ({ ass
     return <div className="aspect-square rounded-lg shimmer" />;
   }
 
-  const previewPath = asset.thumbnail_path || originalPath;
+  // Small tier for the dense timeline; fall back to the stored medium tier.
+  const previewUrl = fallback
+    ? asset.thumbnail_path
+      ? fileUrl(asset.thumbnail_path)
+      : originalPath
+        ? fileUrl(originalPath)
+        : ''
+    : thumbUrl(asset, 'small') ||
+      (originalPath ? fileUrl(originalPath) : '');
 
   return (
     <div onClick={onClick} className="aspect-square rounded-lg overflow-hidden bg-surface-800 cursor-pointer hover:ring-2 hover:ring-primary-500 transition-all">
-      {previewPath ? (
-        <img src={fileUrl(previewPath)} alt="" className="w-full h-full object-cover" />
+      {previewUrl ? (
+        <img
+          src={previewUrl}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="w-full h-full object-cover"
+          onError={() => setFallback(true)}
+        />
       ) : null}
     </div>
   );

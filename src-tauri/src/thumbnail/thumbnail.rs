@@ -4,20 +4,25 @@ use crate::error::MediaMindError;
 use image::{GenericImageView, ImageFormat};
 use std::path::{Path, PathBuf};
 
+/// Pixel sizes for the three thumbnail tiers.
+pub const THUMB_SMALL: u32 = 160;
+pub const THUMB_MEDIUM: u32 = 480;
+pub const THUMB_LARGE: u32 = 1280;
+
 /// Thumbnail size presets
 #[derive(Debug, Clone, Copy)]
 pub enum ThumbnailSize {
-    Small,  // 160px
-    Medium, // 320px
-    Large,  // 640px
+    Small,
+    Medium,
+    Large,
 }
 
 impl ThumbnailSize {
     pub fn pixels(&self) -> u32 {
         match self {
-            ThumbnailSize::Small => 160,
-            ThumbnailSize::Medium => 320,
-            ThumbnailSize::Large => 640,
+            ThumbnailSize::Small => THUMB_SMALL,
+            ThumbnailSize::Medium => THUMB_MEDIUM,
+            ThumbnailSize::Large => THUMB_LARGE,
         }
     }
 }
@@ -34,10 +39,18 @@ pub struct ThumbnailConfig {
 impl Default for ThumbnailConfig {
     fn default() -> Self {
         Self {
-            sizes: vec![ThumbnailSize::Medium],
+            // Three tiers: grid, detail card, large preview.
+            sizes: vec![
+                ThumbnailSize::Small,
+                ThumbnailSize::Medium,
+                ThumbnailSize::Large,
+            ],
             output_dir: default_thumbnail_dir(),
             jpeg_quality: 85,
-            use_webp: true,
+            // JPEG encoding is always available in the `image` crate, whereas
+            // WebP encoding is not guaranteed by every build. Use JPEG so the
+            // cache is reliably populated on all platforms.
+            use_webp: false,
         }
     }
 }
@@ -76,11 +89,12 @@ impl ThumbnailGenerator {
         let img = image::open(source_path)
             .map_err(|e| MediaMindError::Image(format!("Failed to open image: {}", e)))?;
 
-        let (width, height) = img.dimensions();
+        // Apply EXIF orientation first, then measure — otherwise rotated
+        // portrait photos are resized using swapped dimensions and get
+        // stretched.
         let orientation = get_exif_orientation(source_path);
-
-        // Apply EXIF orientation
         let img = apply_orientation(img, orientation);
+        let (width, height) = img.dimensions();
 
         let mut results = Vec::new();
 
@@ -108,20 +122,7 @@ impl ThumbnailGenerator {
                         MediaMindError::Thumbnail(format!("Failed to save webp: {}", e))
                     })?;
             } else {
-                use image::codecs::jpeg::JpegEncoder;
-                let file = std::fs::File::create(&output_path)?;
-                let mut encoder = JpegEncoder::new_with_quality(file, self.config.jpeg_quality);
-                let rgb = thumb.to_rgb8();
-                encoder
-                    .encode(
-                        rgb.as_raw(),
-                        rgb.width(),
-                        rgb.height(),
-                        image::ExtendedColorType::Rgb8,
-                    )
-                    .map_err(|e| {
-                        MediaMindError::Thumbnail(format!("Failed to encode jpeg: {}", e))
-                    })?;
+                save_jpeg(&thumb, &output_path, self.config.jpeg_quality)?;
             }
 
             results.push((*size, output_path));
@@ -130,19 +131,27 @@ impl ThumbnailGenerator {
         Ok(results)
     }
 
-    /// Generate a single thumbnail path (convenience method)
-    pub fn generate_thumbnail_path(&self, asset_id: i64) -> PathBuf {
-        if self.config.use_webp {
-            self.config
-                .output_dir
-                .join(format!("{}_320.webp", asset_id))
-        } else {
-            self.config.output_dir.join(format!("{}_320.jpg", asset_id))
-        }
+    /// Path of the cached thumbnail for a given tier.
+    pub fn thumbnail_path_for(&self, asset_id: i64, pixels: u32) -> PathBuf {
+        let ext = if self.config.use_webp { "webp" } else { "jpg" };
+        self.config
+            .output_dir
+            .join(format!("{}_{}.{}", asset_id, pixels, ext))
     }
 
-    /// Generate thumbnails for video key frames using ffmpeg
-    pub fn generate_video_thumbnail(
+    /// Canonical (medium tier) thumbnail path. This is what gets stored in
+    /// `media_asset.thumbnail_path`; the small/large tiers share the same
+    /// `{id}_{px}.{ext}` naming and can be derived from it.
+    pub fn generate_thumbnail_path(&self, asset_id: i64) -> PathBuf {
+        self.thumbnail_path_for(asset_id, THUMB_MEDIUM)
+    }
+
+    /// Generate a video poster at all three tiers.
+    ///
+    /// A single frame is extracted with ffmpeg at the large tier, then
+    /// downscaled to medium/small with the `image` crate so we only invoke
+    /// ffmpeg once per video. Returns the medium-tier path (stored in the DB).
+    pub fn generate_video_thumbnails(
         &self,
         video_path: &Path,
         asset_id: i64,
@@ -150,7 +159,10 @@ impl ThumbnailGenerator {
     ) -> Result<PathBuf, MediaMindError> {
         std::fs::create_dir_all(&self.config.output_dir)?;
 
-        let output_path = self.generate_thumbnail_path(asset_id);
+        let large_path = self
+            .config
+            .output_dir
+            .join(format!("{}_1280.jpg", asset_id));
         let timestamp = timestamp_secs.unwrap_or(0.0);
 
         let result = std::process::Command::new("ffmpeg")
@@ -163,24 +175,44 @@ impl ThumbnailGenerator {
                 "-vframes",
                 "1",
                 "-vf",
-                "scale=320:-1",
+                "scale=1280:-2",
                 "-q:v",
                 "2",
-                output_path.to_string_lossy().as_ref(),
+                large_path.to_string_lossy().as_ref(),
             ])
             .output();
 
         match result {
-            Ok(output) if output.status.success() => Ok(output_path),
-            Ok(output) => Err(MediaMindError::Thumbnail(format!(
-                "ffmpeg failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ))),
-            Err(e) => Err(MediaMindError::Thumbnail(format!(
-                "Failed to run ffmpeg: {} (is ffmpeg installed?)",
-                e
-            ))),
+            Ok(output) if output.status.success() && large_path.exists() => {}
+            Ok(output) => {
+                return Err(MediaMindError::Thumbnail(format!(
+                    "ffmpeg failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                )))
+            }
+            Err(e) => {
+                return Err(MediaMindError::Thumbnail(format!(
+                    "Failed to run ffmpeg: {} (is ffmpeg installed?)",
+                    e
+                )))
+            }
         }
+
+        // Downscale the extracted poster into the smaller tiers.
+        let img = image::open(&large_path)
+            .map_err(|e| MediaMindError::Image(format!("Failed to open poster: {}", e)))?;
+        let (w, h) = img.dimensions();
+        for px in [THUMB_MEDIUM, THUMB_SMALL] {
+            let dims = calculate_thumbnail_dims(w, h, px);
+            let resized = img.resize(dims.0, dims.1, image::imageops::FilterType::Lanczos3);
+            let path = self
+                .config
+                .output_dir
+                .join(format!("{}_{}.jpg", asset_id, px));
+            save_jpeg(&resized, &path, self.config.jpeg_quality)?;
+        }
+
+        Ok(self.config.output_dir.join(format!("{}_480.jpg", asset_id)))
     }
 
     /// Extract key frames from a video for semantic indexing.
@@ -260,6 +292,23 @@ impl ThumbnailGenerator {
 pub struct KeyframeInfo {
     pub timestamp_ms: i64,
     pub thumbnail_path: Option<PathBuf>,
+}
+
+/// Encode a `DynamicImage` to a JPEG file at the given quality.
+fn save_jpeg(img: &image::DynamicImage, path: &Path, quality: u8) -> Result<(), MediaMindError> {
+    use image::codecs::jpeg::JpegEncoder;
+    let file = std::fs::File::create(path)?;
+    let mut encoder = JpegEncoder::new_with_quality(file, quality);
+    let rgb = img.to_rgb8();
+    encoder
+        .encode(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|e| MediaMindError::Thumbnail(format!("Failed to encode jpeg: {}", e)))?;
+    Ok(())
 }
 
 /// Calculate thumbnail dimensions maintaining aspect ratio
@@ -412,5 +461,33 @@ mod tests {
         assert_eq!(dedup_consecutive_by_hash(&frames, &hashes, 3), vec![0]);
         // threshold 2 keeps both (distance 3 > 2)
         assert_eq!(dedup_consecutive_by_hash(&frames, &hashes, 2), vec![0, 1]);
+    }
+
+    #[test]
+    fn thumbnail_tier_naming_is_stable() {
+        // The frontend derives other tiers from the stored (medium) path using
+        // the `{id}_{px}.{ext}` convention, so this naming must not drift.
+        let gen = ThumbnailGenerator::new(ThumbnailConfig {
+            sizes: vec![ThumbnailSize::Small, ThumbnailSize::Medium],
+            output_dir: PathBuf::from("/tmp/thumbs"),
+            jpeg_quality: 85,
+            use_webp: false,
+        });
+        assert_eq!(
+            gen.generate_thumbnail_path(42)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "42_480.jpg"
+        );
+        assert_eq!(
+            gen.thumbnail_path_for(42, THUMB_SMALL)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "42_160.jpg"
+        );
     }
 }

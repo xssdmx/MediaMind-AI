@@ -30,6 +30,34 @@ export function fileUrl(path: string | null | undefined): string {
   return convertFileSrc(path);
 }
 
+export type ThumbTier = 'small' | 'medium' | 'large';
+
+const TIER_PX: Record<ThumbTier, number> = {
+  small: 160,
+  medium: 480,
+  large: 1280,
+};
+
+/**
+ * Derive a thumbnail URL for a given tier from the asset's stored (medium)
+ * thumbnail path. Thumbnails are cached as `{assetId}_{px}.{ext}` in a shared
+ * directory, so the other tiers are the same path with the pixel suffix swapped
+ * — no extra IPC round-trip per card.
+ *
+ * Falls back to the stored path if it does not match the naming scheme (e.g.
+ * a legacy single-tier cache).
+ */
+export function thumbUrl(
+  asset: MediaAsset | null | undefined,
+  tier: ThumbTier,
+): string {
+  if (!asset?.thumbnail_path) return '';
+  const m = /^(.*)_(160|320|480|640|1280)\.(webp|jpe?g)$/i.exec(asset.thumbnail_path);
+  if (!m) return fileUrl(asset.thumbnail_path);
+  const px = TIER_PX[tier];
+  return fileUrl(`${m[1]}_${px}.${m[3]}`);
+}
+
 // Source Management
 export async function addSource(path: string, displayName?: string) {
   return invoke<{ success: boolean; source_id: string | null; message: string }>(

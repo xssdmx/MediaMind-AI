@@ -1,7 +1,7 @@
 import React from 'react';
 import { Play, Heart, ExternalLink, Clock } from 'lucide-react';
 import { MediaAsset } from '../types';
-import { fileUrl, getAssetPath } from '../api';
+import { fileUrl, getAssetPath, thumbUrl } from '../api';
 import { useFavoritesStore } from '../stores';
 import clsx from 'clsx';
 
@@ -18,15 +18,26 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }
 
   const isVideo = asset.media_type === 'video';
 
-  // Scans do not generate thumbnails yet. Fall back to the original image so
-  // photos are still visible instead of rendering an empty placeholder.
+  // Fall back to the original image only when no thumbnail is cached yet.
   React.useEffect(() => {
     if (!asset.thumbnail_path && !isVideo && asset.id) {
       getAssetPath(asset.id).then(setOriginalPath).catch(() => {});
     }
   }, [asset.id, asset.thumbnail_path, isVideo]);
 
-  const previewPath = asset.thumbnail_path || originalPath;
+  // Prefer the small tier for the grid; if it is missing (e.g. a legacy cache
+  // that was not regenerated yet) fall through to medium, then the original.
+  const previewSources = [
+    thumbUrl(asset, 'small'),
+    asset.thumbnail_path ? fileUrl(asset.thumbnail_path) : '',
+    originalPath ? fileUrl(originalPath) : '',
+  ].filter((s, i, arr) => s && arr.indexOf(s) === i);
+  const [sourceIdx, setSourceIdx] = React.useState(0);
+  React.useEffect(() => {
+    setSourceIdx(0);
+  }, [asset.id, asset.thumbnail_path]);
+  const previewPath = previewSources[sourceIdx] ?? '';
+
   const aspectRatio = asset.width && asset.height ? asset.width / asset.height : 16 / 9;
 
   // Generate gradient placeholder color based on asset ID/hash
@@ -41,13 +52,12 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }
       {/* Thumbnail or placeholder */}
       {previewPath ? (
         <img
-          src={fileUrl(previewPath)}
+          src={previewPath}
           alt={asset.filename}
           className="w-full h-full object-cover"
           loading="lazy"
-          onError={(e) => {
-            (e.target as HTMLImageElement).style.display = 'none';
-          }}
+          decoding="async"
+          onError={() => setSourceIdx((i) => i + 1)}
         />
       ) : (
         <div

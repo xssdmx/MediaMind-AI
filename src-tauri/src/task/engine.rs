@@ -163,11 +163,14 @@ impl TaskEngine {
         for asset in &unindexed {
             let Some(asset_id) = asset.id else { continue };
 
-            // Queue thumbnail task only when no thumbnail is cached yet. An
-            // asset can remain ai_indexed=0 (e.g. no model installed) while
-            // already having a valid thumbnail, so checking ai_indexed alone
-            // would regenerate thumbnails on every indexing run.
-            if asset.thumbnail_path.is_none() && !task_repo.active_exists(asset_id, "thumbnail")? {
+            // Queue thumbnail task when there is no cached thumbnail, or when
+            // the cached path is from an older single-tier scheme (not `_480.`).
+            // This upgrades existing libraries to the three-tier layout once.
+            let needs_thumb = match &asset.thumbnail_path {
+                None => true,
+                Some(p) => !p.contains("_480."),
+            };
+            if needs_thumb && !task_repo.active_exists(asset_id, "thumbnail")? {
                 let _ = task_repo.create("thumbnail", Some(asset_id), Some(&asset.source_id));
             }
 
@@ -329,33 +332,32 @@ impl TaskEngine {
         let thumb_config = crate::thumbnail::thumbnail::ThumbnailConfig::default();
         let generator = crate::thumbnail::thumbnail::ThumbnailGenerator::new(thumb_config);
 
-        let thumb_path = generator.generate_thumbnail_path(asset_id);
-
-        let generated = if asset.media_type == "photo" {
-            generator
+        let medium_path = if asset.media_type == "photo" {
+            let ok = generator
                 .generate_image_thumbnails(path, asset_id)
                 .map(|v| !v.is_empty())
-                .unwrap_or(false)
+                .unwrap_or(false);
+            ok.then(|| generator.generate_thumbnail_path(asset_id))
         } else if asset.media_type == "video" {
             generator
-                .generate_video_thumbnail(path, asset_id, None)
-                .is_ok()
+                .generate_video_thumbnails(path, asset_id, None)
+                .ok()
         } else {
-            false
+            None
         };
 
         // Only persist the path when the file actually exists. Writing a path
         // to a missing file would make the grid render the original full-size
         // image again, defeating the thumbnail cache.
-        if generated && thumb_path.exists() {
-            let thumb_path_str = thumb_path.to_string_lossy().to_string();
-            asset_repo.set_thumbnail(asset_id, &thumb_path_str)?;
-            Ok(())
-        } else {
-            Err(MediaMindError::Thumbnail(format!(
+        match medium_path {
+            Some(p) if p.exists() => {
+                asset_repo.set_thumbnail(asset_id, &p.to_string_lossy())?;
+                Ok(())
+            }
+            _ => Err(MediaMindError::Thumbnail(format!(
                 "Thumbnail generation produced no file for asset {}",
                 asset_id
-            )))
+            ))),
         }
     }
 

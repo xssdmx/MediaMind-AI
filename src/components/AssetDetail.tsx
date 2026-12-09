@@ -1,7 +1,7 @@
 import React from 'react';
 import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock } from 'lucide-react';
 import { MediaAsset, MediaSourceInfo } from '../types';
-import { openInShell, getAssetPath, fileUrl } from '../api';
+import { openInShell, getAssetPath, fileUrl, thumbUrl } from '../api';
 import { useUIStore, useFavoritesStore } from '../stores';
 
 interface AssetDetailProps {
@@ -73,8 +73,18 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   };
 
   const isVideo = asset.media_type === 'video';
-  // Use a thumbnail when available, otherwise preview the original file.
-  const previewPath = isVideo ? filePath : asset.thumbnail_path || filePath;
+  // Photos use the large tier with graceful fallback; videos stream the file.
+  const imageSources = [
+    thumbUrl(asset, 'large'),
+    thumbUrl(asset, 'medium'),
+    filePath ? fileUrl(filePath) : '',
+  ].filter((s, i, arr) => s && arr.indexOf(s) === i);
+  const [imgIdx, setImgIdx] = React.useState(0);
+  React.useEffect(() => {
+    setImgIdx(0);
+  }, [asset.id, filePath]);
+  const imagePreview = imageSources[imgIdx] ?? '';
+  const previewPath = isVideo ? (filePath ? fileUrl(filePath) : '') : imagePreview;
 
   return (
     <div className="fixed inset-0 z-50 flex">
@@ -131,7 +141,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
               <div className="relative w-full h-full flex items-center justify-center">
                 <video
                   ref={videoRef}
-                  src={fileUrl(previewPath)}
+                  src={previewPath}
                   controls
                   onLoadedMetadata={seekToStart}
                   className="max-w-full max-h-full object-contain"
@@ -144,9 +154,10 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
               </div>
             ) : (
               <img
-                src={fileUrl(previewPath)}
+                src={previewPath}
                 alt={asset.filename}
                 className="max-w-full max-h-full object-contain"
+                onError={() => setImgIdx((i) => i + 1)}
               />
             )
           ) : (
