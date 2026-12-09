@@ -44,6 +44,20 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
 
   const debouncedSearch = useDebouncedCallback(performSearch, 300);
 
+  // Re-run the current query when the sidebar folder changes, otherwise the
+  // previous folder's results stay on screen.
+  const selectedSourceId = useSourcesStore((s) => s.selectedSourceId);
+  const prevSourceId = React.useRef(selectedSourceId);
+  React.useEffect(() => {
+    if (prevSourceId.current === selectedSourceId) return;
+    prevSourceId.current = selectedSourceId;
+    if (query.trim()) {
+      performSearch(query);
+    } else {
+      setResults([]);
+    }
+  }, [selectedSourceId, query, performSearch, setResults]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     performSearch(query);
