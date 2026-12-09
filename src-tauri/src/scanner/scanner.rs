@@ -4,7 +4,7 @@
 
 use crate::db::database::Database;
 use crate::db::models::{MediaAsset, MediaType, ScanProgress};
-use crate::db::repository::MediaAssetRepository;
+use crate::db::repository::{MediaAssetRepository, TaskRepository};
 use crate::error::MediaMindError;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -358,14 +358,34 @@ impl MediaScanner {
             discovered.iter().map(|(p, _, _, _, _)| p).collect();
 
         let existing = repo.list(Some(source_id), None, i64::MAX, 0)?;
-        let mut conn = self.db.conn().lock();
+        let mut offline_ids: Vec<i64> = Vec::new();
+        {
+            let conn = self.db.conn().lock();
 
-        for asset in &existing {
-            if !discovered_paths.contains(&asset.relative_path) && asset.status == "active" {
-                conn.execute(
-                    "UPDATE media_asset SET status = 'offline' WHERE id = ?1",
-                    rusqlite::params![asset.id],
-                )?;
+            for asset in &existing {
+                if !discovered_paths.contains(&asset.relative_path) && asset.status == "active" {
+                    conn.execute(
+                        "UPDATE media_asset SET status = 'offline' WHERE id = ?1",
+                        rusqlite::params![asset.id],
+                    )?;
+                    offline_ids.push(asset.id);
+                }
+            }
+        }
+
+        // Queued/failed tasks for these assets would keep failing on files that
+        // no longer exist, leaving the task panel stuck on a deleted folder.
+        if !offline_ids.is_empty() {
+            match TaskRepository::new(&self.db).delete_open_for_assets(&offline_ids) {
+                Ok(removed) => {
+                    tracing::info!(
+                        "Removed {} stale task(s) for {} offline asset(s) in source {}",
+                        removed,
+                        offline_ids.len(),
+                        source_id
+                    );
+                }
+                Err(e) => tracing::warn!("Failed to clean tasks for offline assets: {}", e),
             }
         }
 

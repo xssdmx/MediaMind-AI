@@ -1207,6 +1207,38 @@ impl<'a> TaskRepository<'a> {
     /// Delete all pending tasks (used by "cancel"). Completed work and the
     /// resulting assets/indexes are left untouched, so cancelling a queue never
     /// destroys data that was already indexed.
+    /// Delete one task row. Used when its asset/source disappeared, so
+    /// retrying it forever would only add noise to the failure list.
+    pub fn delete(&self, id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM media_task WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Remove queued and failed tasks for assets that are no longer on disk.
+    /// Called after a scan marks files offline so deleted folders do not keep
+    /// showing "failed" rows in the task panel.
+    pub fn delete_open_for_assets(&self, asset_ids: &[i64]) -> Result<usize, MediaMindError> {
+        if asset_ids.is_empty() {
+            return Ok(0);
+        }
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "DELETE FROM media_task
+                  WHERE asset_id = ?1 AND status IN ('pending', 'running', 'failed')",
+            )?;
+            let mut total = 0usize;
+            for id in asset_ids {
+                total += stmt.execute(rusqlite::params![id])?;
+            }
+            Ok(total)
+        })
+    }
+
     pub fn delete_pending(&self) -> Result<i64, MediaMindError> {
         self.db.with_conn(|conn| {
             let affected = conn.execute("DELETE FROM media_task WHERE status = 'pending'", [])?;
@@ -1279,7 +1311,14 @@ impl<'a> TaskRepository<'a> {
     /// Center to show the error message on failed rows.
     pub fn list_recent(&self, limit: i64) -> Result<Vec<MediaTask>, MediaMindError> {
         self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare("SELECT * FROM media_task ORDER BY id DESC LIMIT ?1")?;
+            // Hide rows whose asset is gone: a removed folder must not keep
+            // occupying the task list with permanent failures.
+            let mut stmt = conn.prepare(
+                "SELECT * FROM media_task t
+                  WHERE t.asset_id IS NULL
+                     OR EXISTS (SELECT 1 FROM media_asset a WHERE a.id = t.asset_id)
+                  ORDER BY t.id DESC LIMIT ?1",
+            )?;
             let tasks = stmt
                 .query_map(rusqlite::params![limit], |row| Self::read_task(row))?
                 .collect::<Result<Vec<_>, _>>()?;

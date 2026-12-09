@@ -409,6 +409,26 @@ impl TaskEngine {
         let task_repo = TaskRepository::new(db);
         let task_id = task.id.unwrap_or(0);
 
+        // The file (or its whole source folder) may have been deleted after the
+        // task was queued. Retrying can never succeed, so drop the task instead
+        // of leaving a permanent "failed" row for a folder the user removed.
+        if let Some(asset_id) = task.asset_id {
+            let asset_repo = crate::db::repository::MediaAssetRepository::new(db);
+            match asset_repo.get(asset_id) {
+                Ok(None) => {
+                    let _ = task_repo.delete(task_id);
+                    tracing::info!("Dropped task {} for deleted asset {}", task_id, asset_id);
+                    return Ok(());
+                }
+                Ok(Some(asset)) if asset.status == "offline" => {
+                    let _ = task_repo.delete(task_id);
+                    tracing::info!("Dropped task {} for offline asset {}", task_id, asset_id);
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+
         // Mark task as running
         task_repo.update_status(task_id, "running", None)?;
 

@@ -1,7 +1,7 @@
 //! Task management commands
 
 use crate::db::models::{IndexProgress, MediaTask};
-use crate::db::repository::TaskRepository;
+use crate::db::repository::{MediaAssetRepository, TaskRepository};
 use crate::error::MediaMindError;
 use crate::AppState;
 use serde::Serialize;
@@ -52,6 +52,21 @@ pub async fn queue_single_asset(
     asset_id: i64,
     force: Option<bool>,
 ) -> Result<i64, MediaMindError> {
+    // Refuse to queue work for a file whose folder was deleted or moved;
+    // otherwise the user just gets another failure row.
+    {
+        let db = state.db.read().await;
+        let asset = MediaAssetRepository::new(&db)
+            .get(asset_id)?
+            .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
+        if asset.status == "offline" {
+            return Err(MediaMindError::Task(
+                "This file is offline (its folder was moved or deleted). Rescan the source first."
+                    .to_string(),
+            ));
+        }
+    }
+
     let ids = [asset_id];
     let queued = state.task_engine.queue_indexing_with(
         None,
