@@ -195,6 +195,7 @@ export async function search(params: SearchQuery): Promise<SearchResponse> {
     startDate: params.start_date ?? null,
     endDate: params.end_date ?? null,
     limit: params.limit ?? 50,
+    minScore: params.min_score ?? null,
   });
 }
 

@@ -1,18 +1,19 @@
 import React from 'react';
 import { Search, X, Loader2, Sparkles } from 'lucide-react';
-import { useSearchStore } from '../stores';
+import { useSearchStore, useSourcesStore } from '../stores';
 import { search } from '../api';
 import { useDebouncedCallback } from '../hooks/useDebounce';
 
 const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inline' }) => {
-  const { query, setQuery, setResults, setUsedSemantic, setLoading, loading } = useSearchStore();
+  const { query, setQuery, setResults, setUsedSemantic, setLoading, loading, minScore, setMinScore } =
+    useSearchStore();
   const [suggestions, setSuggestions] = React.useState<string[]>([]);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   const isHero = variant === 'hero';
 
   const performSearch = React.useCallback(
-    async (text: string) => {
+    async (text: string, minOverride?: number) => {
       if (!text.trim()) {
         setResults([]);
         setUsedSemantic(true);
@@ -21,7 +22,13 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
 
       setLoading(true);
       try {
-        const response = await search({ text, limit: 50 });
+        const response = await search({
+          text,
+          limit: 50,
+          // Follow the folder selected in the sidebar, like the library grid.
+          source_id: useSourcesStore.getState().selectedSourceId ?? undefined,
+          min_score: minOverride ?? minScore,
+        });
         // Keep the full SearchResult wrapper so a video hit's frame_timestamp_ms
         // survives to the detail view; pages map `.asset` for the grid.
         setResults(response.results.filter((r) => r.asset));
@@ -32,7 +39,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
         setLoading(false);
       }
     },
-    [setResults, setUsedSemantic, setLoading],
+    [minScore, setResults, setUsedSemantic, setLoading],
   );
 
   const debouncedSearch = useDebouncedCallback(performSearch, 300);
@@ -155,6 +162,34 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
               className="px-3 py-1.5 bg-surface-800/60 hover:bg-surface-700 text-surface-300 text-xs rounded-full border border-surface-700 transition-colors"
             >
               {suggestion}
+            </button>
+          ))}
+        </div>
+      )}
+      {isHero && (
+        <div className="flex items-center justify-center gap-2 mt-4 text-xs">
+          <span className="text-surface-500">Match strength</span>
+          {(
+            [
+              ['Broad', 0.15],
+              ['Balanced', 0.25],
+              ['Strict', 0.35],
+            ] as const
+          ).map(([label, value]) => (
+            <button
+              key={label}
+              onClick={() => {
+                setMinScore(value);
+                if (query.trim()) performSearch(query, value);
+              }}
+              className={
+                'px-3 py-1 rounded-full border transition-colors ' +
+                (Math.abs(minScore - value) < 0.001
+                  ? 'bg-primary-500/20 text-primary-300 border-primary-500/40'
+                  : 'bg-surface-800/60 text-surface-400 border-surface-700 hover:text-surface-200')
+              }
+            >
+              {label}
             </button>
           ))}
         </div>

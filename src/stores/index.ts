@@ -79,10 +79,13 @@ interface SearchState {
   loading: boolean;
   submitted: boolean;
   usedSemantic: boolean;
+  /** Minimum hybrid score (0-1); higher = stricter matching. */
+  minScore: number;
   setQuery: (query: string) => void;
   setResults: (results: SearchResult[]) => void;
   setUsedSemantic: (used: boolean) => void;
   setLoading: (loading: boolean) => void;
+  setMinScore: (score: number) => void;
   submitSearch: () => void;
   clearResults: () => void;
 }
@@ -93,10 +96,12 @@ export const useSearchStore = create<SearchState>((set) => ({
   loading: false,
   submitted: false,
   usedSemantic: true,
+  minScore: 0.25,
   setQuery: (query) => set({ query }),
   setResults: (results) => set({ results, submitted: true }),
   setUsedSemantic: (usedSemantic) => set({ usedSemantic }),
   setLoading: (loading) => set({ loading }),
+  setMinScore: (minScore) => set({ minScore }),
   submitSearch: () => set((state) => ({ submitted: state.query.trim() !== '' })),
   clearResults: () => set({ results: [], query: '', submitted: false, usedSemantic: true }),
 }));

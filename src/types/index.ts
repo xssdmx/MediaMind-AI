@@ -47,6 +47,7 @@ export interface SearchQuery {
   start_date?: number;
   end_date?: number;
   limit?: number;
+  min_score?: number;
 }
 
 export type MatchType = 'semantic' | 'metadata' | 'text' | 'hybrid';

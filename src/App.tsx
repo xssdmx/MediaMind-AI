@@ -592,7 +592,12 @@ const SearchPage: React.FC = () => {
     }
     setLoading(true);
     try {
-      const response = await search({ text, limit: 50 });
+      const response = await search({
+        text,
+        limit: 50,
+        source_id: useSourcesStore.getState().selectedSourceId ?? undefined,
+        min_score: useSearchStore.getState().minScore,
+      });
       setResults(response.results.filter((r) => r.asset));
       setUsedSemantic(response.used_semantic);
     } finally {
