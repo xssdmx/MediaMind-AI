@@ -516,7 +516,7 @@ impl TaskEngine {
         let store = SqliteVectorStore::new(db);
         let mut embedded_any = false;
 
-        for idx in kept_indices {
+        for &idx in &kept_indices {
             let kf = hashable[idx];
             let thumb_str = kf
                 .thumbnail_path
