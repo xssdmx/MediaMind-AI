@@ -218,11 +218,11 @@ mod imp {
             .as_mut()
             .ok_or_else(|| MediaMindError::Inference("Image session not loaded".to_string()))?;
 
+        let input = ort::value::Tensor::from_array(input)
+            .map_err(|e| MediaMindError::Inference(format!("Input error: {e}")))?;
+
         let outputs = session
-            .run(
-                ort::inputs!["pixel_values" => input]
-                    .map_err(|e| MediaMindError::Inference(format!("Input error: {e}")))?,
-            )
+            .run(ort::inputs!["pixel_values" => input])
             .map_err(|e| MediaMindError::Inference(format!("Inference failed: {e}")))?;
 
         let arr = outputs[0]
@@ -271,24 +271,23 @@ mod imp {
             .as_mut()
             .ok_or_else(|| MediaMindError::Inference("Text session not loaded".to_string()))?;
 
+        let ids_tensor = ort::value::Tensor::from_array(ids_tensor)
+            .map_err(|e| MediaMindError::Inference(format!("Input error: {e}")))?;
+        let mask_tensor = ort::value::Tensor::from_array(mask_tensor)
+            .map_err(|e| MediaMindError::Inference(format!("Input error: {e}")))?;
+
         // CLIP text encoders exported by Transformers.js only accept
         // `input_ids`; other exports also require `attention_mask`. Feed the
         // mask only when the graph declares it, otherwise ONNX Runtime rejects
         // the extra input.
         let wants_mask = session.inputs.iter().any(|i| i.name == "attention_mask");
         let outputs = if wants_mask {
-            session.run(
-                ort::inputs![
-                    "input_ids" => ids_tensor,
-                    "attention_mask" => mask_tensor,
-                ]
-                .map_err(|e| MediaMindError::Inference(format!("Input error: {e}")))?,
-            )
+            session.run(ort::inputs![
+                "input_ids" => ids_tensor,
+                "attention_mask" => mask_tensor,
+            ])
         } else {
-            session.run(
-                ort::inputs!["input_ids" => ids_tensor]
-                    .map_err(|e| MediaMindError::Inference(format!("Input error: {e}")))?,
-            )
+            session.run(ort::inputs!["input_ids" => ids_tensor])
         }
         .map_err(|e| MediaMindError::Inference(format!("Inference failed: {e}")))?;
 
