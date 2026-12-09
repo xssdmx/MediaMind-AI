@@ -182,11 +182,20 @@ pub async fn get_app_data_dir() -> Result<String, MediaMindError> {
 /// Check if FFmpeg is available
 #[tauri::command]
 pub async fn check_ffmpeg() -> Result<bool, MediaMindError> {
-    Ok(crate::process::command("ffmpeg")
-        .args(["-version"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false))
+    let found = match crate::ffmpeg::probe() {
+        Some(path) => path,
+        None => return Ok(false),
+    };
+
+    // Drop a managed binary that no longer runs so it does not shadow the
+    // working system install on every later ffmpeg call.
+    if let Some(managed) = crate::ffmpeg::local_binary("ffmpeg") {
+        if managed != found {
+            let _ = std::fs::remove_file(&managed);
+        }
+    }
+
+    Ok(true)
 }
 
 /// Check if ffprobe is available

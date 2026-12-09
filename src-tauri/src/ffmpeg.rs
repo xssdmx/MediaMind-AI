@@ -40,13 +40,95 @@ pub fn local_binary(name: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// Resolve `name` to the managed binary when present, otherwise keep the bare
-/// name so the OS resolves it from `PATH`.
+/// Resolve `name` to the managed binary, then a system install found outside
+/// the GUI app's PATH, and finally the bare name so the OS can resolve it.
+///
+/// GUI apps on macOS/Windows often inherit a minimal PATH (no
+/// `/opt/homebrew/bin`, no scoop/choco/winget links), so looking only at PATH
+/// made an installed ffmpeg look missing.
 pub fn resolve(name: &str) -> String {
-    match local_binary(name) {
-        Some(p) => p.to_string_lossy().to_string(),
-        None => name.to_string(),
+    local_binary(name)
+        .or_else(|| find_system(name))
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| name.to_string())
+}
+
+/// Search the process PATH plus common package-manager locations.
+pub fn find_system(name: &str) -> Option<PathBuf> {
+    let file = exe_name(name);
+    candidate_dirs()
+        .into_iter()
+        .map(|dir| dir.join(&file))
+        .find(|path| path.is_file())
+}
+
+/// Try every candidate (managed first, then system locations) and return the
+/// first one that actually answers `-version`. A half-finished download in the
+/// managed bin dir must not shadow a working system install.
+pub fn probe() -> Option<PathBuf> {
+    let file = exe_name("ffmpeg");
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Some(path) = local_binary("ffmpeg") {
+        candidates.push(path);
     }
+    for dir in candidate_dirs() {
+        let path = dir.join(&file);
+        if path.is_file() {
+            candidates.push(path);
+        }
+    }
+
+    candidates.into_iter().find(|path| binary_works(path))
+}
+
+fn binary_works(path: &Path) -> bool {
+    std::process::Command::new(path)
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn candidate_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.push(PathBuf::from("/usr/bin"));
+        dirs.push(PathBuf::from("/opt/local/bin"));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join(r"Microsoft\WinGet\Links"));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            dirs.push(PathBuf::from(profile).join(r"scoop\shims"));
+        }
+        dirs.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin"));
+        dirs.push(PathBuf::from(r"C:\ffmpeg\bin"));
+        dirs.push(PathBuf::from(r"C:\Program Files\ffmpeg\bin"));
+        dirs.push(PathBuf::from(r"C:\Program Files (x86)\ffmpeg\bin"));
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        dirs.push(PathBuf::from("/usr/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.push(PathBuf::from("/snap/bin"));
+    }
+
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+
+    dirs
 }
 
 pub fn is_installed() -> bool {
@@ -132,6 +214,23 @@ pub async fn install() -> Result<FfmpegInstallResult, MediaMindError> {
             "The downloaded archive did not contain an ffmpeg executable".to_string(),
         )
     })?;
+
+    // Refuse to keep a binary that cannot run on this machine (wrong arch,
+    // truncated download); otherwise it would shadow a working system copy.
+    if !binary_works(&ffmpeg) {
+        let _ = std::fs::remove_file(&ffmpeg);
+        return Err(MediaMindError::Unknown(
+            "The downloaded ffmpeg could not be executed on this system. Install ffmpeg with \
+             your package manager instead."
+                .to_string(),
+        ));
+    }
+
+    if let Some(ffprobe) = local_binary("ffprobe") {
+        if !binary_works(&ffprobe) {
+            let _ = std::fs::remove_file(&ffprobe);
+        }
+    }
 
     Ok(FfmpegInstallResult {
         ffmpeg: ffmpeg.to_string_lossy().to_string(),

@@ -1296,6 +1296,23 @@ const STAGE_LABELS: Record<string, string> = {
   duplicate_detection: 'Duplicates',
 };
 
+/** Tauri rejects async commands with a serialized error object
+ *  (`{ type, message }`), so `String(e)` renders "[object Object]". */
+function errText(e: unknown): string {
+  if (typeof e === 'string') return e;
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === 'object') {
+    const message = (e as { message?: unknown }).message;
+    if (typeof message === 'string' && message) return message;
+    try {
+      return JSON.stringify(e);
+    } catch {
+      /* fall through */
+    }
+  }
+  return String(e);
+}
+
 const TaskCenterPage: React.FC = () => {
   const [data, setData] = useState<TaskCenter | null>(null);
   const [recent, setRecent] = useState<TaskRow[]>([]);
@@ -1722,7 +1739,7 @@ const SettingsPage: React.FC = () => {
       setFfmpegMsg(`Installed to ${r.ffmpeg}`);
       refreshStorage();
     } catch (e) {
-      setFfmpegMsg(`Install failed: ${String(e)}`);
+      setFfmpegMsg(`Install failed: ${errText(e)}`);
       checkFfmpeg().then(setFfmpegOk).catch(() => {});
     } finally {
       setFfmpegBusy(false);
