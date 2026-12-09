@@ -200,8 +200,43 @@ mod imp {
             .map_err(|e| MediaMindError::Image(format!("Tensor shape error: {e}")))
     }
 
+    /// Pick the projected embedding tensor by name.
+    ///
+    /// CLIP exports normally expose `image_embeds` / `text_embeds` (2-D,
+    /// EMBEDDING_DIM wide). `outputs[0]` is frequently the un-pooled
+    /// `last_hidden_state`, and using it (then truncating to 512) produced
+    /// vectors that lived in a different space than the other tower — visual
+    /// and text embeddings could never match.
+    fn select_output<'a>(
+        outputs: &'a ort::session::SessionOutputs<'a>,
+        preferred: &str,
+        fallbacks: &[&str],
+    ) -> Result<ArrayViewD<'a, f32>, MediaMindError> {
+        for name in std::iter::once(preferred).chain(fallbacks.iter().copied()) {
+            if let Some(value) = outputs.get(name) {
+                if let Ok(arr) = value.try_extract_array::<f32>() {
+                    return Ok(arr);
+                }
+            }
+        }
+        outputs[0]
+            .try_extract_array::<f32>()
+            .map_err(|e| MediaMindError::Inference(format!("Output extract error: {e}")))
+    }
+
     fn finalize_vector(arr: ArrayViewD<f32>) -> Vec<f32> {
-        let mut vec: Vec<f32> = arr.iter().copied().collect();
+        // Combined exports are 2-D [1, dim]. A 3-D [1, seq, dim] output means
+        // the projection layer was not exported: pool the final token (EOS for
+        // the text tower, CLS for vision) so we at least use a semantic vector
+        // instead of the first 512 channels of the sequence.
+        let mut vec: Vec<f32> = if arr.ndim() == 3 {
+            let shape = arr.shape();
+            let seq = shape[1];
+            let dim = shape[2];
+            (0..dim).map(|d| arr[[0, seq - 1, d]]).collect()
+        } else {
+            arr.iter().copied().collect()
+        };
         vec.truncate(EMBEDDING_DIM);
         normalize_vector(&vec)
     }
@@ -225,9 +260,11 @@ mod imp {
             .run(ort::inputs!["pixel_values" => input])
             .map_err(|e| MediaMindError::Inference(format!("Inference failed: {e}")))?;
 
-        let arr = outputs[0]
-            .try_extract_array::<f32>()
-            .map_err(|e| MediaMindError::Inference(format!("Output extract error: {e}")))?;
+        let arr = select_output(
+            &outputs,
+            "image_embeds",
+            &["pooler_output", "last_hidden_state"],
+        )?;
         Ok(finalize_vector(arr))
     }
 
@@ -291,9 +328,11 @@ mod imp {
         }
         .map_err(|e| MediaMindError::Inference(format!("Inference failed: {e}")))?;
 
-        let arr = outputs[0]
-            .try_extract_array::<f32>()
-            .map_err(|e| MediaMindError::Inference(format!("Output extract error: {e}")))?;
+        let arr = select_output(
+            &outputs,
+            "text_embeds",
+            &["pooler_output", "last_hidden_state"],
+        )?;
         Ok(finalize_vector(arr))
     }
 }
