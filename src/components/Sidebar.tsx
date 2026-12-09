@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { listen } from '@tauri-apps/api/event';
 import {
   FolderOpen,
   Search,
@@ -14,7 +15,7 @@ import {
   ListChecks,
 } from 'lucide-react';
 import { useSourcesStore, useUIStore, useAssetsStore } from '../stores';
-import { removeSource, listSources, getStats, getAssets, scanSource } from '../api';
+import { removeSource, listSources, getStats, scanSource } from '../api';
 import clsx from 'clsx';
 
 const NavItem: React.FC<{
@@ -75,19 +76,50 @@ const Sidebar: React.FC = () => {
       return;
     }
     await removeSource(sourceId);
-    const [sourcesData, statsData, assetsData] = await Promise.all([
-      listSources(),
-      getStats(),
-      getAssets({ limit: 100, offset: 0 }),
-    ]);
+    const [sourcesData, statsData] = await Promise.all([listSources(), getStats()]);
     setSources(sourcesData);
     setStats(statsData);
-    useAssetsStore.getState().setAssets(assetsData);
+    useAssetsStore.getState().reset();
   };
+
+  const [scanningId, setScanningId] = React.useState<string | null>(null);
+  const [scanMsg, setScanMsg] = React.useState('');
+
+  // Reflect scan lifecycle: `scan_source` returns immediately and runs in the
+  // background, so without these listeners the button had no visible effect.
+  React.useEffect(() => {
+    const onStarted = listen<string>('scan-started', (e) => {
+      setScanningId(e.payload);
+      setScanMsg('Scanning…');
+    });
+    const onCompleted = listen<any>('scan-completed', async () => {
+      setScanningId(null);
+      try {
+        const [s, st] = await Promise.all([listSources(), getStats()]);
+        setSources(s);
+        setStats(st);
+        setScanMsg('Scan finished');
+        setTimeout(() => setScanMsg(''), 4000);
+      } catch {
+        setScanMsg('Scan finished');
+      }
+    });
+    return () => {
+      onStarted.then((f) => f());
+      onCompleted.then((f) => f());
+    };
+  }, [setSources, setStats]);
 
   const handleScanSource = async (e: React.MouseEvent, sourceId: string) => {
     e.stopPropagation();
-    await scanSource(sourceId);
+    setScanningId(sourceId);
+    setScanMsg('Starting scan…');
+    try {
+      await scanSource(sourceId);
+    } catch (err) {
+      setScanningId(null);
+      setScanMsg(`Scan failed: ${String(err)}`);
+    }
   };
 
   if (sidebarCollapsed) {
@@ -247,10 +279,16 @@ const Sidebar: React.FC = () => {
                 />
                 <button
                   onClick={(e) => handleScanSource(e, source.source.id)}
-                  className="p-1 rounded text-surface-500 hover:text-primary-400 hover:bg-surface-700 opacity-0 group-hover:opacity-100 transition-opacity"
-                  title="Scan / rescan"
+                  disabled={scanningId === source.source.id}
+                  className="p-1 rounded text-surface-500 hover:text-primary-400 hover:bg-surface-700 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-100"
+                  title="Scan / rescan this source"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw
+                    className={clsx(
+                      'w-3.5 h-3.5',
+                      scanningId === source.source.id && 'animate-spin text-primary-400',
+                    )}
+                  />
                 </button>
                 <button
                   onClick={(e) =>
@@ -272,6 +310,9 @@ const Sidebar: React.FC = () => {
               <p className="text-xs text-surface-600 px-3 py-2">
                 No sources added yet
               </p>
+            )}
+            {scanMsg && (
+              <p className="text-xs text-primary-400/90 px-3 py-1.5">{scanMsg}</p>
             )}
           </div>
         </div>

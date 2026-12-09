@@ -55,7 +55,7 @@ pub async fn queue_single_asset(
     let ids = [asset_id];
     let queued = state.task_engine.queue_indexing_with(
         None,
-        Some(ids.as_slice()),
+        Some(&ids[..]),
         None,
         Some(force.unwrap_or(true)),
     )?;

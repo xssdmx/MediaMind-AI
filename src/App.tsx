@@ -89,20 +89,16 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     loadData();
   }, [setSources, setStats, setFavoriteIds]);
 
-  // Refresh library data when a background scan finishes. Adding a source
-  // triggers an async scan, so the source list / counts / grid are stale
-  // until this event arrives.
+  // Refresh the source list / counts when a background scan finishes. The
+  // asset grid is refreshed by AllMediaPage with its *current* filter, so we
+  // must not overwrite it with an unfiltered page here (that made a rescan
+  // look like it cleared the active source filter).
   useEffect(() => {
     const unlisten = listen('scan-completed', async () => {
       try {
-        const [sourcesData, statsData, assetsData] = await Promise.all([
-          listSources(),
-          getStats(),
-          getAssets({ limit: 100, offset: 0 }),
-        ]);
+        const [sourcesData, statsData] = await Promise.all([listSources(), getStats()]);
         setSources(sourcesData);
         setStats(statsData);
-        useAssetsStore.getState().setAssets(assetsData);
       } catch (err) {
         console.error('Failed to refresh after scan:', err);
       }
@@ -216,6 +212,17 @@ const AllMediaPage: React.FC = () => {
 
   useEffect(() => {
     loadFirstPage();
+  }, [loadFirstPage]);
+
+  // A rescan adds/removes assets; reload the first page *with the current
+  // filter* so the visible grid actually reflects the scan result.
+  useEffect(() => {
+    const unlisten = listen('scan-completed', () => {
+      loadFirstPage();
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
   }, [loadFirstPage]);
 
   // Refresh the folder list whenever the source scope changes.
