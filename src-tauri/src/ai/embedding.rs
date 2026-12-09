@@ -271,15 +271,26 @@ mod imp {
             .as_mut()
             .ok_or_else(|| MediaMindError::Inference("Text session not loaded".to_string()))?;
 
-        let outputs = session
-            .run(
+        // CLIP text encoders exported by Transformers.js only accept
+        // `input_ids`; other exports also require `attention_mask`. Feed the
+        // mask only when the graph declares it, otherwise ONNX Runtime rejects
+        // the extra input.
+        let wants_mask = session.inputs.iter().any(|i| i.name == "attention_mask");
+        let outputs = if wants_mask {
+            session.run(
                 ort::inputs![
                     "input_ids" => ids_tensor,
                     "attention_mask" => mask_tensor,
                 ]
                 .map_err(|e| MediaMindError::Inference(format!("Input error: {e}")))?,
             )
-            .map_err(|e| MediaMindError::Inference(format!("Inference failed: {e}")))?;
+        } else {
+            session.run(
+                ort::inputs!["input_ids" => ids_tensor]
+                    .map_err(|e| MediaMindError::Inference(format!("Input error: {e}")))?,
+            )
+        }
+        .map_err(|e| MediaMindError::Inference(format!("Inference failed: {e}")))?;
 
         let arr = outputs[0]
             .try_extract_array::<f32>()

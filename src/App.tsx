@@ -1668,8 +1668,8 @@ const SettingsPage: React.FC = () => {
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
           <h2 className="text-white font-semibold mb-1">AI Models</h2>
           <p className="text-surface-500 text-xs mb-4">
-            Local CLIP encoders power semantic search. Import the .onnx files and tokenizer.json
-            once; everything runs offline.
+            Download the bundled CLIP model once (about 580 MB) to enable semantic search.
+            Downloads are resumable and SHA-256 verified; everything runs offline afterwards.
           </p>
 
           {/* Downloadable model catalogue / manifest */}

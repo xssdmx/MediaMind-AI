@@ -1,4 +1,41 @@
 {
   "schema_version": 1,
-  "models": []
+  "models": [
+    {
+      "id": "clip-vit-b32",
+      "version": "1.0.0",
+      "display_name": "CLIP ViT-B/32 (OpenAI)",
+      "description": "Image + text encoders for semantic search (512-dim, 224px input). Downloads about 608 MB once.",
+      "files": [
+        {
+          "name": "vision_model.onnx",
+          "filename": "clip_vit_b32_image.onnx",
+          "url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model.onnx",
+          "mirror_url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model.onnx",
+          "sha256": "fd6e1402a588279d1723c7534d4bcba5bc0b14b47dfab0e46f8c47b8270d7d40",
+          "size": 351685709
+        },
+        {
+          "name": "text_model.onnx",
+          "filename": "clip_vit_b32_text.onnx",
+          "url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/text_model.onnx",
+          "mirror_url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/text_model.onnx",
+          "sha256": "3f6571f5bad13a97c469c1622e1cfc4d9aef78b79fdbfcff804ca357bfada8cc",
+          "size": 254058553
+        },
+        {
+          "name": "tokenizer.json",
+          "filename": "tokenizer.json",
+          "url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/tokenizer.json",
+          "mirror_url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/tokenizer.json",
+          "sha256": "f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd",
+          "size": 2224119
+        }
+      ],
+      "license": "MIT",
+      "license_url": "https://huggingface.co/openai/clip-vit-base-patch32/blob/main/LICENSE",
+      "source_url": "https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523/onnx",
+      "model_card_url": "https://huggingface.co/Xenova/clip-vit-base-patch32"
+    }
+  ]
 }

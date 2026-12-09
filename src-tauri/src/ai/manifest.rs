@@ -47,6 +47,9 @@ pub struct ManifestFile {
     /// Direct download URL.
     #[serde(default)]
     pub url: String,
+    /// Optional fallback URL tried when `url` fails.
+    #[serde(default)]
+    pub mirror_url: String,
     /// Lower-case hex SHA-256 of the exact bytes that will be downloaded.
     #[serde(default)]
     pub sha256: String,
@@ -118,4 +121,35 @@ pub async fn fetch_manifest(url: &str) -> Result<ModelManifest, MediaMindError> 
         .map_err(|e| MediaMindError::Config(format!("Invalid manifest JSON: {}", e)))?;
     save_manifest(&manifest)?;
     Ok(manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bundled catalogue is what enables one-click downloads, so a malformed
+    /// or incomplete entry must fail CI rather than the UI.
+    #[test]
+    fn bundled_manifest_is_valid() {
+        let manifest: ModelManifest =
+            serde_json::from_str(BUNDLED_MANIFEST).expect("bundled manifest must parse");
+        assert!(!manifest.models.is_empty());
+        for model in &manifest.models {
+            assert!(!model.files.is_empty(), "{} has no files", model.id);
+            for file in &model.files {
+                assert!(
+                    file.url.starts_with("http"),
+                    "{} has no download URL",
+                    file.local_name()
+                );
+                assert_eq!(
+                    file.sha256.len(),
+                    64,
+                    "{} sha256 must be hex",
+                    file.local_name()
+                );
+                assert!(file.size > 0, "{} size must be known", file.local_name());
+            }
+        }
+    }
 }

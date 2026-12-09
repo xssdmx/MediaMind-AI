@@ -129,7 +129,11 @@ pub async fn download_model(app: AppHandle, model_id: String) -> Result<(), Medi
         if current_ok {
             continue;
         }
-        download::download_file(&app, &model.id, &file.url, &dest, &file.sha256, file.size).await?;
+        let mut urls = vec![file.url.clone()];
+        if !file.mirror_url.trim().is_empty() {
+            urls.push(file.mirror_url.clone());
+        }
+        download::download_file(&app, &model.id, &urls, &dest, &file.sha256, file.size).await?;
     }
     Ok(())
 }

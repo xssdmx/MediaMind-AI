@@ -217,12 +217,15 @@ winget install Gyan.FFmpeg
 
 ### 启用 AI 搜索 (可选)
 
-模型是**独立资源**，不打包进安装包。启用方式有两种：
+模型是**独立资源**，不打包进安装包。应用内置了可直接一键下载的模型清单
+（CLIP ViT-B/32，OpenAI，MIT，约 608 MB），无需手动找文件：
 
-1. **清单下载（推荐）**：在 `Settings → AI Models` 填写 manifest 地址并 Fetch，
-   然后点 Download。下载支持断点续传、自动重试、SHA-256 校验与原子安装，
-   进度实时显示；可随时 Verify / Remove。
+1. **一键下载（推荐）**：打开 `Settings → AI Models`，点 `Download` 即可。下载支持
+   断点续传、自动重试、SHA-256 校验与原子安装，进度实时显示；可随时 Verify / Remove。
+   清单中的 URL 固定到 Hugging Face 的不可变 commit，并带镜像回退。
 2. **手动导入**：点 `Import...` 选择 `.onnx` 与 `tokenizer.json`，会复制到模型目录。
+3. **自定义清单**：在 `Settings → AI Models` 填写 manifest 地址并 Fetch，
+   可替换为自建模型源。
 
 模型目录：`~/.local/share/MediaMind-AI/models/`（macOS 为
 `~/Library/Application Support/MediaMind-AI/models/`）。
@@ -241,6 +244,7 @@ winget install Gyan.FFmpeg
           "name": "vision_model.onnx",
           "filename": "clip_vit_b32_image.onnx",
           "url": "https://example.com/vision_model.onnx",
+          "mirror_url": "https://mirror.example.com/vision_model.onnx",
           "sha256": "<64位SHA256>",
           "size": 350000000
         }

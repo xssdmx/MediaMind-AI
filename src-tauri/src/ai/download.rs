@@ -70,17 +70,23 @@ fn sha256_of(path: &Path) -> Result<String, MediaMindError> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// Download `url` to `dest`, resuming from an existing `.part` file when the
-/// server supports Range requests. Retries transient failures up to 3 times.
+/// Download `urls[0]` (or a mirror) to `dest`, resuming from an existing
+/// `.part` file when the server supports Range requests. Every URL is retried
+/// up to 3 times before the next mirror is tried.
 pub async fn download_file(
     app: &AppHandle,
     model_id: &str,
-    url: &str,
+    urls: &[String],
     dest: &Path,
     expected_sha: &str,
     expected_size: u64,
 ) -> Result<(), MediaMindError> {
-    if url.trim().is_empty() {
+    let candidates: Vec<&str> = urls
+        .iter()
+        .map(|u| u.trim())
+        .filter(|u| !u.is_empty())
+        .collect();
+    if candidates.is_empty() {
         return Err(MediaMindError::Config(
             "This file has no download URL in the manifest".into(),
         ));
@@ -101,128 +107,138 @@ pub async fn download_file(
         .map_err(|e| MediaMindError::Config(format!("HTTP client error: {}", e)))?;
 
     let mut last_error = String::new();
-    for attempt in 1..=3u32 {
-        let existing = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        let mut req = client.get(url);
-        if existing > 0 {
-            req = req.header(reqwest::header::RANGE, format!("bytes={}-", existing));
-        }
+    for (url_idx, url) in candidates.iter().enumerate() {
+        let last_url = url_idx + 1 == candidates.len();
+        for attempt in 1..=3u32 {
+            let existing = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            let mut req = client.get(*url);
+            if existing > 0 {
+                req = req.header(reqwest::header::RANGE, format!("bytes={}-", existing));
+            }
 
-        match req.send().await {
-            Ok(resp) => {
-                let status = resp.status();
-                if !(status.is_success() || status == reqwest::StatusCode::PARTIAL_CONTENT) {
-                    last_error = format!("HTTP {}", status);
-                } else {
-                    // 200 means the server ignored Range: restart from scratch.
-                    let resume = status == reqwest::StatusCode::PARTIAL_CONTENT;
-                    let already = if resume { existing } else { 0 };
-                    let total = if resp.content_length().unwrap_or(0) > 0 {
-                        resp.content_length().unwrap_or(0) + already
+            match req.send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if !(status.is_success() || status == reqwest::StatusCode::PARTIAL_CONTENT) {
+                        last_error = format!("HTTP {}", status);
                     } else {
-                        expected_size
-                    };
+                        // 200 means the server ignored Range: restart from scratch.
+                        let resume = status == reqwest::StatusCode::PARTIAL_CONTENT;
+                        let already = if resume { existing } else { 0 };
+                        let total = if resp.content_length().unwrap_or(0) > 0 {
+                            resp.content_length().unwrap_or(0) + already
+                        } else {
+                            expected_size
+                        };
 
-                    let mut file = std::fs::OpenOptions::new()
-                        .create(true)
-                        .write(true)
-                        .append(resume)
-                        .truncate(!resume)
-                        .open(&part)?;
+                        let mut file = std::fs::OpenOptions::new()
+                            .create(true)
+                            .write(true)
+                            .append(resume)
+                            .truncate(!resume)
+                            .open(&part)?;
 
-                    emit(
-                        app,
-                        model_id,
-                        &filename,
-                        already,
-                        total,
-                        "downloading",
-                        None,
-                    );
+                        emit(
+                            app,
+                            model_id,
+                            &filename,
+                            already,
+                            total,
+                            "downloading",
+                            None,
+                        );
 
-                    let mut downloaded = already;
-                    let mut last_emit = already;
-                    let mut response = resp;
-                    let mut stream_error: Option<String> = None;
-                    loop {
-                        match response.chunk().await {
-                            Ok(Some(chunk)) => {
-                                file.write_all(&chunk)?;
-                                downloaded += chunk.len() as u64;
-                                if downloaded - last_emit >= 256 * 1024
-                                    || (total > 0 && downloaded >= total)
-                                {
-                                    emit(
-                                        app,
-                                        model_id,
-                                        &filename,
-                                        downloaded,
-                                        total,
-                                        "downloading",
-                                        None,
-                                    );
-                                    last_emit = downloaded;
+                        let mut downloaded = already;
+                        let mut last_emit = already;
+                        let mut response = resp;
+                        let mut stream_error: Option<String> = None;
+                        loop {
+                            match response.chunk().await {
+                                Ok(Some(chunk)) => {
+                                    file.write_all(&chunk)?;
+                                    downloaded += chunk.len() as u64;
+                                    if downloaded - last_emit >= 256 * 1024
+                                        || (total > 0 && downloaded >= total)
+                                    {
+                                        emit(
+                                            app,
+                                            model_id,
+                                            &filename,
+                                            downloaded,
+                                            total,
+                                            "downloading",
+                                            None,
+                                        );
+                                        last_emit = downloaded;
+                                    }
+                                }
+                                Ok(None) => break,
+                                Err(e) => {
+                                    stream_error = Some(format!("Transfer interrupted: {}", e));
+                                    break;
                                 }
                             }
-                            Ok(None) => break,
-                            Err(e) => {
-                                stream_error = Some(format!("Transfer interrupted: {}", e));
-                                break;
-                            }
                         }
-                    }
-                    let _ = file.flush();
+                        let _ = file.flush();
 
-                    if let Some(err) = stream_error {
-                        last_error = err;
-                    } else {
-                        let actual = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-                        emit(app, model_id, &filename, actual, total, "verifying", None);
+                        if let Some(err) = stream_error {
+                            last_error = err;
+                        } else {
+                            let actual = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                            emit(app, model_id, &filename, actual, total, "verifying", None);
 
-                        if expected_size > 0 && actual != expected_size {
-                            last_error = format!(
-                                "Size mismatch: expected {} bytes, got {}",
-                                expected_size, actual
-                            );
-                            let _ = std::fs::remove_file(&part);
-                        } else if !expected_sha.trim().is_empty() {
-                            let actual_sha = sha256_of(&part)?;
-                            if !actual_sha.eq_ignore_ascii_case(expected_sha.trim()) {
+                            if expected_size > 0 && actual != expected_size {
                                 last_error = format!(
-                                    "SHA-256 mismatch (expected {}, got {})",
-                                    expected_sha, actual_sha
+                                    "Size mismatch: expected {} bytes, got {}",
+                                    expected_size, actual
                                 );
                                 let _ = std::fs::remove_file(&part);
+                            } else if !expected_sha.trim().is_empty() {
+                                let actual_sha = sha256_of(&part)?;
+                                if !actual_sha.eq_ignore_ascii_case(expected_sha.trim()) {
+                                    last_error = format!(
+                                        "SHA-256 mismatch (expected {}, got {})",
+                                        expected_sha, actual_sha
+                                    );
+                                    let _ = std::fs::remove_file(&part);
+                                } else {
+                                    return install(
+                                        &part, dest, app, model_id, &filename, actual, total,
+                                    );
+                                }
                             } else {
                                 return install(
                                     &part, dest, app, model_id, &filename, actual, total,
                                 );
                             }
-                        } else {
-                            return install(&part, dest, app, model_id, &filename, actual, total);
                         }
                     }
                 }
+                Err(e) => last_error = format!("Network error: {}", e),
             }
-            Err(e) => last_error = format!("Network error: {}", e),
-        }
 
-        emit(
-            app,
-            model_id,
-            &filename,
-            0,
-            0,
-            if attempt < 3 { "retrying" } else { "error" },
-            Some(last_error.clone()),
-        );
-        if attempt < 3 {
-            tokio::time::sleep(std::time::Duration::from_secs(2 * attempt as u64)).await;
+            let give_up = attempt == 3 && last_url;
+            emit(
+                app,
+                model_id,
+                &filename,
+                0,
+                0,
+                if give_up { "error" } else { "retrying" },
+                Some(last_error.clone()),
+            );
+            if attempt < 3 {
+                tokio::time::sleep(std::time::Duration::from_secs(2 * attempt as u64)).await;
+            }
+        }
+        if !last_url {
+            // The primary failed; give the mirror a moment before continuing.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
 
     Err(MediaMindError::Config(format!(
-        "Download failed after retries: {}",
+        "Download failed: {}",
         last_error
     )))
 }
