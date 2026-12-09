@@ -61,7 +61,19 @@ pub struct TaskStageStat {
 #[derive(Debug, Serialize)]
 pub struct TaskCenter {
     pub is_running: bool,
+    pub paused_types: Vec<String>,
     pub stages: Vec<TaskStageStat>,
+}
+
+/// Pause or resume a single task type without stopping the whole queue.
+#[tauri::command]
+pub async fn set_task_type_paused(
+    state: State<'_, Arc<AppState>>,
+    task_type: String,
+    paused: bool,
+) -> Result<(), MediaMindError> {
+    state.task_engine.set_paused(&task_type, paused).await;
+    Ok(())
 }
 
 /// Aggregate every task type's counts by status. Returns one entry per known
@@ -71,6 +83,7 @@ pub async fn get_task_center(
     state: State<'_, Arc<AppState>>,
 ) -> Result<TaskCenter, MediaMindError> {
     let is_running = state.task_engine.is_running().await;
+    let paused_types = state.task_engine.paused_types().await;
     let db = state.db.read().await;
 
     // Known stages in pipeline order.
@@ -137,5 +150,9 @@ pub async fn get_task_center(
         stage.total += count;
     }
 
-    Ok(TaskCenter { is_running, stages })
+    Ok(TaskCenter {
+        is_running,
+        paused_types,
+        stages,
+    })
 }

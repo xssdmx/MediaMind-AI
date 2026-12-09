@@ -1,8 +1,8 @@
 import React from 'react';
 import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock } from 'lucide-react';
 import { MediaAsset, MediaSourceInfo } from '../types';
-import { openInShell, getAssetPath, fileUrl, thumbUrl } from '../api';
-import { useUIStore, useFavoritesStore } from '../stores';
+import { getAssetPath, fileUrl, thumbUrl, openPathWith, revealInFileManager, pickDirectory, exportAssets } from '../api';
+import { useUIStore, useFavoritesStore, useSettingsStore } from '../stores';
 
 interface AssetDetailProps {
   asset: MediaAsset;
@@ -28,7 +28,10 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
   const [filePath, setFilePath] = React.useState<string>('');
   const [copied, setCopied] = React.useState(false);
+  const [actionMsg, setActionMsg] = React.useState<string | null>(null);
   const videoRef = React.useRef<HTMLVideoElement>(null);
+  const imageOpener = useSettingsStore((s) => s.imageOpener);
+  const videoOpener = useSettingsStore((s) => s.videoOpener);
 
   React.useEffect(() => {
     if (asset.id) {
@@ -42,17 +45,57 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
     }
   }, [asset.id, toggleFavorite]);
 
+  const isVideo = asset.media_type === 'video';
+  const opener = isVideo ? videoOpener : imageOpener;
+
+  const handleOpenFile = async () => {
+    if (!filePath) return;
+    try {
+      await openPathWith(filePath, opener || null);
+    } catch (e) {
+      setActionMsg('Could not open the file.');
+    }
+  };
+
+  // "Open in Explorer" reveals the file in the OS file manager.
+  const handleReveal = async () => {
+    if (!filePath) return;
+    try {
+      await revealInFileManager(filePath);
+    } catch (e) {
+      setActionMsg('Could not reveal the file in the file manager.');
+    }
+  };
+
+  const handleExport = async () => {
+    if (!asset.id) return;
+    try {
+      const dir = await pickDirectory();
+      if (!dir) return;
+      const res = await exportAssets([asset.id], dir);
+      setActionMsg(
+        res.failed > 0
+          ? `Exported ${res.exported}, failed ${res.failed}.`
+          : `Exported to ${dir}`,
+      );
+      setTimeout(() => setActionMsg(null), 3000);
+    } catch (e) {
+      setActionMsg('Export failed.');
+    }
+  };
+
   // Keyboard shortcuts: Esc close, F favorite, Enter open, arrows navigate.
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeAssetDetail();
       else if (e.key === 'f' || e.key === 'F') handleToggleFavorite();
-      else if (e.key === 'Enter' && filePath) openInShell(filePath).catch(() => {});
+      else if (e.key === 'Enter' && filePath) handleOpenFile();
       else if (e.key === 'ArrowLeft' && hasPrev) onPrev?.();
       else if (e.key === 'ArrowRight' && hasNext) onNext?.();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closeAssetDetail, handleToggleFavorite, filePath, hasPrev, hasNext, onPrev, onNext]);
 
   // Jump to the matched keyframe once the video metadata is available.
@@ -66,13 +109,6 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startTimeMs]);
 
-  const handleOpenFile = async () => {
-    if (filePath) {
-      await openInShell(filePath);
-    }
-  };
-
-  const isVideo = asset.media_type === 'video';
   // Photos use the large tier with graceful fallback; videos stream the file.
   const imageSources = [
     thumbUrl(asset, 'large'),
@@ -183,10 +219,18 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
         <div className="flex items-center gap-2 p-4 border-b border-surface-800">
           <button
             onClick={handleOpenFile}
-            className="flex-1 flex items-center justify-center gap-2 bg-surface-800 hover:bg-surface-700 text-white py-2.5 rounded-lg font-medium transition-colors"
+            className="flex-1 flex items-center justify-center gap-2 bg-primary-600 hover:bg-primary-500 text-white py-2.5 rounded-lg font-medium transition-colors"
           >
             <ExternalLink className="w-4 h-4" />
-            Open in Explorer
+            Open
+          </button>
+          <button
+            onClick={handleReveal}
+            className="flex items-center justify-center gap-2 bg-surface-800 hover:bg-surface-700 text-white px-3 py-2.5 rounded-lg font-medium transition-colors"
+            title="Show in file manager"
+          >
+            <Folder className="w-4 h-4" />
+            Reveal
           </button>
           <button
             onClick={handleToggleFavorite}
@@ -200,12 +244,17 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             <Heart className={'w-5 h-5 ' + (isFav ? 'fill-current' : '')} />
           </button>
           <button
+            onClick={handleExport}
             className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors"
-            title="Download"
+            title="Download (copy to folder)"
           >
             <Download className="w-5 h-5" />
           </button>
         </div>
+
+        {actionMsg && (
+          <div className="px-4 py-2 text-xs text-surface-300 bg-surface-800/60">{actionMsg}</div>
+        )}
 
         {/* Info panel */}
         <div className="flex-1 overflow-auto p-4 space-y-4">

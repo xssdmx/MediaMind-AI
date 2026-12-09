@@ -181,6 +181,10 @@ export async function getTaskCenter(): Promise<TaskCenter> {
   return invoke('get_task_center');
 }
 
+export async function setTaskTypePaused(taskType: string, paused: boolean) {
+  return invoke('set_task_type_paused', { taskType, paused });
+}
+
 export async function getIndexProgress(): Promise<IndexProgress> {
   return invoke('get_index_progress');
 }
@@ -252,7 +256,17 @@ export async function backupDatabase(backupPath: string) {
 }
 
 // Open file/shell
-export async function openInShell(path: string) {
-  const { openPath } = await import('@tauri-apps/plugin-opener');
-  await openPath(path);
+/** Open a file with the system default app, or a specific program. */
+export async function openPathWith(path: string, program: string | null) {
+  return invoke('open_path_with', { path, program: program || null });
+}
+
+/** Reveal a file in the OS file manager (select it where supported). */
+export async function revealInFileManager(path: string) {
+  return invoke('reveal_in_file_manager', { path });
+}
+
+/** Pick a single file (e.g. an external program executable). */
+export async function pickFile(): Promise<string | null> {
+  return open({ directory: false, multiple: false }) as Promise<string | null>;
 }

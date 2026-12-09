@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Heart, ExternalLink, Clock } from 'lucide-react';
+import { Play, Heart, ExternalLink, Clock, Info } from 'lucide-react';
 import { MediaAsset } from '../types';
 import { fileUrl, getAssetPath, thumbUrl } from '../api';
 import { useFavoritesStore } from '../stores';
@@ -7,11 +7,14 @@ import clsx from 'clsx';
 
 interface MediaCardProps {
   asset: MediaAsset;
+  /** Primary click: open the file with the configured/default program. */
   onClick?: () => void;
+  /** Click on the properties button: open the detail panel. */
+  onInfo?: () => void;
   compact?: boolean;
 }
 
-const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }) => {
+const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, onInfo, compact = false }) => {
   const favorite = useFavoritesStore((s) => (asset.id ? s.ids.includes(asset.id) : false));
   const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
   const [originalPath, setOriginalPath] = React.useState('');
@@ -88,11 +91,24 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }
 
       {/* Duration badge for videos */}
       {isVideo && asset.duration_ms && (
-        <div className="absolute bottom-2 right-2 bg-black/70 text-white text-xs px-2 py-0.5 rounded backdrop-blur-sm flex items-center gap-1">
+        <div className="absolute bottom-2 left-2 bg-black/70 text-white text-xs px-2 py-0.5 rounded backdrop-blur-sm flex items-center gap-1">
           <Clock className="w-3 h-3" />
           {formatDuration(asset.duration_ms)}
         </div>
       )}
+
+      {/* Properties button (bottom-right): opens the detail panel instead of
+          launching the file. */}
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onInfo?.();
+        }}
+        title="Properties"
+        className="absolute bottom-2 right-2 z-10 p-1.5 rounded-full bg-black/50 backdrop-blur-sm text-white/80 hover:text-white hover:bg-black/70 opacity-0 group-hover:opacity-100 transition-all"
+      >
+        <Info className="w-4 h-4" />
+      </button>
 
       {/* Favorite button */}
       <button

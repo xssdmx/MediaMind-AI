@@ -25,7 +25,7 @@ pub async fn get_app_data_dir() -> Result<String, MediaMindError> {
 /// Check if FFmpeg is available
 #[tauri::command]
 pub async fn check_ffmpeg() -> Result<bool, MediaMindError> {
-    Ok(std::process::Command::new("ffmpeg")
+    Ok(crate::process::command("ffmpeg")
         .args(["-version"])
         .output()
         .map(|o| o.status.success())
@@ -35,7 +35,7 @@ pub async fn check_ffmpeg() -> Result<bool, MediaMindError> {
 /// Check if ffprobe is available
 #[tauri::command]
 pub async fn check_ffprobe() -> Result<bool, MediaMindError> {
-    Ok(std::process::Command::new("ffprobe")
+    Ok(crate::process::command("ffprobe")
         .args(["-version"])
         .output()
         .map(|o| o.status.success())
@@ -71,4 +71,98 @@ pub async fn backup_database(
 ) -> Result<(), MediaMindError> {
     let db = state.db.read().await;
     db.backup(&backup_path)
+}
+
+/// Reveal a file in the system file manager (select it where supported).
+///
+/// "Open" alone launches the default app; this is the "show me where this file
+/// lives" action the detail panel's Explore button needs.
+#[tauri::command]
+pub async fn reveal_in_file_manager(path: String) -> Result<(), MediaMindError> {
+    let p = std::path::Path::new(&path);
+    if !p.exists() {
+        return Err(MediaMindError::NotFound(format!(
+            "File not found: {}",
+            path
+        )));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        // explorer frequently returns a non-zero exit code even on success, so
+        // we only care that the process launched.
+        crate::process::command("explorer")
+            .arg("/select,")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| MediaMindError::Config(format!("Failed to open Explorer: {}", e)))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::process::command("open")
+            .arg("-R")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| MediaMindError::Config(format!("Failed to open Finder: {}", e)))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = p
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_else(|| p.to_path_buf());
+        crate::process::command("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| MediaMindError::Config(format!("Failed to open file manager: {}", e)))?;
+    }
+
+    Ok(())
+}
+
+/// Open a file with the system default app, or with a specific executable when
+/// `program` is provided (configured per media type in Settings).
+#[tauri::command]
+pub async fn open_path_with(path: String, program: Option<String>) -> Result<(), MediaMindError> {
+    let p = std::path::Path::new(&path);
+    if !p.exists() {
+        return Err(MediaMindError::NotFound(format!(
+            "File not found: {}",
+            path
+        )));
+    }
+
+    if let Some(prog) = program.filter(|s| !s.trim().is_empty()) {
+        crate::process::command(prog.trim())
+            .arg(&path)
+            .spawn()
+            .map_err(|e| {
+                MediaMindError::Config(format!("Failed to launch '{}': {}", prog.trim(), e))
+            })?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        crate::process::command("explorer")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| MediaMindError::Config(format!("Failed to open file: {}", e)))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::process::command("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| MediaMindError::Config(format!("Failed to open file: {}", e)))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        crate::process::command("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| MediaMindError::Config(format!("Failed to open file: {}", e)))?;
+    }
+
+    Ok(())
 }

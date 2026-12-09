@@ -165,7 +165,7 @@ impl ThumbnailGenerator {
             .join(format!("{}_1280.jpg", asset_id));
         let timestamp = timestamp_secs.unwrap_or(0.0);
 
-        let result = std::process::Command::new("ffmpeg")
+        let result = crate::process::command("ffmpeg")
             .args([
                 "-y",
                 "-ss",
@@ -242,7 +242,7 @@ impl ThumbnailGenerator {
                 .join(format!("{}_frame_{}.jpg", asset_id, idx));
 
             let timestamp_secs = (*ts_ms as f64) / 1000.0;
-            let result = std::process::Command::new("ffmpeg")
+            let result = crate::process::command("ffmpeg")
                 .args([
                     "-y",
                     "-ss",

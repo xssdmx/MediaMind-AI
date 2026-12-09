@@ -105,6 +105,7 @@ export interface TaskStageStat {
 
 export interface TaskCenter {
   is_running: boolean;
+  paused_types: string[];
   stages: TaskStageStat[];
 }
 

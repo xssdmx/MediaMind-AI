@@ -53,6 +53,8 @@ struct EngineState {
     is_running: bool,
     current_task: Option<TaskInfo>,
     total_processed: i64,
+    /// Task types temporarily disabled by the user (paused individually).
+    paused_types: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,9 +107,14 @@ impl TaskEngine {
                     break;
                 }
 
-                // Get next pending task
+                // Get next pending task, skipping individually paused stages so
+                // one paused task type does not block the others.
                 let task_repo = TaskRepository::new(&db);
-                let next_tasks = match task_repo.get_next(None, 5) {
+                let paused: Vec<String> = {
+                    let s = state.read().await;
+                    s.paused_types.iter().cloned().collect()
+                };
+                let next_tasks = match task_repo.get_next_excluding(&paused, 5) {
                     Ok(tasks) if !tasks.is_empty() => tasks,
                     _ => {
                         // No tasks available, sleep a bit
@@ -138,6 +145,28 @@ impl TaskEngine {
     /// Check if engine is running
     pub async fn is_running(&self) -> bool {
         self.state.read().await.is_running
+    }
+
+    /// Pause or resume a single task type. Pending tasks of that type stay in
+    /// the queue and resume in order once re-enabled.
+    pub async fn set_paused(&self, task_type: &str, paused: bool) {
+        let mut state = self.state.write().await;
+        if paused {
+            state.paused_types.insert(task_type.to_string());
+        } else {
+            state.paused_types.remove(task_type);
+        }
+    }
+
+    /// Task types currently paused individually.
+    pub async fn paused_types(&self) -> Vec<String> {
+        self.state
+            .read()
+            .await
+            .paused_types
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Queue tasks for all unindexed assets.
@@ -602,7 +631,7 @@ impl TaskEngine {
 /// Check whether the `ffmpeg` CLI is on PATH. Used to gate video frame
 /// extraction so a missing binary does not produce thousands of failed tasks.
 fn ffmpeg_available() -> bool {
-    std::process::Command::new("ffmpeg")
+    crate::process::command("ffmpeg")
         .args(["-version"])
         .output()
         .map(|o| o.status.success())

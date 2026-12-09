@@ -7,7 +7,7 @@ import MediaCard from './components/MediaCard';
 import AssetDetail from './components/AssetDetail';
 import AddSourceModal from './components/AddSourceModal';
 import IndexingStatus from './components/IndexingStatus';
-import { useSourcesStore, useAssetsStore, useUIStore, useSearchStore, useFavoritesStore } from './stores';
+import { useSourcesStore, useAssetsStore, useUIStore, useSearchStore, useFavoritesStore, useSettingsStore } from './stores';
 import {
   listSources,
   getAssets,
@@ -31,7 +31,10 @@ import {
   search,
   fileUrl,
   thumbUrl,
-  openInShell,
+  openPathWith,
+  revealInFileManager,
+  pickFile,
+  setTaskTypePaused,
   removeSource,
   scanSource,
   startIndexing,
@@ -160,9 +163,10 @@ const AllMediaPage: React.FC = () => {
     setLoading(true);
     try {
       const mediaType = filter.mediaType ?? undefined;
+      const sourceId = filter.sourceId ?? undefined;
       const [data, count] = await Promise.all([
-        getAssets({ mediaType, limit: PAGE_SIZE, offset: 0 }),
-        getAssetCount(undefined, mediaType),
+        getAssets({ sourceId, mediaType, limit: PAGE_SIZE, offset: 0 }),
+        getAssetCount(sourceId, mediaType),
       ]);
       setAssets(data);
       setTotal(count);
@@ -170,7 +174,7 @@ const AllMediaPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [filter.mediaType, setAssets, setLoading]);
+  }, [filter.mediaType, filter.sourceId, setAssets, setLoading]);
 
   useEffect(() => {
     loadFirstPage();
@@ -181,7 +185,13 @@ const AllMediaPage: React.FC = () => {
     setLoadingMore(true);
     try {
       const mediaType = filter.mediaType ?? undefined;
-      const data = await getAssets({ mediaType, limit: PAGE_SIZE, offset: assets.length });
+      const sourceId = filter.sourceId ?? undefined;
+      const data = await getAssets({
+        sourceId,
+        mediaType,
+        limit: PAGE_SIZE,
+        offset: assets.length,
+      });
       appendAssets(data);
       setHasMore(assets.length + data.length < total);
     } finally {
@@ -236,6 +246,23 @@ const AllMediaPage: React.FC = () => {
               ? `${displayedAssets.length} search results`
               : `${assets.length} of ${total} items`}
           </p>
+          {filter.sourceId && (
+            <div className="mt-2 inline-flex items-center gap-2 bg-primary-600/15 text-primary-300 text-xs px-2.5 py-1 rounded-full">
+              <span>
+                Source:{' '}
+                {sources.find((s) => s.source.id === filter.sourceId)?.source.display_name ||
+                  sources.find((s) => s.source.id === filter.sourceId)?.source.root_path ||
+                  filter.sourceId}
+              </span>
+              <button
+                onClick={() => setFilter({ sourceId: null })}
+                className="hover:text-white"
+                title="Clear source filter"
+              >
+                ✕
+              </button>
+            </div>
+          )}
         </div>
         <SearchBar />
       </div>
@@ -262,7 +289,8 @@ const AllMediaPage: React.FC = () => {
       <MediaGrid
         assets={displayedAssets}
         loading={loading}
-        onAssetClick={(a) => {
+        onAssetClick={(a) => openAssetExternally(a)}
+        onAssetInfo={(a) => {
           if (!a.id) return;
           const hit = results.find((r) => r.asset?.id === a.id);
           openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
@@ -330,7 +358,8 @@ const SearchPage: React.FC = () => {
         <MediaGrid
           assets={results.map((r) => r.asset!).filter(Boolean)}
           loading={loading}
-          onAssetClick={(a) => {
+          onAssetClick={(a) => openAssetExternally(a)}
+          onAssetInfo={(a) => {
             if (!a.id) return;
             const hit = results.find((r) => r.asset?.id === a.id);
             openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
@@ -490,7 +519,8 @@ const FavoritesPage: React.FC = () => {
       <MediaGrid
         assets={assets}
         loading={loading}
-        onAssetClick={(a) => a.id && openAssetDetail(a.id)}
+        onAssetClick={(a) => openAssetExternally(a)}
+        onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
         emptyMessage="No favorites yet. Click the heart icon on any item to add it here."
       />
     </div>
@@ -686,7 +716,11 @@ const CollectionDetailPage: React.FC = () => {
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
           {assets.map((asset) => (
             <div key={asset.id} className="relative group">
-              <MediaCard asset={asset} onClick={() => asset.id && openAssetDetail(asset.id)} />
+              <MediaCard
+                asset={asset}
+                onClick={() => openAssetExternally(asset)}
+                onInfo={() => asset.id && openAssetDetail(asset.id)}
+              />
               <button
                 onClick={() => asset.id && handleRemove(asset.id)}
                 className="absolute top-1 right-1 bg-black/70 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity"
@@ -775,7 +809,7 @@ const DuplicatesPage: React.FC = () => {
                         onClick={() =>
                           asset.id &&
                           getAssetPath(asset.id)
-                            .then((p) => openInShell(p))
+                            .then((p) => revealInFileManager(p))
                             .catch(() => {})
                         }
                         className="text-primary-400 hover:text-primary-300"
@@ -1008,6 +1042,7 @@ const TaskCenterPage: React.FC = () => {
           const done = stage.completed;
           const pct = stage.total > 0 ? (done / stage.total) * 100 : 0;
           const isIdle = stage.total === 0;
+          const paused = data?.paused_types.includes(stage.task_type) ?? false;
           return (
             <div
               key={stage.task_type}
@@ -1016,19 +1051,43 @@ const TaskCenterPage: React.FC = () => {
               <div className="flex items-center justify-between mb-2">
                 <span className="text-white text-sm font-medium">
                   {STAGE_LABELS[stage.task_type] ?? stage.task_type}
+                  {paused && (
+                    <span className="ml-2 text-xs text-yellow-400">paused</span>
+                  )}
                 </span>
-                <span className="text-xs text-surface-400">
-                  {isIdle
-                    ? 'No tasks'
-                    : `${done} / ${stage.total} done` +
-                      (stage.failed > 0 ? ` · ${stage.failed} failed` : '') +
-                      (stage.running > 0 ? ` · ${stage.running} running` : '') +
-                      (stage.pending > 0 ? ` · ${stage.pending} pending` : '')}
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-surface-400">
+                    {isIdle
+                      ? 'No tasks'
+                      : `${done} / ${stage.total} done` +
+                        (stage.failed > 0 ? ` · ${stage.failed} failed` : '') +
+                        (stage.running > 0 ? ` · ${stage.running} running` : '') +
+                        (stage.pending > 0 ? ` · ${stage.pending} pending` : '')}
+                  </span>
+                  <button
+                    onClick={() =>
+                      run(() => setTaskTypePaused(stage.task_type, !paused))
+                    }
+                    disabled={busy || isIdle}
+                    className={
+                      'text-xs px-2.5 py-1 rounded-md disabled:opacity-40 ' +
+                      (paused
+                        ? 'bg-primary-600/20 text-primary-300 hover:bg-primary-600/30'
+                        : 'bg-surface-700 text-surface-300 hover:bg-surface-600')
+                    }
+                  >
+                    {paused ? 'Resume' : 'Pause'}
+                  </button>
+                </div>
               </div>
               <div className="h-1.5 bg-surface-700 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-primary-500 to-primary-400 transition-all duration-500"
+                  className={
+                    'h-full transition-all duration-500 ' +
+                    (paused
+                      ? 'bg-yellow-500/70'
+                      : 'bg-gradient-to-r from-primary-500 to-primary-400')
+                  }
                   style={{ width: `${pct}%` }}
                 />
               </div>
@@ -1049,6 +1108,15 @@ const SettingsPage: React.FC = () => {
   const [modelInfo, setModelInfo] = useState<any>(null);
   const [ffmpegOk, setFfmpegOk] = useState<boolean | null>(null);
   const [stats, setStats] = useState<any>(null);
+  const imageOpener = useSettingsStore((s) => s.imageOpener);
+  const videoOpener = useSettingsStore((s) => s.videoOpener);
+  const setImageOpener = useSettingsStore((s) => s.setImageOpener);
+  const setVideoOpener = useSettingsStore((s) => s.setVideoOpener);
+
+  const browseOpener = async (setter: (v: string) => void) => {
+    const p = await pickFile();
+    if (p) setter(p);
+  };
 
   useEffect(() => {
     getModelInfo().then(setModelInfo).catch(() => {});
@@ -1128,6 +1196,46 @@ const SettingsPage: React.FC = () => {
           )}
         </section>
 
+        {/* Default opening programs */}
+        <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
+          <h2 className="text-white font-semibold mb-1">Default Opening Programs</h2>
+          <p className="text-surface-500 text-xs mb-4">
+            What opens when you click a media item in the grid. Leave empty to use the
+            system default application.
+          </p>
+          <div className="space-y-3">
+            {[
+              { label: 'Open images with', value: imageOpener, set: setImageOpener },
+              { label: 'Open videos with', value: videoOpener, set: setVideoOpener },
+            ].map((row) => (
+              <div key={row.label} className="flex items-center gap-3">
+                <span className="text-sm text-surface-300 w-40 shrink-0">{row.label}</span>
+                <input
+                  type="text"
+                  value={row.value}
+                  onChange={(e) => row.set(e.target.value)}
+                  placeholder="System default"
+                  className="flex-1 bg-surface-900 border border-surface-700 focus:border-primary-500 rounded-lg px-3 py-2 text-sm text-white outline-none"
+                />
+                <button
+                  onClick={() => browseOpener(row.set)}
+                  className="bg-surface-700 hover:bg-surface-600 text-surface-200 text-sm px-3 py-2 rounded-lg"
+                >
+                  Browse…
+                </button>
+                <button
+                  onClick={() => row.set('')}
+                  disabled={!row.value}
+                  className="text-surface-500 hover:text-white text-sm px-2 disabled:opacity-40"
+                  title="Use system default"
+                >
+                  Reset
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+
         {/* Privacy */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
           <h2 className="text-white font-semibold mb-4">Privacy</h2>
@@ -1168,6 +1276,23 @@ function formatShortDate(ts: number | null): string {
     return new Date(ts * 1000).toLocaleDateString();
   } catch {
     return 'Unknown date';
+  }
+}
+
+/**
+ * Open a media file with the user-configured program for its type, or the OS
+ * default when none is set. Used by the grid card body click.
+ */
+async function openAssetExternally(asset: MediaAsset) {
+  if (!asset.id) return;
+  try {
+    const path = await getAssetPath(asset.id);
+    const settings = useSettingsStore.getState();
+    const program =
+      asset.media_type === 'video' ? settings.videoOpener : settings.imageOpener;
+    await openPathWith(path, program || null);
+  } catch (err) {
+    console.error('Failed to open file:', err);
   }
 }
 

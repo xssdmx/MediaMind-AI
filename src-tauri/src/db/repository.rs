@@ -819,6 +819,39 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
+    /// Fetch pending tasks while excluding one or more task types. Used by the
+    /// engine so an individually paused stage does not block the other stages.
+    pub fn get_next_excluding(
+        &self,
+        exclude_types: &[String],
+        limit: i64,
+    ) -> Result<Vec<MediaTask>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut sql = String::from(
+                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries",
+            );
+            if !exclude_types.is_empty() {
+                let placeholders = vec!["?"; exclude_types.len()].join(", ");
+                sql.push_str(&format!(" AND task_type NOT IN ({})", placeholders));
+            }
+            sql.push_str(" ORDER BY created_at ASC LIMIT ?");
+
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = exclude_types
+                .iter()
+                .map(|t| Box::new(t.clone()) as Box<dyn rusqlite::ToSql>)
+                .collect();
+            params.push(Box::new(limit));
+            let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|b| b.as_ref()).collect();
+            let mut stmt = conn.prepare(&sql)?;
+            let tasks = stmt
+                .query_map(rusqlite::params_from_iter(refs.iter()), |row| {
+                    Self::read_task(row)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(tasks)
+        })
+    }
+
     pub fn update_status(
         &self,
         id: i64,

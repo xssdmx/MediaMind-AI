@@ -209,7 +209,7 @@ pub fn extract_video_metadata(path: &Path) -> Result<VideoMetadata, MediaMindErr
     let mut meta = VideoMetadata::default();
 
     // Try to use ffprobe via subprocess
-    if let Ok(output) = std::process::Command::new("ffprobe")
+    if let Ok(output) = crate::process::command("ffprobe")
         .args([
             "-v",
             "quiet",

@@ -17,6 +17,7 @@ pub mod db;
 pub mod error;
 pub mod fs;
 pub mod metadata;
+pub mod process;
 pub mod scanner;
 pub mod search;
 pub mod task;
@@ -144,6 +145,7 @@ pub fn run() {
             commands::tasks::get_index_progress,
             commands::tasks::is_indexing,
             commands::tasks::get_task_center,
+            commands::tasks::set_task_type_paused,
             // Collections
             commands::collections::create_collection,
             commands::collections::list_collections,
@@ -161,6 +163,8 @@ pub fn run() {
             commands::system::check_ffprobe,
             commands::system::get_model_info,
             commands::system::backup_database,
+            commands::system::reveal_in_file_manager,
+            commands::system::open_path_with,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

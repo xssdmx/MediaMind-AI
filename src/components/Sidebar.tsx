@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   FolderOpen,
   Search,
@@ -50,6 +50,16 @@ const NavItem: React.FC<{
 const Sidebar: React.FC = () => {
   const { sources, setSources } = useSourcesStore();
   const { stats, toggleAddSource, sidebarCollapsed, setStats } = useUIStore();
+  const navigate = useNavigate();
+  const filter = useAssetsStore((s) => s.filter);
+  const setFilter = useAssetsStore((s) => s.setFilter);
+
+  const handleSelectSource = (sourceId: string) => {
+    // Toggle: clicking the active source again clears the filter.
+    const next = filter.sourceId === sourceId ? null : sourceId;
+    setFilter({ sourceId: next });
+    navigate('/');
+  };
 
   const handleRemoveSource = async (
     e: React.MouseEvent,
@@ -202,9 +212,23 @@ const Sidebar: React.FC = () => {
             {sources.map((source) => (
               <div
                 key={source.source.id}
-                className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-surface-800/50 cursor-pointer group"
+                onClick={() => handleSelectSource(source.source.id)}
+                className={clsx(
+                  'flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer group transition-colors',
+                  filter.sourceId === source.source.id
+                    ? 'bg-primary-600/20'
+                    : 'hover:bg-surface-800/50',
+                )}
+                title={`Show only ${source.source.display_name || getSourceName(source.source.root_path)}`}
               >
-                <HardDrive className="w-4 h-4 text-surface-500" />
+                <HardDrive
+                  className={clsx(
+                    'w-4 h-4',
+                    filter.sourceId === source.source.id
+                      ? 'text-primary-400'
+                      : 'text-surface-500',
+                  )}
+                />
                 <div className="flex-1 min-w-0">
                   <p className="text-sm text-surface-300 truncate">
                     {source.source.display_name || getSourceName(source.source.root_path)}

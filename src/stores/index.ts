@@ -28,6 +28,7 @@ interface AssetsState {
   offset: number;
   filter: {
     mediaType: string | null;
+    sourceId: string | null;
     favoriteOnly: boolean;
     offlineOnly: boolean;
   };
@@ -45,6 +46,7 @@ export const useAssetsStore = create<AssetsState>((set) => ({
   offset: 0,
   filter: {
     mediaType: null,
+    sourceId: null,
     favoriteOnly: false,
     offlineOnly: false,
   },
@@ -144,8 +146,49 @@ export const useFavoritesStore = create<FavoritesState>((set, get) => ({
   },
 }));
 
-interface UIState {
-  stats: DbStats | null;
+/**
+ * Local UI preferences (persisted to localStorage).
+ *
+ * `imageOpener` / `videoOpener` are absolute paths to a program, or empty for
+ * "system default". They control what happens when a media item is opened.
+ */
+interface SettingsState {
+  imageOpener: string;
+  videoOpener: string;
+  setImageOpener: (v: string) => void;
+  setVideoOpener: (v: string) => void;
+}
+
+const readPref = (key: string) => {
+  try {
+    return localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+};
+const writePref = (key: string, value: string) => {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+};
+
+export const useSettingsStore = create<SettingsState>((set) => ({
+  imageOpener: readPref('mm.imageOpener'),
+  videoOpener: readPref('mm.videoOpener'),
+  setImageOpener: (v) => {
+    writePref('mm.imageOpener', v);
+    set({ imageOpener: v });
+  },
+  setVideoOpener: (v) => {
+    writePref('mm.videoOpener', v);
+    set({ videoOpener: v });
+  },
+}));
+
+interface UIState {  stats: DbStats | null;
   collections: CollectionWithCount[];
   showAddSource: boolean;
   showAssetDetail: boolean;

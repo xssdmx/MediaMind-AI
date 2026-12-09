@@ -6,7 +6,10 @@ import { MediaGridSkeleton as _MediaGridSkeleton } from './Skeletons';
 interface MediaGridProps {
   assets: MediaAsset[];
   loading?: boolean;
+  /** Called when a card is clicked: open the file externally. */
   onAssetClick?: (asset: MediaAsset) => void;
+  /** Called by the card's properties button: open the detail panel. */
+  onAssetInfo?: (asset: MediaAsset) => void;
   emptyMessage?: string;
 }
 
@@ -14,6 +17,7 @@ const MediaGrid: React.FC<MediaGridProps> = ({
   assets,
   loading = false,
   onAssetClick,
+  onAssetInfo,
   emptyMessage = 'No media found. Try adding a source from the sidebar.',
 }) => {
   if (loading) {
@@ -47,7 +51,11 @@ const MediaGrid: React.FC<MediaGridProps> = ({
     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
       {assets.map((asset, idx) => (
         <div key={asset.id ?? idx} className="fade-in">
-          <MediaCard asset={asset} onClick={() => onAssetClick?.(asset)} />
+          <MediaCard
+            asset={asset}
+            onClick={() => onAssetClick?.(asset)}
+            onInfo={() => onAssetInfo?.(asset)}
+          />
         </div>
       ))}
     </div>
