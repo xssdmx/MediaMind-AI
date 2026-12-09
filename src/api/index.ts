@@ -91,15 +91,23 @@ export async function pickDirectory(): Promise<string | null> {
 }
 
 // Asset Management
+export type AssetSortBy = 'captured' | 'modified' | 'imported' | 'name' | 'size' | 'folder';
+
 export async function getAssets(params: {
   sourceId?: string;
   mediaType?: string;
+  folder?: string;
+  sortBy?: AssetSortBy;
+  sortOrder?: 'asc' | 'desc';
   limit?: number;
   offset?: number;
 }): Promise<MediaAsset[]> {
   return invoke('get_assets', {
     sourceId: params.sourceId ?? null,
     mediaType: params.mediaType ?? null,
+    folder: params.folder ?? null,
+    sortBy: params.sortBy ?? 'captured',
+    sortOrder: params.sortOrder ?? 'desc',
     limit: params.limit ?? 100,
     offset: params.offset ?? 0,
   });
@@ -113,10 +121,24 @@ export async function getAssetPath(assetId: number): Promise<string> {
   return invoke('get_asset_path', { assetId });
 }
 
-export async function getAssetCount(sourceId?: string, mediaType?: string): Promise<number> {
+export interface FolderInfo {
+  path: string;
+  count: number;
+}
+
+export async function getAssetFolders(sourceId?: string): Promise<FolderInfo[]> {
+  return invoke('get_asset_folders', { sourceId: sourceId ?? null });
+}
+
+export async function getAssetCount(
+  sourceId?: string,
+  mediaType?: string,
+  folder?: string,
+): Promise<number> {
   return invoke('get_asset_count', {
     sourceId: sourceId ?? null,
     mediaType: mediaType ?? null,
+    folder: folder ?? null,
   });
 }
 

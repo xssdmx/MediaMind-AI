@@ -128,6 +128,7 @@ pub fn run() {
             commands::assets::get_asset,
             commands::assets::get_asset_path,
             commands::assets::get_asset_count,
+            commands::assets::get_asset_folders,
             commands::assets::get_duplicates,
             commands::assets::toggle_favorite,
             commands::assets::is_favorite,

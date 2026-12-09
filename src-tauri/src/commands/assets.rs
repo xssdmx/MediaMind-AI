@@ -9,20 +9,26 @@ use serde::Serialize;
 use std::sync::Arc;
 use tauri::State;
 
-/// Get all assets with optional filtering
+/// Get all assets with optional filtering, folder scope and sorting
 #[tauri::command]
 pub async fn get_assets(
     state: State<'_, Arc<AppState>>,
     source_id: Option<String>,
     media_type: Option<String>,
+    folder: Option<String>,
+    sort_by: Option<String>,
+    sort_order: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<MediaAsset>, MediaMindError> {
     let db = state.db.read().await;
     let repo = MediaAssetRepository::new(&db);
-    repo.list(
+    repo.list_filtered(
         source_id.as_deref(),
         media_type.as_deref(),
+        folder.as_deref(),
+        sort_by.as_deref().unwrap_or("captured"),
+        sort_order.as_deref().unwrap_or("desc"),
         limit.unwrap_or(100),
         offset.unwrap_or(0),
     )
@@ -69,10 +75,36 @@ pub async fn get_asset_count(
     state: State<'_, Arc<AppState>>,
     source_id: Option<String>,
     media_type: Option<String>,
+    folder: Option<String>,
 ) -> Result<i64, MediaMindError> {
     let db = state.db.read().await;
     let repo = MediaAssetRepository::new(&db);
-    repo.count_filtered(source_id.as_deref(), media_type.as_deref())
+    repo.count_query(
+        source_id.as_deref(),
+        media_type.as_deref(),
+        folder.as_deref(),
+    )
+}
+
+/// Folder tree (relative paths + counts) for the folder filter
+#[derive(Debug, Serialize)]
+pub struct FolderInfo {
+    pub path: String,
+    pub count: i64,
+}
+
+#[tauri::command]
+pub async fn get_asset_folders(
+    state: State<'_, Arc<AppState>>,
+    source_id: Option<String>,
+) -> Result<Vec<FolderInfo>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = MediaAssetRepository::new(&db);
+    Ok(repo
+        .list_folders(source_id.as_deref())?
+        .into_iter()
+        .map(|(path, count)| FolderInfo { path, count })
+        .collect())
 }
 
 /// Get duplicate assets

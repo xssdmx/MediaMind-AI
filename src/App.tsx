@@ -18,6 +18,7 @@ import {
   getAssetsByIds,
   getFavorites,
   getAssetCount,
+  getAssetFolders,
   listCollections,
   createCollection,
   getCollection,
@@ -41,6 +42,7 @@ import {
   stopIndexing,
   cancelIndexing,
   getTaskCenter,
+  AssetSortBy,
 } from './api';
 import { MediaAsset, TaskCenter } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
@@ -154,6 +156,7 @@ const AllMediaPage: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [folders, setFolders] = useState<{ path: string; count: number }[]>([]);
   const isSearching = query.trim().length > 0;
   const displayedAssets: MediaAsset[] = isSearching
     ? results.map((r) => r.asset!).filter(Boolean)
@@ -164,9 +167,18 @@ const AllMediaPage: React.FC = () => {
     try {
       const mediaType = filter.mediaType ?? undefined;
       const sourceId = filter.sourceId ?? undefined;
+      const folder = filter.folder ?? undefined;
       const [data, count] = await Promise.all([
-        getAssets({ sourceId, mediaType, limit: PAGE_SIZE, offset: 0 }),
-        getAssetCount(sourceId, mediaType),
+        getAssets({
+          sourceId,
+          mediaType,
+          folder,
+          sortBy: filter.sortBy as AssetSortBy,
+          sortOrder: filter.sortOrder,
+          limit: PAGE_SIZE,
+          offset: 0,
+        }),
+        getAssetCount(sourceId, mediaType, folder),
       ]);
       setAssets(data);
       setTotal(count);
@@ -174,11 +186,26 @@ const AllMediaPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [filter.mediaType, filter.sourceId, setAssets, setLoading]);
+  }, [
+    filter.mediaType,
+    filter.sourceId,
+    filter.folder,
+    filter.sortBy,
+    filter.sortOrder,
+    setAssets,
+    setLoading,
+  ]);
 
   useEffect(() => {
     loadFirstPage();
   }, [loadFirstPage]);
+
+  // Refresh the folder list whenever the source scope changes.
+  useEffect(() => {
+    getAssetFolders(filter.sourceId ?? undefined)
+      .then(setFolders)
+      .catch(() => setFolders([]));
+  }, [filter.sourceId]);
 
   const loadMore = async () => {
     if (loadingMore || !hasMore) return;
@@ -186,9 +213,13 @@ const AllMediaPage: React.FC = () => {
     try {
       const mediaType = filter.mediaType ?? undefined;
       const sourceId = filter.sourceId ?? undefined;
+      const folder = filter.folder ?? undefined;
       const data = await getAssets({
         sourceId,
         mediaType,
+        folder,
+        sortBy: filter.sortBy as any,
+        sortOrder: filter.sortOrder,
         limit: PAGE_SIZE,
         offset: assets.length,
       });
@@ -204,6 +235,28 @@ const AllMediaPage: React.FC = () => {
     { label: 'Photos', value: 'photo' },
     { label: 'Videos', value: 'video' },
   ];
+
+  const sortOptions: { label: string; value: string }[] = [
+    { label: 'Date taken', value: 'captured' },
+    { label: 'Date modified', value: 'modified' },
+    { label: 'Date added', value: 'imported' },
+    { label: 'File name', value: 'name' },
+    { label: 'File size', value: 'size' },
+    { label: 'Folder', value: 'folder' },
+  ];
+
+  // When sorting by folder, group the loaded page under folder headers.
+  const groupedByFolder: { folder: string; items: MediaAsset[] }[] = (() => {
+    if (isSearching || filter.sortBy !== 'folder') return [];
+    const map = new Map<string, MediaAsset[]>();
+    for (const a of displayedAssets) {
+      const parent =
+        a.relative_path.replace(/\\/g, '/').split('/').slice(0, -1).join('/') || '.';
+      if (!map.has(parent)) map.set(parent, []);
+      map.get(parent)!.push(a);
+    }
+    return Array.from(map.entries()).map(([folder, items]) => ({ folder, items }));
+  })();
 
   // First-run onboarding when the library has no sources yet.
   if (!isSearching && sources.length === 0 && !loading) {
@@ -268,7 +321,7 @@ const AllMediaPage: React.FC = () => {
       </div>
 
       {!isSearching && (
-        <div className="flex items-center gap-2 mb-5">
+        <div className="flex flex-wrap items-center gap-2 mb-5">
           {filterTabs.map((tab) => (
             <button
               key={tab.label}
@@ -283,20 +336,93 @@ const AllMediaPage: React.FC = () => {
               {tab.label}
             </button>
           ))}
+
+          <div className="flex-1" />
+
+          {/* Folder filter */}
+          <select
+            value={filter.folder ?? ''}
+            onChange={(e) => setFilter({ folder: e.target.value || null })}
+            className="bg-surface-800 text-surface-300 text-sm rounded-lg px-3 py-1.5 outline-none border border-surface-700 focus:border-primary-500 max-w-[220px]"
+            title="Filter by folder"
+          >
+            <option value="">All folders</option>
+            {folders.map((f) => (
+              <option key={f.path || '__root__'} value={f.path}>
+                {f.path || '(root)'} ({f.count})
+              </option>
+            ))}
+          </select>
+
+          {/* Sort */}
+          <select
+            value={filter.sortBy}
+            onChange={(e) => setFilter({ sortBy: e.target.value })}
+            className="bg-surface-800 text-surface-300 text-sm rounded-lg px-3 py-1.5 outline-none border border-surface-700 focus:border-primary-500"
+            title="Sort by"
+          >
+            {sortOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={() =>
+              setFilter({ sortOrder: filter.sortOrder === 'asc' ? 'desc' : 'asc' })
+            }
+            className="bg-surface-800 hover:bg-surface-700 text-surface-300 text-sm px-3 py-1.5 rounded-lg border border-surface-700"
+            title={filter.sortOrder === 'asc' ? 'Ascending' : 'Descending'}
+          >
+            {filter.sortOrder === 'asc' ? '↑ Asc' : '↓ Desc'}
+          </button>
         </div>
       )}
 
-      <MediaGrid
-        assets={displayedAssets}
-        loading={loading}
-        onAssetClick={(a) => openAssetExternally(a)}
-        onAssetInfo={(a) => {
-          if (!a.id) return;
-          const hit = results.find((r) => r.asset?.id === a.id);
-          openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
-        }}
-        emptyMessage={isSearching ? 'No media matches your search.' : undefined}
-      />
+      {filter.folder && !isSearching && (
+        <div className="mb-3">
+          <span className="inline-flex items-center gap-2 bg-surface-800 text-surface-300 text-xs px-2.5 py-1 rounded-full">
+            Folder: {filter.folder}
+            <button
+              onClick={() => setFilter({ folder: null })}
+              className="hover:text-white"
+              title="Clear folder filter"
+            >
+              ✕
+            </button>
+          </span>
+        </div>
+      )}
+
+      {!isSearching && filter.sortBy === 'folder' && groupedByFolder.length > 0 ? (
+        <div className="space-y-6">
+          {groupedByFolder.map((group) => (
+            <div key={group.folder}>
+              <h3 className="text-sm font-medium text-surface-400 mb-2">
+                {group.folder} <span className="text-surface-600">({group.items.length})</span>
+              </h3>
+              <MediaGrid
+                assets={group.items}
+                onAssetClick={(a) => openAssetExternally(a)}
+                onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
+              />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <MediaGrid
+          assets={displayedAssets}
+          loading={loading}
+          onAssetClick={(a) => openAssetExternally(a)}
+          onAssetInfo={(a) => {
+            if (!a.id) return;
+            const hit = results.find((r) => r.asset?.id === a.id);
+            openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
+          }}
+          emptyMessage={isSearching ? 'No media matches your search.' : undefined}
+        />
+      )}
 
       {!isSearching && hasMore && displayedAssets.length > 0 && (
         <div className="flex justify-center mt-6">

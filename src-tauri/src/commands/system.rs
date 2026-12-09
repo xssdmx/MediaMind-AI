@@ -132,36 +132,67 @@ pub async fn open_path_with(path: String, program: Option<String>) -> Result<(),
         )));
     }
 
-    if let Some(prog) = program.filter(|s| !s.trim().is_empty()) {
-        crate::process::command(prog.trim())
-            .arg(&path)
-            .spawn()
-            .map_err(|e| {
-                MediaMindError::Config(format!("Failed to launch '{}': {}", prog.trim(), e))
-            })?;
-        return Ok(());
-    }
+    let program = program.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    #[cfg(target_os = "windows")]
-    {
-        crate::process::command("explorer")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| MediaMindError::Config(format!("Failed to open file: {}", e)))?;
-    }
+    // On macOS an "app" is a .app bundle directory, which cannot be executed
+    // directly with the file as an argument — it must be launched via
+    // `open -a <bundle> <file>`. This is the fix for choosing an app from
+    // /Applications in Settings and having nothing happen.
     #[cfg(target_os = "macos")]
     {
-        crate::process::command("open")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| MediaMindError::Config(format!("Failed to open file: {}", e)))?;
+        if let Some(prog) = program {
+            let is_bundle =
+                std::path::Path::new(prog).is_dir() || prog.to_lowercase().ends_with(".app");
+            let mut cmd = if is_bundle {
+                let mut c = crate::process::command("open");
+                c.arg("-a").arg(prog);
+                c
+            } else {
+                crate::process::command(prog)
+            };
+            cmd.arg(&path).spawn().map_err(|e| {
+                MediaMindError::Config(format!("Failed to launch '{}': {}", prog, e))
+            })?;
+        } else {
+            crate::process::command("open")
+                .arg(&path)
+                .spawn()
+                .map_err(|e| MediaMindError::Config(format!("Failed to open file: {}", e)))?;
+        }
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+
+    #[cfg(not(target_os = "macos"))]
     {
-        crate::process::command("xdg-open")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| MediaMindError::Config(format!("Failed to open file: {}", e)))?;
+        match program {
+            Some(prog) => {
+                crate::process::command(prog)
+                    .arg(&path)
+                    .spawn()
+                    .map_err(|e| {
+                        MediaMindError::Config(format!("Failed to launch '{}': {}", prog, e))
+                    })?;
+            }
+            None => {
+                #[cfg(target_os = "windows")]
+                {
+                    crate::process::command("explorer")
+                        .arg(&path)
+                        .spawn()
+                        .map_err(|e| {
+                            MediaMindError::Config(format!("Failed to open file: {}", e))
+                        })?;
+                }
+                #[cfg(all(unix, not(target_os = "macos")))]
+                {
+                    crate::process::command("xdg-open")
+                        .arg(&path)
+                        .spawn()
+                        .map_err(|e| {
+                            MediaMindError::Config(format!("Failed to open file: {}", e))
+                        })?;
+                }
+            }
+        }
     }
 
     Ok(())

@@ -29,6 +29,9 @@ interface AssetsState {
   filter: {
     mediaType: string | null;
     sourceId: string | null;
+    folder: string | null;
+    sortBy: string;
+    sortOrder: 'asc' | 'desc';
     favoriteOnly: boolean;
     offlineOnly: boolean;
   };
@@ -47,6 +50,9 @@ export const useAssetsStore = create<AssetsState>((set) => ({
   filter: {
     mediaType: null,
     sourceId: null,
+    folder: null,
+    sortBy: 'captured',
+    sortOrder: 'desc',
     favoriteOnly: false,
     offlineOnly: false,
   },

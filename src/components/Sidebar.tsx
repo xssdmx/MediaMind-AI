@@ -57,7 +57,7 @@ const Sidebar: React.FC = () => {
   const handleSelectSource = (sourceId: string) => {
     // Toggle: clicking the active source again clears the filter.
     const next = filter.sourceId === sourceId ? null : sourceId;
-    setFilter({ sourceId: next });
+    setFilter({ sourceId: next, folder: null });
     navigate('/');
   };
 

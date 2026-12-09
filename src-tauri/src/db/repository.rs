@@ -476,6 +476,148 @@ impl<'a> MediaAssetRepository<'a> {
         })
     }
 
+    /// Filtered + sorted asset query used by the browser grid.
+    ///
+    /// `sort_by` is whitelisted; `sort_order` is `"asc"` or `"desc"`. `folder`
+    /// is a prefix (a parent directory, native separators) — assets under it
+    /// are returned. A stable `id` tie-breaker keeps pagination consistent.
+    pub fn list_filtered(
+        &self,
+        source_id: Option<&str>,
+        media_type: Option<&str>,
+        folder: Option<&str>,
+        sort_by: &str,
+        sort_order: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MediaAsset>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut sql = String::from("SELECT * FROM media_asset WHERE status = 'active'");
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+            if let Some(sid) = source_id {
+                sql.push_str(" AND source_id = ?");
+                params.push(Box::new(sid.to_string()));
+            }
+            if let Some(mt) = media_type {
+                sql.push_str(" AND media_type = ?");
+                params.push(Box::new(mt.to_string()));
+            }
+            if let Some(folder) = folder.filter(|f| !f.is_empty()) {
+                let prefix = format!("{}{}", folder, std::path::MAIN_SEPARATOR);
+                sql.push_str(" AND substr(relative_path, 1, ?) = ?");
+                params.push(Box::new(prefix.chars().count() as i64));
+                params.push(Box::new(prefix));
+            }
+
+            let dir = if sort_order.eq_ignore_ascii_case("asc") {
+                "ASC"
+            } else {
+                "DESC"
+            };
+            let column = match sort_by {
+                "modified" => "modified_at",
+                "imported" => "id",
+                "name" => "filename COLLATE NOCASE",
+                "size" => "file_size",
+                "folder" => "relative_path COLLATE NOCASE",
+                _ => "COALESCE(captured_at, modified_at)",
+            };
+            sql.push_str(&format!(
+                " ORDER BY {} {}, id {} LIMIT ? OFFSET ?",
+                column, dir, dir
+            ));
+
+            let limit_param: Box<dyn rusqlite::ToSql> = Box::new(limit);
+            let offset_param: Box<dyn rusqlite::ToSql> = Box::new(offset);
+            let all_params: Vec<&dyn rusqlite::ToSql> = params
+                .iter()
+                .map(|b| b.as_ref())
+                .chain(std::iter::once(limit_param.as_ref()))
+                .chain(std::iter::once(offset_param.as_ref()))
+                .collect();
+            let mut stmt = conn.prepare(&sql)?;
+            let assets = stmt
+                .query_map(rusqlite::params_from_iter(all_params.iter()), |row| {
+                    Self::read_asset(row)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(assets)
+        })
+    }
+
+    /// Count active assets with the same filters as [`list_filtered`].
+    pub fn count_query(
+        &self,
+        source_id: Option<&str>,
+        media_type: Option<&str>,
+        folder: Option<&str>,
+    ) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut sql = String::from("SELECT COUNT(*) FROM media_asset WHERE status = 'active'");
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+            if let Some(sid) = source_id {
+                sql.push_str(" AND source_id = ?");
+                params.push(Box::new(sid.to_string()));
+            }
+            if let Some(mt) = media_type {
+                sql.push_str(" AND media_type = ?");
+                params.push(Box::new(mt.to_string()));
+            }
+            if let Some(folder) = folder.filter(|f| !f.is_empty()) {
+                let prefix = format!("{}{}", folder, std::path::MAIN_SEPARATOR);
+                sql.push_str(" AND substr(relative_path, 1, ?) = ?");
+                params.push(Box::new(prefix.chars().count() as i64));
+                params.push(Box::new(prefix));
+            }
+            let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|b| b.as_ref()).collect();
+            let count: i64 =
+                conn.query_row(&sql, rusqlite::params_from_iter(refs.iter()), |row| {
+                    row.get(0)
+                })?;
+            Ok(count)
+        })
+    }
+
+    /// Distinct parent folders (relative to the source root) with asset counts,
+    /// for the folder filter. Empty path means files at the root.
+    pub fn list_folders(
+        &self,
+        source_id: Option<&str>,
+    ) -> Result<Vec<(String, i64)>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut sql =
+                String::from("SELECT relative_path FROM media_asset WHERE status = 'active'");
+            if source_id.is_some() {
+                sql.push_str(" AND source_id = ?");
+            }
+            let mut stmt = conn.prepare(&sql)?;
+            let mut counts: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
+
+            let map_row = |row: &rusqlite::Row| -> rusqlite::Result<String> { row.get(0) };
+            let rows: Vec<String> = if let Some(sid) = source_id {
+                stmt.query_map(rusqlite::params![sid], map_row)?
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                stmt.query_map([], map_row)?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+
+            for rel in rows {
+                let parent = std::path::Path::new(&rel)
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                *counts.entry(parent).or_insert(0) += 1;
+            }
+
+            let mut folders: Vec<(String, i64)> = counts.into_iter().collect();
+            folders.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+            Ok(folders)
+        })
+    }
+
     pub fn count(&self, source_id: Option<&str>) -> Result<i64, MediaMindError> {
         self.db.with_conn(|conn| {
             let count: i64 = if let Some(sid) = source_id {
