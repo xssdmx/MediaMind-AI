@@ -606,7 +606,9 @@ const SearchPage: React.FC = () => {
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-white mb-2">AI Search</h1>
           <p className="text-surface-500">
-            Describe what you want to find. MediaMind AI searches using natural language.
+            Search by what you see (“sunset at the beach”), file name, movie title,
+            actor, or an exact line of dialogue. Chinese titles, actors and
+            subtitles are supported; visual descriptions work best in English.
           </p>
         </div>
         <div className="max-w-3xl mx-auto mb-8">
@@ -624,6 +626,12 @@ const SearchPage: React.FC = () => {
               <p className="mt-2 text-xs text-yellow-400/90 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
                 Keyword results only — the AI model is not installed. Install a model in Settings →
                 AI Models to enable semantic search.
+              </p>
+            )}
+            {!loading && query && results.length === 0 && (
+              <p className="mt-2 text-sm text-surface-400">
+                No matches. Try a different description, a movie title or actor
+                name, or an exact line from the subtitles.
               </p>
             )}
           </div>

@@ -201,6 +201,21 @@ impl HybridSearchEngine {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
+        // Drop noise. With a text model every candidate gets a semantic score,
+        // so without a cut-off an unrelated query returns the whole library.
+        // CLIP cosine for unrelated content sits around 0.2; keep a floor plus
+        // a relative band around the best hit. Keyword-only mode keeps genuine
+        // text/subtitle hits.
+        let floor = if text_embedding.is_some() {
+            results
+                .first()
+                .map(|best| (best.score * 0.6).max(0.2))
+                .unwrap_or(0.0)
+        } else {
+            0.1
+        };
+        results.retain(|r| r.score >= floor);
+
         // Limit results
         results.truncate(query.limit as usize);
 
