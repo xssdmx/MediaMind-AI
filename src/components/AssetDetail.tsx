@@ -120,9 +120,13 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   const hasActiveStage =
     indexStatus?.tasks.some((t) => t.status === 'pending' || t.status === 'running') ?? false;
   React.useEffect(() => {
-    if (!hasActiveStage) return;
-    const timer = setInterval(loadStatus, 2000);
-    return () => clearInterval(timer);
+    if (hasActiveStage) {
+      const timer = setInterval(loadStatus, 2000);
+      return () => clearInterval(timer);
+    }
+    // Stages just finished (or there are none): fetch the final state once so
+    // the panel shows "completed" instead of freezing on the last running poll.
+    loadStatus();
   }, [hasActiveStage, loadStatus]);
 
   const handleReindex = async () => {
@@ -464,8 +468,14 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             <DetailItem
               icon={<Hash className="w-4 h-4" />}
               label="Indexed"
-              value={asset.ai_indexed ? 'Yes' : 'Pending'}
-              valueClass={asset.ai_indexed ? 'text-green-400' : 'text-yellow-400'}
+              value={
+                (indexStatus?.ai_indexed ?? asset.ai_indexed) ? 'Yes' : 'Pending'
+              }
+              valueClass={
+                (indexStatus?.ai_indexed ?? asset.ai_indexed)
+                  ? 'text-green-400'
+                  : 'text-yellow-400'
+              }
             />
           </div>
 
@@ -562,6 +572,20 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
                 Not indexed yet. Click “Start AI indexing” to queue this file.
               </p>
             ) : null}
+
+            {/* Explicit outcome so a finished run is not silent */}
+            {indexStatus && indexStatus.tasks.length > 0 && (
+              indexStatus.ai_indexed ? (
+                <p className="text-[11px] text-green-400 mb-2">
+                  AI indexing complete — this file is searchable.
+                </p>
+              ) : indexStatus.tasks.every((t) => t.status === 'completed') ? (
+                <p className="text-[11px] text-yellow-400/90 mb-2">
+                  Thumbnail ready, but no AI embedding was produced. Install an AI
+                  model in Settings to enable visual search.
+                </p>
+              ) : null
+            )}
 
             {/* Editable tags */}
             <div className="flex flex-wrap gap-1.5 mb-2">
