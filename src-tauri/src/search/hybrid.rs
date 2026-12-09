@@ -209,7 +209,7 @@ impl HybridSearchEngine {
         let floor = if text_embedding.is_some() {
             results
                 .first()
-                .map(|best| (best.score * 0.6).max(0.2))
+                .map(|best| (best.score * 0.7).max(0.25))
                 .unwrap_or(0.0)
         } else {
             0.1
@@ -435,6 +435,11 @@ impl HybridSearchEngine {
         let mut hits: HashMap<i64, (f64, i64)> = HashMap::new();
 
         for keyword in keywords {
+            // A single character matches almost every subtitle line and made
+            // arbitrary queries return a random video.
+            if keyword.chars().count() < 2 {
+                continue;
+            }
             let Ok(rows) = repo.search(keyword, 100) else {
                 continue;
             };
@@ -592,6 +597,12 @@ pub fn parse_query(text: &str) -> ParsedQuery {
             || word_lower == "pictures"
         {
             filters.push(FilterToken::MediaType("photo".to_string()));
+            continue;
+        }
+
+        // Ignore single-character tokens: they match nearly every filename and
+        // subtitle line, making it impossible to get "no results".
+        if word.chars().count() < 2 {
             continue;
         }
 

@@ -27,6 +27,7 @@ pub async fn search(
     start_date: Option<i64>,
     end_date: Option<i64>,
     limit: Option<i64>,
+    min_score: Option<f64>,
 ) -> Result<SearchResponse, MediaMindError> {
     let db = state.db.read().await.clone();
 
@@ -41,6 +42,7 @@ pub async fn search(
         start_date,
         end_date,
         limit: limit.unwrap_or(50),
+        min_score,
         ..Default::default()
     };
 
