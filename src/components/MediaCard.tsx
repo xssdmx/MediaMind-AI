@@ -1,7 +1,8 @@
 import React from 'react';
 import { Play, Heart, ExternalLink, Clock } from 'lucide-react';
 import { MediaAsset } from '../types';
-import { isFavorite, fileUrl, getAssetPath } from '../api';
+import { fileUrl, getAssetPath } from '../api';
+import { useFavoritesStore } from '../stores';
 import clsx from 'clsx';
 
 interface MediaCardProps {
@@ -11,14 +12,9 @@ interface MediaCardProps {
 }
 
 const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }) => {
-  const [favorite, setFavorite] = React.useState(false);
+  const favorite = useFavoritesStore((s) => (asset.id ? s.ids.includes(asset.id) : false));
+  const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
   const [originalPath, setOriginalPath] = React.useState('');
-
-  React.useEffect(() => {
-    if (asset.id) {
-      isFavorite(asset.id).then(setFavorite).catch(() => {});
-    }
-  }, [asset.id]);
 
   const isVideo = asset.media_type === 'video';
 
@@ -92,7 +88,7 @@ const MediaCard: React.FC<MediaCardProps> = ({ asset, onClick, compact = false }
       <button
         onClick={(e) => {
           e.stopPropagation();
-          setFavorite(!favorite);
+          if (asset.id) toggleFavorite(asset.id).catch(() => {});
         }}
         className="absolute top-2 right-2 p-1.5 rounded-full bg-black/40 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all hover:bg-black/60"
       >

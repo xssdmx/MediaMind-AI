@@ -1,6 +1,7 @@
 // Zustand Stores for MediaMind AI State Management
 import { create } from 'zustand';
 import { MediaSourceInfo, MediaAsset, DbStats, IndexProgress, CollectionWithCount, SearchResult } from '../types';
+import { toggleFavorite } from '../api';
 
 interface SourcesState {
   sources: MediaSourceInfo[];
@@ -100,6 +101,47 @@ export const useIndexingStore = create<IndexingState>((set) => ({
   progress: null,
   setRunning: (running) => set({ isRunning: running }),
   setProgress: (progress) => set({ progress }),
+}));
+
+/**
+ * Global favorite state.
+ *
+ * Favorites live in the backend (SQLite), but every grid / search / detail
+ * surface must stay in sync, so the ids are mirrored here. Toggling is
+ * optimistic: the local set updates immediately and is rolled back if the
+ * backend call fails, which keeps rapid clicks from desyncing.
+ */
+interface FavoritesState {
+  ids: number[];
+  loaded: boolean;
+  setIds: (ids: number[]) => void;
+  isFavorite: (id: number) => boolean;
+  toggleFavorite: (id: number) => Promise<void>;
+}
+
+export const useFavoritesStore = create<FavoritesState>((set, get) => ({
+  ids: [],
+  loaded: false,
+  setIds: (ids) => set({ ids, loaded: true }),
+  isFavorite: (id) => get().ids.includes(id),
+  toggleFavorite: async (id) => {
+    const before = get().ids;
+    const wasFav = before.includes(id);
+    // Optimistic update.
+    set({ ids: wasFav ? before.filter((x) => x !== id) : [...before, id] });
+    try {
+      const nowFav = await toggleFavorite(id);
+      set((state) => ({
+        ids: nowFav
+          ? Array.from(new Set([...state.ids, id]))
+          : state.ids.filter((x) => x !== id),
+      }));
+    } catch {
+      // Roll back on failure.
+      set({ ids: before });
+      throw new Error('Failed to update favorite');
+    }
+  },
 }));
 
 interface UIState {

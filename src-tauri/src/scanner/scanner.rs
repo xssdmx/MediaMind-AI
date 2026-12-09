@@ -76,124 +76,178 @@ impl MediaScanner {
         progress.phase = "discovering".to_string();
         notify(&progress, on_progress);
 
-        let media_files = self.discover_media_files(root_path)?;
+        let (media_files, walk_had_errors) = self.discover_media_files(root_path)?;
         progress.total_files = media_files.len() as i64;
         progress.phase = "scanning".to_string();
         notify(&progress, on_progress);
 
-        // Phase 2: Get existing assets from DB for incremental comparison
+        // Phase 2: Load existing assets (including offline) for incremental
+        // comparison. Keyed by relative_path, the logical identity of a file.
         let asset_repo = MediaAssetRepository::new(&self.db);
-        let existing_assets: HashSet<String> = asset_repo
-            .list(Some(source_id), None, i64::MAX, 0)?
+        let existing_assets: std::collections::HashMap<String, MediaAsset> = asset_repo
+            .list_all(source_id)?
             .into_iter()
-            .map(|a| a.relative_path)
+            .map(|a| (a.relative_path.clone(), a))
             .collect();
 
-        // Phase 3: Process files in batches
+        // Phase 3: Process files in batches. A file is skipped only when both
+        // its size and modification time match the database. Changed files get
+        // refreshed metadata and their derived data (thumbnail, AI vectors)
+        // invalidated so the next indexing pass regenerates them.
         let mut batch = Vec::new();
         let batch_size = 500;
         let mut processed = 0i64;
         let mut new_count = 0i64;
+        let mut updated_count = 0i64;
         let mut skipped_count = 0i64;
 
-        for (relative_path, _full_path, media_type, file_size, modified_at) in &media_files {
+        for (relative_path, full_path, media_type, file_size, modified_at) in &media_files {
             progress.current_file = Some(relative_path.clone());
 
-            if existing_assets.contains(relative_path) {
-                // Check if file needs update based on modified time
-                skipped_count += 1;
-                progress.skipped_files = skipped_count;
-                processed += 1;
-                progress.processed = processed;
-                progress.percentage = (processed as f64 / progress.total_files as f64) * 100.0;
-                notify(&progress, on_progress);
-                continue;
-            }
-
-            let filename = Path::new(relative_path)
-                .file_name()
-                .and_then(|f| f.to_str())
-                .unwrap_or("unknown");
-
-            let asset = MediaAsset {
-                id: None,
-                source_id: source_id.to_string(),
-                relative_path: relative_path.clone(),
-                filename: filename.to_string(),
-                extension: Path::new(filename)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| e.to_lowercase()),
-                media_type: media_type.to_string(),
-                file_size: Some(*file_size),
-                modified_at: Some(*modified_at),
-                captured_at: None,
-                width: None,
-                height: None,
-                duration_ms: None,
-                file_hash: None,
-                perceptual_hash: None,
-                thumbnail_path: None,
-                status: "active".to_string(),
-                ai_indexed: false,
-            };
-
-            batch.push(asset);
-            new_count += 1;
-
-            if batch.len() >= batch_size {
-                let inserted = asset_repo.insert_many(&batch)?;
-                // Add to FTS index
-                for a in &batch {
-                    let _ =
-                        crate::db::repository::FullTextRepository::new(&self.db).update_asset(a);
+            let existing = existing_assets.get(relative_path);
+            match existing {
+                Some(asset) if !file_changed(asset, *file_size, *modified_at) => {
+                    // Unchanged content. If it was offline (e.g. a drive was
+                    // unplugged and reconnected), bring it back online.
+                    if asset.status == "offline" {
+                        if let Some(id) = asset.id {
+                            let _ = asset_repo.set_status(id, "active");
+                        }
+                    }
+                    skipped_count += 1;
+                    progress.skipped_files = skipped_count;
                 }
-                batch.clear();
-                new_count = inserted;
+                Some(asset) => {
+                    // File changed: refresh metadata and invalidate derived
+                    // data. Hash is recomputed only for changed files.
+                    let hash = crate::metadata::metadata::compute_file_hash(full_path).ok();
+                    if let Some(id) = asset.id {
+                        asset_repo.apply_file_change(
+                            id,
+                            *file_size,
+                            *modified_at,
+                            hash.as_deref(),
+                        )?;
+                        // Drop vectors/frames from the old content so search
+                        // never returns stale results.
+                        let _ = crate::db::repository::EmbeddingRepository::new(&self.db)
+                            .delete_by_asset(id);
+                        let _ = crate::db::repository::FrameRepository::new(&self.db)
+                            .delete_by_asset(id);
+                    }
+                    updated_count += 1;
+                    progress.updated_files = updated_count;
+                }
+                None => {
+                    // New file: hash it once for duplicate detection.
+                    let hash = crate::metadata::metadata::compute_file_hash(full_path).ok();
+                    let filename = Path::new(relative_path)
+                        .file_name()
+                        .and_then(|f| f.to_str())
+                        .unwrap_or("unknown");
+
+                    batch.push(MediaAsset {
+                        id: None,
+                        source_id: source_id.to_string(),
+                        relative_path: relative_path.clone(),
+                        filename: filename.to_string(),
+                        extension: Path::new(filename)
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.to_lowercase()),
+                        media_type: media_type.to_string(),
+                        file_size: Some(*file_size),
+                        modified_at: Some(*modified_at),
+                        captured_at: None,
+                        width: None,
+                        height: None,
+                        duration_ms: None,
+                        file_hash: hash,
+                        perceptual_hash: None,
+                        thumbnail_path: None,
+                        status: "active".to_string(),
+                        ai_indexed: false,
+                    });
+                    new_count += 1;
+                    progress.new_files = new_count;
+
+                    if batch.len() >= batch_size {
+                        self.flush_batch(&mut batch)?;
+                    }
+                }
             }
 
             processed += 1;
             progress.processed = processed;
-            progress.new_files = new_count;
-            progress.percentage = (processed as f64 / progress.total_files as f64) * 100.0;
+            progress.percentage = if progress.total_files > 0 {
+                (processed as f64 / progress.total_files as f64) * 100.0
+            } else {
+                0.0
+            };
             notify(&progress, on_progress);
         }
 
         // Insert remaining batch
         if !batch.is_empty() {
-            let inserted = asset_repo.insert_many(&batch)?;
-            for a in &batch {
-                let _ = crate::db::repository::FullTextRepository::new(&self.db).update_asset(a);
-            }
-            new_count += inserted;
+            self.flush_batch(&mut batch)?;
         }
 
         // Phase 4: Mark files as offline if they were in DB but not discovered
+        // on disk. Discovery already failed hard if the root was unreadable, so
+        // we never reach here for a failed scan. If the walk skipped some
+        // entries (permission errors, unreadable subdirs), do NOT mark anything
+        // offline — those files may simply be temporarily inaccessible.
         progress.phase = "finalizing".to_string();
         notify(&progress, on_progress);
 
-        let _ = self.mark_missing_files_offline(source_id, &media_files);
+        if walk_had_errors {
+            tracing::warn!(
+                "Scan of source {} had unreadable entries; skipping offline marking",
+                source_id
+            );
+        } else {
+            let _ = self.mark_missing_files_offline(source_id, &media_files);
+        }
+
+        // Rebuild the full-text index once for the whole scan.
+        let _ = crate::db::repository::FullTextRepository::new(&self.db).sync();
 
         progress.phase = "complete".to_string();
         progress.percentage = 100.0;
         notify(&progress, on_progress);
 
         tracing::info!(
-            "Scan completed in {:?}: {} files, {} new, {} skipped",
+            "Scan completed in {:?}: {} files, {} new, {} updated, {} skipped",
             start_time.elapsed(),
             progress.total_files,
             progress.new_files,
+            progress.updated_files,
             progress.skipped_files
         );
 
         Ok(progress)
     }
 
-    /// Discover media files in a directory
+    /// Insert a batch of new assets. Full-text indexing is rebuilt once at the
+    /// end of the scan (see `FullTextRepository::sync`) instead of per row,
+    /// which keeps large imports cheap.
+    fn flush_batch(&self, batch: &mut Vec<MediaAsset>) -> Result<(), MediaMindError> {
+        let asset_repo = MediaAssetRepository::new(&self.db);
+        asset_repo.insert_many(batch)?;
+        batch.clear();
+        Ok(())
+    }
+
+    /// Discover media files in a directory.
+    ///
+    /// Returns the discovered files plus a flag indicating whether the walk
+    /// skipped any entries (permission problems, unreadable subdirectories).
+    /// The flag lets the caller avoid marking files offline after a partial
+    /// scan, which would otherwise make an entire directory look missing.
     fn discover_media_files(
         &self,
         root_path: &str,
-    ) -> Result<Vec<(String, PathBuf, MediaType, i64, i64)>, MediaMindError> {
+    ) -> Result<(Vec<(String, PathBuf, MediaType, i64, i64)>, bool), MediaMindError> {
         let root = Path::new(root_path);
         if !root.exists() {
             return Err(MediaMindError::Io(std::io::Error::new(
@@ -204,6 +258,7 @@ impl MediaScanner {
 
         let mut results = Vec::new();
         let root_path_buf = root.to_path_buf();
+        let mut had_errors = false;
 
         let mut walker = WalkDir::new(root_path);
         walker = walker.follow_links(self.config.follow_symlinks);
@@ -214,7 +269,10 @@ impl MediaScanner {
         for entry in walker {
             let entry = match entry {
                 Ok(e) => e,
-                Err(_) => continue, // Skip inaccessible files
+                Err(_) => {
+                    had_errors = true;
+                    continue; // Skip inaccessible entries
+                }
             };
 
             if !entry.file_type().is_file() {
@@ -286,7 +344,7 @@ impl MediaScanner {
             ));
         }
 
-        Ok(results)
+        Ok((results, had_errors))
     }
 
     /// Mark files not found during scan as offline
@@ -319,6 +377,12 @@ impl MediaScanner {
         let full_path = Path::new(source_root).join(relative_path);
         full_path.exists()
     }
+}
+
+/// Whether a file's on-disk size or modification time differs from what is
+/// stored in the database. Both must match for the file to be skipped.
+fn file_changed(asset: &MediaAsset, file_size: i64, modified_at: i64) -> bool {
+    asset.file_size != Some(file_size) || asset.modified_at != Some(modified_at)
 }
 
 /// Format file size to human-readable string

@@ -84,8 +84,11 @@ export async function getAssetPath(assetId: number): Promise<string> {
   return invoke('get_asset_path', { assetId });
 }
 
-export async function getAssetCount(sourceId?: string): Promise<number> {
-  return invoke('get_asset_count', { sourceId: sourceId ?? null });
+export async function getAssetCount(sourceId?: string, mediaType?: string): Promise<number> {
+  return invoke('get_asset_count', {
+    sourceId: sourceId ?? null,
+    mediaType: mediaType ?? null,
+  });
 }
 
 export async function getDuplicates(): Promise<MediaAsset[][]> {

@@ -4,6 +4,8 @@
 
 use crate::error::MediaMindError;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::Path;
 
 /// Extracted image metadata
@@ -360,4 +362,23 @@ pub fn hamming_distance(hash1: &str, hash2: &str) -> u32 {
 /// Check if two images are similar based on perceptual hash
 pub fn are_similar(hash1: &str, hash2: &str, threshold: u32) -> bool {
     hamming_distance(hash1, hash2) <= threshold
+}
+
+/// Compute a full SHA-256 content hash of a file, streamed in chunks so large
+/// videos do not have to be loaded into memory at once.
+///
+/// Only call this for new or changed files — the scanner uses file size and
+/// modification time to decide first, so unchanged files are never re-hashed.
+pub fn compute_file_hash(path: &Path) -> Result<String, MediaMindError> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }

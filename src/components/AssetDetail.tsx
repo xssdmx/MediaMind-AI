@@ -1,8 +1,8 @@
 import React from 'react';
 import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock } from 'lucide-react';
 import { MediaAsset, MediaSourceInfo } from '../types';
-import { openInShell, toggleFavorite, getAssetPath, getFavorites, fileUrl } from '../api';
-import { useUIStore } from '../stores';
+import { openInShell, getAssetPath, fileUrl } from '../api';
+import { useUIStore, useFavoritesStore } from '../stores';
 
 interface AssetDetailProps {
   asset: MediaAsset;
@@ -12,14 +12,14 @@ interface AssetDetailProps {
 
 const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source, startTimeMs = null }) => {
   const { closeAssetDetail } = useUIStore();
-  const [isFav, setIsFav] = React.useState(false);
+  const isFav = useFavoritesStore((s) => (asset.id ? s.ids.includes(asset.id) : false));
+  const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
   const [filePath, setFilePath] = React.useState<string>('');
   const videoRef = React.useRef<HTMLVideoElement>(null);
 
   React.useEffect(() => {
     if (asset.id) {
       getAssetPath(asset.id).then(setFilePath).catch(() => {});
-      getFavorites().then((favs) => setIsFav(favs.includes(asset.id!))).catch(() => {});
     }
   }, [asset.id]);
 
@@ -36,7 +36,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({ asset, source, startTimeMs = 
 
   const handleToggleFavorite = async () => {
     if (asset.id) {
-      setIsFav(await toggleFavorite(asset.id));
+      await toggleFavorite(asset.id).catch(() => {});
     }
   };
 

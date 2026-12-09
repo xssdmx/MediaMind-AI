@@ -102,6 +102,7 @@ pub async fn scan_source(
     // Clone what we need for the async task
     let source_id_clone = source_id.clone();
     let db = state.db.read().await.clone();
+    let task_engine = state.task_engine.clone();
     let scanner = MediaScanner::new(db.clone(), ScanConfig::default());
 
     // Get source info
@@ -116,12 +117,10 @@ pub async fn scan_source(
     // Run scan asynchronously
     tokio::spawn(async move {
         let app_clone = app.clone();
-        let scanner = scanner;
         let db_for_update = db;
-        let source_id_for_update = source_id_clone.clone();
 
         // Emit scan start event
-        let _ = app_clone.emit("scan-started", &source_id_for_update);
+        let _ = app_clone.emit("scan-started", &source_id_clone);
 
         let result = scanner.scan_directory(
             &source_id_clone,
@@ -131,10 +130,22 @@ pub async fn scan_source(
             }),
         );
 
-        // Update source last_scan_at
-        if let Ok(repo) = MediaSourceRepository::new(&db_for_update).list_with_info() {
-            if let Some(source) = repo.iter().find(|s| s.source.id == source_id_clone) {
-                let _ = MediaSourceRepository::new(&db_for_update).update(&source.source);
+        // Record scan completion time on the source.
+        if result.is_ok() {
+            if let Ok(Some(mut source)) =
+                MediaSourceRepository::new(&db_for_update).get(&source_id_clone)
+            {
+                source.last_scan_at = Some(chrono::Utc::now().timestamp());
+                let _ = MediaSourceRepository::new(&db_for_update).update(&source);
+            }
+
+            // Queue thumbnail/metadata/embedding work for anything new or
+            // changed and start the engine so the grid gets cached thumbnails
+            // automatically instead of loading original files.
+            if let Ok(queued) = task_engine.queue_indexing() {
+                if queued > 0 {
+                    task_engine.start().await;
+                }
             }
         }
 

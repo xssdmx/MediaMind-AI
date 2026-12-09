@@ -1,5 +1,5 @@
 import React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import SearchBar from './components/SearchBar';
 import MediaGrid from './components/MediaGrid';
@@ -7,7 +7,7 @@ import MediaCard from './components/MediaCard';
 import AssetDetail from './components/AssetDetail';
 import AddSourceModal from './components/AddSourceModal';
 import IndexingStatus from './components/IndexingStatus';
-import { useSourcesStore, useAssetsStore, useUIStore, useSearchStore } from './stores';
+import { useSourcesStore, useAssetsStore, useUIStore, useSearchStore, useFavoritesStore } from './stores';
 import {
   listSources,
   getAssets,
@@ -17,6 +17,7 @@ import {
   getAssetPath,
   getAssetsByIds,
   getFavorites,
+  getAssetCount,
   listCollections,
   createCollection,
   getDuplicates,
@@ -33,21 +34,27 @@ import { listen } from '@tauri-apps/api/event';
 const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { setSources } = useSourcesStore();
   const { setStats, showAddSource, showAssetDetail, selectedAssetId, selectedFrameTimestampMs } = useUIStore();
+  const setFavoriteIds = useFavoritesStore((s) => s.setIds);
   const [selectedAssetInfo, setSelectedAssetInfo] = useState<{ asset: MediaAsset } | null>(null);
 
   // Load initial data
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [sourcesData, statsData] = await Promise.all([listSources(), getStats()]);
+        const [sourcesData, statsData, favIds] = await Promise.all([
+          listSources(),
+          getStats(),
+          getFavorites(),
+        ]);
         setSources(sourcesData);
         setStats(statsData);
+        setFavoriteIds(favIds);
       } catch (err) {
         console.error('Failed to load initial data:', err);
       }
     };
     loadData();
-  }, [setSources, setStats]);
+  }, [setSources, setStats, setFavoriteIds]);
 
   // Refresh library data when a background scan finishes. Adding a source
   // triggers an async scan, so the source list / counts / grid are stale
@@ -103,40 +110,92 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 };
 
 // All Media page (home)
+const PAGE_SIZE = 100;
+
 const AllMediaPage: React.FC = () => {
-  const { assets, setAssets, loading, setLoading, filter } = useAssetsStore();
+  const { assets, setAssets, appendAssets, loading, setLoading, filter, setFilter } = useAssetsStore();
   const { openAssetDetail } = useUIStore();
   const { query, results } = useSearchStore();
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const isSearching = query.trim().length > 0;
   const displayedAssets: MediaAsset[] = isSearching
     ? results.map((r) => r.asset!).filter(Boolean)
     : assets;
 
-  useEffect(() => {
-    const load = async () => {
-      setLoading(true);
-      try {
-        const mediaType = filter.mediaType ?? undefined;
-        const data = await getAssets({ mediaType, limit: 100, offset: 0 });
-        setAssets(data);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
+  const loadFirstPage = useCallback(async () => {
+    setLoading(true);
+    try {
+      const mediaType = filter.mediaType ?? undefined;
+      const [data, count] = await Promise.all([
+        getAssets({ mediaType, limit: PAGE_SIZE, offset: 0 }),
+        getAssetCount(undefined, mediaType),
+      ]);
+      setAssets(data);
+      setTotal(count);
+      setHasMore(data.length < count);
+    } finally {
+      setLoading(false);
+    }
   }, [filter.mediaType, setAssets, setLoading]);
+
+  useEffect(() => {
+    loadFirstPage();
+  }, [loadFirstPage]);
+
+  const loadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const mediaType = filter.mediaType ?? undefined;
+      const data = await getAssets({ mediaType, limit: PAGE_SIZE, offset: assets.length });
+      appendAssets(data);
+      setHasMore(assets.length + data.length < total);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const filterTabs: { label: string; value: string | null }[] = [
+    { label: 'All', value: null },
+    { label: 'Photos', value: 'photo' },
+    { label: 'Videos', value: 'video' },
+  ];
 
   return (
     <div className="p-6">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-4">
         <div>
           <h1 className="text-2xl font-semibold text-white">All Media</h1>
           <p className="text-surface-500 text-sm">
-            {isSearching ? `${displayedAssets.length} search results` : `${assets.length} items loaded`}
+            {isSearching
+              ? `${displayedAssets.length} search results`
+              : `${assets.length} of ${total} items`}
           </p>
         </div>
         <SearchBar />
       </div>
+
+      {!isSearching && (
+        <div className="flex items-center gap-2 mb-5">
+          {filterTabs.map((tab) => (
+            <button
+              key={tab.label}
+              onClick={() => setFilter({ mediaType: tab.value })}
+              className={
+                'px-3 py-1.5 rounded-lg text-sm transition-colors ' +
+                (filter.mediaType === tab.value
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-surface-800 text-surface-400 hover:text-white')
+              }
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       <MediaGrid
         assets={displayedAssets}
         loading={loading}
@@ -147,6 +206,18 @@ const AllMediaPage: React.FC = () => {
         }}
         emptyMessage={isSearching ? 'No media matches your search.' : undefined}
       />
+
+      {!isSearching && hasMore && displayedAssets.length > 0 && (
+        <div className="flex justify-center mt-6">
+          <button
+            onClick={loadMore}
+            disabled={loadingMore}
+            className="bg-surface-800 hover:bg-surface-700 disabled:opacity-60 text-white px-6 py-2.5 rounded-lg font-medium transition-colors"
+          >
+            {loadingMore ? 'Loading...' : 'Load more'}
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -227,6 +298,7 @@ const SearchHandler: React.FC<{ onSearch: (text: string) => Promise<void> }> = (
 const TimelinePage: React.FC = () => {
   const [timeline, setTimeline] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const { openAssetDetail } = useUIStore();
 
   useEffect(() => {
@@ -255,17 +327,22 @@ const TimelinePage: React.FC = () => {
                 <span className="text-xs text-surface-500">{group.count} items</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
-                {group.asset_ids.slice(0, 12).map((id: number) => (
-                  <TimelineThumb
-                    key={id}
-                    assetId={id}
-                    onClick={() => openAssetDetail(id)}
-                  />
-                ))}
-                {group.asset_ids.length > 12 && (
-                  <div className="aspect-square rounded-lg bg-surface-800 flex items-center justify-center text-surface-500 text-sm">
+                {(expanded[group.date] ? group.asset_ids : group.asset_ids.slice(0, 12)).map(
+                  (id: number) => (
+                    <TimelineThumb
+                      key={id}
+                      assetId={id}
+                      onClick={() => openAssetDetail(id)}
+                    />
+                  ),
+                )}
+                {!expanded[group.date] && group.asset_ids.length > 12 && (
+                  <button
+                    onClick={() => setExpanded((e) => ({ ...e, [group.date]: true }))}
+                    className="aspect-square rounded-lg bg-surface-800 hover:bg-surface-700 flex items-center justify-center text-surface-400 hover:text-white text-sm transition-colors"
+                  >
                     +{group.asset_ids.length - 12} more
-                  </div>
+                  </button>
                 )}
               </div>
             </div>
@@ -308,21 +385,25 @@ const FavoritesPage: React.FC = () => {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const { openAssetDetail } = useUIStore();
+  const favoriteIds = useFavoritesStore((s) => s.ids);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       setLoading(true);
       try {
-        const ids = await getFavorites();
-        if (ids.length > 0) {
-          const favAssets = await getAssetsByIds(ids);
-          setAssets(favAssets);
-        }
+        // Read the global favorite ids so adding/removing a favorite anywhere
+        // in the app immediately reflects here.
+        const favAssets = favoriteIds.length > 0 ? await getAssetsByIds(favoriteIds) : [];
+        if (!cancelled) setAssets(favAssets);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [favoriteIds]);
 
   return (
     <div className="p-6">

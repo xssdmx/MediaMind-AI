@@ -163,8 +163,11 @@ impl TaskEngine {
         for asset in &unindexed {
             let Some(asset_id) = asset.id else { continue };
 
-            // Queue thumbnail task
-            if !task_repo.active_exists(asset_id, "thumbnail")? {
+            // Queue thumbnail task only when no thumbnail is cached yet. An
+            // asset can remain ai_indexed=0 (e.g. no model installed) while
+            // already having a valid thumbnail, so checking ai_indexed alone
+            // would regenerate thumbnails on every indexing run.
+            if asset.thumbnail_path.is_none() && !task_repo.active_exists(asset_id, "thumbnail")? {
                 let _ = task_repo.create("thumbnail", Some(asset_id), Some(&asset.source_id));
             }
 
@@ -328,16 +331,32 @@ impl TaskEngine {
 
         let thumb_path = generator.generate_thumbnail_path(asset_id);
 
-        if asset.media_type == "photo" {
-            let _ = generator.generate_image_thumbnails(path, asset_id);
+        let generated = if asset.media_type == "photo" {
+            generator
+                .generate_image_thumbnails(path, asset_id)
+                .map(|v| !v.is_empty())
+                .unwrap_or(false)
         } else if asset.media_type == "video" {
-            let _ = generator.generate_video_thumbnail(path, asset_id, None);
+            generator
+                .generate_video_thumbnail(path, asset_id, None)
+                .is_ok()
+        } else {
+            false
+        };
+
+        // Only persist the path when the file actually exists. Writing a path
+        // to a missing file would make the grid render the original full-size
+        // image again, defeating the thumbnail cache.
+        if generated && thumb_path.exists() {
+            let thumb_path_str = thumb_path.to_string_lossy().to_string();
+            asset_repo.set_thumbnail(asset_id, &thumb_path_str)?;
+            Ok(())
+        } else {
+            Err(MediaMindError::Thumbnail(format!(
+                "Thumbnail generation produced no file for asset {}",
+                asset_id
+            )))
         }
-
-        let thumb_path_str = thumb_path.to_string_lossy().to_string();
-        asset_repo.set_thumbnail(asset_id, &thumb_path_str)?;
-
-        Ok(())
     }
 
     /// Process embedding task: generate a CLIP image vector and persist it.

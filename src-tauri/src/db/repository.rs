@@ -324,6 +324,55 @@ impl<'a> MediaAssetRepository<'a> {
         })
     }
 
+    /// List every asset for a source regardless of `status`, including offline
+    /// rows. The scanner needs this so a file that reappears after being
+    /// offline can be revived instead of re-inserted (which would be a no-op
+    /// under the `UNIQUE(source_id, relative_path)` constraint).
+    pub fn list_all(&self, source_id: &str) -> Result<Vec<MediaAsset>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT * FROM media_asset WHERE source_id = ?1")?;
+            let assets = stmt
+                .query_map(rusqlite::params![source_id], |row| Self::read_asset(row))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(assets)
+        })
+    }
+
+    /// Record that an existing asset's file changed on disk: refresh size,
+    /// mtime and content hash, and invalidate everything derived from the old
+    /// content (thumbnail + AI index + status) so the next indexing pass
+    /// regenerates it. Old embeddings/frames are removed by the caller because
+    /// they live in other repositories.
+    pub fn apply_file_change(
+        &self,
+        id: i64,
+        file_size: i64,
+        modified_at: i64,
+        file_hash: Option<&str>,
+    ) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"UPDATE media_asset SET file_size = ?2, modified_at = ?3, file_hash = ?4,
+                   thumbnail_path = NULL, ai_indexed = 0, status = 'active' WHERE id = ?1"#,
+                rusqlite::params![id, file_size, modified_at, file_hash],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Revive an offline asset whose file is present again. Keeps size/mtime
+    /// fresh but otherwise leaves derived data untouched unless it truly
+    /// changed (the caller only calls this for unchanged files).
+    pub fn set_status(&self, id: i64, status: &str) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_asset SET status = ?2 WHERE id = ?1",
+                rusqlite::params![id, status],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn update(&self, asset: &MediaAsset) -> Result<(), MediaMindError> {
         self.db.with_conn(|conn| {
             conn.execute(
@@ -438,6 +487,33 @@ impl<'a> MediaAssetRepository<'a> {
             } else {
                 conn.query_row("SELECT COUNT(*) FROM media_asset", [], |row| row.get(0))?
             };
+            Ok(count)
+        })
+    }
+
+    /// Count active assets, optionally filtered by source and media type. Used
+    /// by the paginated grid to know the total length and when to stop paging.
+    pub fn count_filtered(
+        &self,
+        source_id: Option<&str>,
+        media_type: Option<&str>,
+    ) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut sql = String::from("SELECT COUNT(*) FROM media_asset WHERE status = 'active'");
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+            if let Some(sid) = source_id {
+                sql.push_str(" AND source_id = ?");
+                params.push(Box::new(sid.to_string()));
+            }
+            if let Some(mt) = media_type {
+                sql.push_str(" AND media_type = ?");
+                params.push(Box::new(mt.to_string()));
+            }
+            let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|b| b.as_ref()).collect();
+            let count: i64 =
+                conn.query_row(&sql, rusqlite::params_from_iter(refs.iter()), |row| {
+                    row.get(0)
+                })?;
             Ok(count)
         })
     }

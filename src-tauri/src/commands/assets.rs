@@ -68,10 +68,11 @@ pub async fn get_asset_path(
 pub async fn get_asset_count(
     state: State<'_, Arc<AppState>>,
     source_id: Option<String>,
+    media_type: Option<String>,
 ) -> Result<i64, MediaMindError> {
     let db = state.db.read().await;
     let repo = MediaAssetRepository::new(&db);
-    repo.count(source_id.as_deref())
+    repo.count_filtered(source_id.as_deref(), media_type.as_deref())
 }
 
 /// Get duplicate assets

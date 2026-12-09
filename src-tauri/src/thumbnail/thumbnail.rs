@@ -35,11 +35,23 @@ impl Default for ThumbnailConfig {
     fn default() -> Self {
         Self {
             sizes: vec![ThumbnailSize::Medium],
-            output_dir: PathBuf::from("thumbnails"),
+            output_dir: default_thumbnail_dir(),
             jpeg_quality: 85,
             use_webp: true,
         }
     }
+}
+
+/// Directory where generated thumbnails are cached.
+///
+/// Uses the platform app-data dir (e.g. `~/.local/share/MediaMind-AI/thumbnails`)
+/// rather than a path relative to the process CWD, so thumbnails survive
+/// launches and are never written into the program directory.
+pub fn default_thumbnail_dir() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("MediaMind-AI")
+        .join("thumbnails")
 }
 
 /// Thumbnail generator
