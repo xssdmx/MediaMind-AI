@@ -153,7 +153,47 @@ impl TaskEngine {
 
             match TaskRepository::new(&db).claim_next(only_type, &exclude) {
                 Ok(Some(task)) => {
-                    let _ = Self::process_task(&db, &task, &event_tx, &state).await;
+                    // Run each task in its own tokio task so a panic inside a
+                    // single file (bad image, malformed ffmpeg output, …) can
+                    // be contained. Without this, one panic unwinds the whole
+                    // long-lived worker, leaving the claimed row stuck in
+                    // `running` and stalling every later task — which looks
+                    // exactly like "indexing froze on the first file".
+                    let task_id = task.id.unwrap_or(0);
+                    let task_type = task.task_type.clone();
+                    let asset_id = task.asset_id;
+                    let db_task = db.clone();
+                    let state_task = state.clone();
+                    let events_task = event_tx.clone();
+                    let handle = tokio::spawn(async move {
+                        Self::process_task(&db_task, &task, &events_task, &state_task).await
+                    });
+
+                    match handle.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
+                            // process_task already persisted the failure.
+                            tracing::warn!("Task {} failed: {}", task_id, e);
+                        }
+                        Err(join_err) => {
+                            tracing::error!("Task {} crashed: {}", task_id, join_err);
+                            let msg = "Task crashed with an internal error".to_string();
+                            let _ = TaskRepository::new(&db).update_status(
+                                task_id,
+                                "failed",
+                                Some(&msg),
+                            );
+                            let _ = event_tx.send(TaskEvent::Failed {
+                                task_type,
+                                asset_id,
+                                error: msg,
+                            });
+                            // Clear the stale current task so the top bar
+                            // does not report progress for a dead worker.
+                            let mut s = state.write().await;
+                            s.current_task = None;
+                        }
+                    }
                 }
                 Ok(None) => {
                     tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
