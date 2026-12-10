@@ -142,17 +142,29 @@ impl HybridSearchEngine {
             // timestamp to jump to; photo embeddings have frame_id = None.
             let (semantic_score, best_frame_id) = match &text_embedding {
                 Some(text_emb) => match emb_repo.get_by_asset(asset_id) {
-                    Ok(embeddings) => embeddings
-                        .iter()
-                        .filter(|e| e.vector.len() == text_emb.len())
-                        .map(|e| (cosine_similarity(text_emb, &e.vector) as f64, e.frame_id))
-                        .fold((0.0f64, None), |(best_s, best_f), (s, f)| {
-                            if s > best_s {
-                                (s, f)
-                            } else {
-                                (best_s, best_f)
-                            }
-                        }),
+                    Ok(embeddings) => {
+                        let mut scored: Vec<(f64, Option<i64>)> = embeddings
+                            .iter()
+                            .filter(|e| e.vector.len() == text_emb.len())
+                            .map(|e| (cosine_similarity(text_emb, &e.vector) as f64, e.frame_id))
+                            .collect();
+                        if scored.is_empty() {
+                            (0.0, None)
+                        } else {
+                            scored.sort_by(|a, b| {
+                                b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
+                            });
+                            // Average the best 3 frames instead of taking the
+                            // single loudest one. A feature-length film has so
+                            // many frames that *some* frame scores moderately
+                            // for any query; max() therefore made every video
+                            // match everything. Photos have one vector, so this
+                            // is identical for them.
+                            let k = scored.len().min(3);
+                            let avg = scored[..k].iter().map(|(s, _)| *s).sum::<f64>() / k as f64;
+                            (avg, scored[0].1)
+                        }
+                    }
                     Err(_) => (0.0, None),
                 },
                 None => (0.0, None),
@@ -499,7 +511,7 @@ impl HybridSearchEngine {
             };
             for (asset_id, start_ms, _) in rows {
                 let entry = hits.entry(asset_id).or_insert((0.0, start_ms));
-                entry.0 = entry.0.max(0.85);
+                entry.0 = entry.0.max(0.6);
                 if start_ms < entry.1 {
                     entry.1 = start_ms;
                 }
