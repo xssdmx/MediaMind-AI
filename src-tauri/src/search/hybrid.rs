@@ -174,10 +174,12 @@ impl HybridSearchEngine {
             // Ranking: semantic leads when available; otherwise text only.
             // Recency/quality are intentionally excluded (see module docs).
             let combined = if text_embedding.is_some() {
-                // Keyword/metadata hits (file name, title, actor, tag,
-                // subtitle) are concrete evidence. A weak visual similarity
-                // must not push them below the match cut-off.
-                (0.85 * semantic_score + 0.15 * text_score).max(text_score * 0.9)
+                // Keep the cosine scale: the UI's thresholds (0.12 / 0.2 /
+                // 0.3) are compared against this value. Scaling pure semantic
+                // hits by 0.85 made a cosine of 0.26 the effective Balanced
+                // cut-off, so ordinary photo matches were dropped.
+                let blended = 0.85 * semantic_score + 0.15 * text_score;
+                semantic_score.max(blended).max(text_score * 0.9)
             } else {
                 text_score
             };
@@ -220,10 +222,10 @@ impl HybridSearchEngine {
         // a relative band around the best hit. Keyword-only mode keeps genuine
         // text/subtitle hits.
         let floor = if text_embedding.is_some() {
-            results
-                .first()
-                .map(|best| (best.score * 0.65).max(0.17))
-                .unwrap_or(0.0)
+            // Relative to the best *visual* match, not the best overall
+            // result: a strong filename hit would otherwise raise the floor
+            // above every semantic result.
+            (best_semantic * 0.8).max(0.18)
         } else {
             0.1
         };
