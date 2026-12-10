@@ -162,6 +162,15 @@ mod imp {
                 .map_err(|e| MediaMindError::Inference(format!("ONNX builder error: {e}")))?
                 .commit_from_file(path)
                 .map_err(|e| MediaMindError::Inference(format!("Failed to load model: {e}")))?;
+            tracing::info!(
+                "Loaded {} — outputs: {:?}",
+                path.display(),
+                session
+                    .outputs
+                    .iter()
+                    .map(|o| o.name.clone())
+                    .collect::<Vec<_>>()
+            );
             *guard = Some((path.to_path_buf(), session));
         }
         Ok(())
@@ -224,16 +233,17 @@ mod imp {
             .map_err(|e| MediaMindError::Inference(format!("Output extract error: {e}")))
     }
 
-    fn finalize_vector(arr: ArrayViewD<f32>) -> Vec<f32> {
+    fn finalize_vector(arr: ArrayViewD<f32>, token: Option<usize>) -> Vec<f32> {
         // Combined exports are 2-D [1, dim]. A 3-D [1, seq, dim] output means
-        // the projection layer was not exported: pool the final token (EOS for
-        // the text tower, CLS for vision) so we at least use a semantic vector
-        // instead of the first 512 channels of the sequence.
+        // the projection layer was not exported: pool a specific token (EOS for
+        // text, CLS for vision) rather than the last position, which is padding
+        // for short text.
         let mut vec: Vec<f32> = if arr.ndim() == 3 {
             let shape = arr.shape();
             let seq = shape[1];
             let dim = shape[2];
-            (0..dim).map(|d| arr[[0, seq - 1, d]]).collect()
+            let pos = token.unwrap_or(seq - 1).min(seq - 1);
+            (0..dim).map(|d| arr[[0, pos, d]]).collect()
         } else {
             arr.iter().copied().collect()
         };
@@ -265,7 +275,7 @@ mod imp {
             "image_embeds",
             &["pooler_output", "last_hidden_state"],
         )?;
-        Ok(finalize_vector(arr))
+        Ok(finalize_vector(arr, Some(0)))
     }
 
     fn tokenize(tokenizer_path: &Path, text: &str) -> Result<(Vec<i64>, Vec<i64>), MediaMindError> {
@@ -282,9 +292,15 @@ mod imp {
             .map(|&v| v as i64)
             .collect();
         let mut mask: Vec<i64> = vec![1; ids.len()];
-        // Pad to the fixed context length CLIP expects.
+        // CLIP pads with the EOS token (49407), not 0. Exports without an
+        // attention_mask input would otherwise attend over zero-token padding
+        // and produce a badly skewed text embedding.
+        let pad_id = tokenizer
+            .token_to_id("<|endoftext|>")
+            .map(|id| id as i64)
+            .unwrap_or(49407);
         while ids.len() < TEXT_MAX_LEN {
-            ids.push(0);
+            ids.push(pad_id);
             mask.push(0);
         }
         Ok((ids, mask))
@@ -298,6 +314,7 @@ mod imp {
         let (ids, mask) = tokenize(tokenizer_path, text)?;
         load_session(&TEXT_SESSION, model_path)?;
 
+        let eos_pos = ids.iter().position(|&id| id == 49407);
         let ids_tensor = ndarray::Array2::from_shape_vec((1, TEXT_MAX_LEN), ids)
             .map_err(|e| MediaMindError::Inference(format!("ids shape error: {e}")))?;
         let mask_tensor = ndarray::Array2::from_shape_vec((1, TEXT_MAX_LEN), mask)
@@ -333,6 +350,6 @@ mod imp {
             "text_embeds",
             &["pooler_output", "last_hidden_state"],
         )?;
-        Ok(finalize_vector(arr))
+        Ok(finalize_vector(arr, eos_pos))
     }
 }
