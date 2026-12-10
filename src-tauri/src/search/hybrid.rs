@@ -80,7 +80,8 @@ impl HybridSearchEngine {
 
         // Try semantic text embedding first. When no text model is available we
         // fall back to keyword matching, but we never pretend semantic ran.
-        let text_embedding = self.compute_text_embedding(&expand_cjk_query(&parsed.semantic_text));
+        let semantic_text = self.translate_query(&parsed.semantic_text);
+        let text_embedding = self.compute_text_embedding(&semantic_text);
 
         // Step 1: Build candidate set from metadata + (if no semantic) keywords.
         let mut candidates = self.filter_candidates(query, &parsed, text_embedding.is_none())?;
@@ -402,6 +403,35 @@ impl HybridSearchEngine {
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(candidates)
+    }
+
+    /// Translate a Chinese query to English before CLIP encoding.
+    ///
+    /// Uses the local Opus-MT model when installed; otherwise falls back to the
+    /// built-in dictionary so search still works without the extra download.
+    fn translate_query(&self, text: &str) -> String {
+        let has_cjk = text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        if !has_cjk {
+            return text.to_string();
+        }
+
+        #[cfg(feature = "ai")]
+        {
+            use crate::ai::translator::Translator;
+            let translator = Translator::new(self.model_manager.model_dir().to_path_buf());
+            if translator.is_available() {
+                match translator.translate(text) {
+                    Ok(english) if !english.trim().is_empty() => {
+                        tracing::info!("Translated query '{}' -> '{}'", text, english);
+                        return format!("{} {}", english, text);
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("Query translation failed: {e}"),
+                }
+            }
+        }
+
+        expand_cjk_query(text)
     }
 
     /// Compute text embedding if model is available

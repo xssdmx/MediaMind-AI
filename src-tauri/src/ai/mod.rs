@@ -6,3 +6,4 @@ pub mod download;
 pub mod embedding;
 pub mod manifest;
 pub mod model;
+pub mod translator;

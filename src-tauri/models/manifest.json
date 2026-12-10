@@ -36,6 +36,50 @@
       "license_url": "https://huggingface.co/openai/clip-vit-base-patch32/blob/main/LICENSE",
       "source_url": "https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523/onnx",
       "model_card_url": "https://huggingface.co/Xenova/clip-vit-base-patch32"
+    },
+    {
+      "id": "opus-mt-zh-en",
+      "version": "1.0.0",
+      "display_name": "Opus-MT Chinese → English (quantized)",
+      "description": "Offline translation of Chinese search queries before CLIP encoding. Downloads about 113 MB once and is only used for Chinese queries.",
+      "files": [
+        {
+          "name": "encoder",
+          "filename": "opus_mt_zh_en_encoder.onnx",
+          "url": "https://hf-mirror.com/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/onnx/encoder_model_quantized.onnx",
+          "mirror_url": "https://huggingface.co/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/onnx/encoder_model_quantized.onnx",
+          "sha256": "84d5e171b626bc8b6b220d022ac58696e9528c25deeacca62b5cbf4364547a99",
+          "size": 52899742
+        },
+        {
+          "name": "decoder",
+          "filename": "opus_mt_zh_en_decoder.onnx",
+          "url": "https://hf-mirror.com/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/onnx/decoder_model_quantized.onnx",
+          "mirror_url": "https://huggingface.co/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/onnx/decoder_model_quantized.onnx",
+          "sha256": "debcc3054b9ff9aaed972bd6e251a459abe1e2f1402da1efa63163dc2f46ef73",
+          "size": 59842102
+        },
+        {
+          "name": "tokenizer",
+          "filename": "opus_mt_zh_en_tokenizer.json",
+          "url": "https://hf-mirror.com/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/tokenizer.json",
+          "mirror_url": "https://huggingface.co/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/tokenizer.json",
+          "sha256": "b306d0301cf280bfd647d7067b5ade2a97b987e6d678df110703c002433643ff",
+          "size": 6381339
+        },
+        {
+          "name": "config",
+          "filename": "opus_mt_zh_en_config.json",
+          "url": "https://hf-mirror.com/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/config.json",
+          "mirror_url": "https://huggingface.co/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/config.json",
+          "sha256": "293d318fce41dbf04114eac45037bb88a32d7c4ee21011a75e24a8b98ca45ad1",
+          "size": 1389
+        }
+      ],
+      "license": "CC-BY-4.0",
+      "license_url": "https://huggingface.co/Helsinki-NLP/opus-mt-zh-en/blob/main/LICENSE",
+      "source_url": "https://huggingface.co/Xenova/opus-mt-zh-en/tree/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/onnx",
+      "model_card_url": "https://huggingface.co/Xenova/opus-mt-zh-en"
     }
   ]
 }
