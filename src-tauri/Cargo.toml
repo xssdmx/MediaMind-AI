@@ -87,6 +87,13 @@ custom-protocol = ["tauri/custom-protocol"]
 # Local CLIP inference (image + text embeddings) via ONNX Runtime.
 ai = ["dep:ort", "dep:ndarray", "dep:tokenizers"]
 
+# esaxx-rs (via tokenizers) hard-codes `.static_crt(true)` in its build.rs,
+# forcing /MT on Windows while ONNX Runtime's prebuilt static libs are /MD.
+# The vendored copy drops that flag so every C/C++ object links against the
+# same /MD runtime; see vendor/esaxx-rs/build.rs.
+[patch.crates-io]
+esaxx-rs = { path = "vendor/esaxx-rs" }
+
 [profile.release]
 codegen-units = 1
 lto = true
