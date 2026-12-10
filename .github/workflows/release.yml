@@ -27,9 +27,14 @@ jobs:
           - os: ubuntu-22.04
             label: Linux (deb + AppImage)
             bundles: deb,appimage
+            build_args: ''
           - os: windows-2022
             label: Windows (msi + exe)
             bundles: msi,nsis
+            # ONNX Runtime ships static libs on Windows, so the AI runtime can be
+            # linked into the installer. Linux/macOS need the dynamic .so/.dylib
+            # bundled separately, so they stay thumbnail-only for now.
+            build_args: '--features ai'
 
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +73,7 @@ jobs:
           workspaces: src-tauri
 
       - name: Build Tauri release
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+        run: npx tauri build --bundles ${{ matrix.bundles }} ${{ matrix.build_args }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

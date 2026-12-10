@@ -1,6 +1,6 @@
 [package]
 name = "mediamind-ai"
-version = "0.2.0"
+version = "0.2.1"
 description = "MediaMind AI - Local-first AI Media Search & Management"
 authors = ["MediaMind AI"]
 edition = "2021"
