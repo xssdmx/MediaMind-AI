@@ -76,7 +76,7 @@ impl HybridSearchEngine {
 
     /// Execute a hybrid search
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<SearchResult>, MediaMindError> {
-        let parsed = parse_query(&query.text);
+        let mut parsed = parse_query(&query.text);
 
         // Try semantic text embedding first. When no text model is available we
         // fall back to keyword matching, but we never pretend semantic ran.
@@ -85,6 +85,20 @@ impl HybridSearchEngine {
 
         // Step 1: Build candidate set from metadata + (if no semantic) keywords.
         let mut candidates = self.filter_candidates(query, &parsed, text_embedding.is_none())?;
+
+        // A bare year ("2026") is a date filter by default, but it can also be
+        // part of a filename. Only after the strict pass finds nothing do we
+        // retry with the number treated as a keyword.
+        if candidates.is_empty() {
+            if let Some(relaxed) = relax_year_filters(&parsed) {
+                if let Ok(alt) = self.filter_candidates(query, &relaxed, text_embedding.is_none()) {
+                    if !alt.is_empty() {
+                        parsed = relaxed;
+                        candidates = alt;
+                    }
+                }
+            }
+        }
 
         // Subtitle matches are a separate candidate source: a line of dialogue
         // is strong evidence even when no visual frame matches.
@@ -955,6 +969,39 @@ fn year_with_suffix(word: &str) -> Option<i64> {
     (1970..=2100).contains(&year).then_some(year)
 }
 
+/// Demote `Year` filters back to keywords.
+///
+/// `2026` alone is ambiguous: it may mean "files from 2026" or "files named
+/// 2026". The filter is applied first because it is cheaper, but when it
+/// matches nothing the same token is retried as a plain keyword.
+fn relax_year_filters(parsed: &ParsedQuery) -> Option<ParsedQuery> {
+    let years: Vec<i64> = parsed
+        .filters
+        .iter()
+        .filter_map(|f| match f {
+            FilterToken::Year(y) => Some(*y),
+            _ => None,
+        })
+        .collect();
+
+    if years.is_empty() {
+        return None;
+    }
+
+    let mut relaxed = parsed.clone();
+    relaxed
+        .filters
+        .retain(|f| !matches!(f, FilterToken::Year(_)));
+    for year in years {
+        let token = year.to_string();
+        relaxed.keywords.push(token.clone());
+        relaxed.semantic_text = format!("{} {}", relaxed.semantic_text, token)
+            .trim()
+            .to_string();
+    }
+    Some(relaxed)
+}
+
 pub fn parse_query(text: &str) -> ParsedQuery {
     let mut filters = Vec::new();
     let mut keywords = Vec::new();
@@ -1139,5 +1186,33 @@ mod query_tests {
         assert!(years("日落").is_empty());
         assert!(years("生日").is_empty());
         assert_eq!(years("1999年"), vec![1999]);
+    }
+
+    #[test]
+    fn bare_year_is_also_available_as_keyword_when_relaxed() {
+        let parsed = parse_query("2026");
+        assert_eq!(years("2026"), vec![2026]);
+
+        let relaxed = relax_year_filters(&parsed).expect("year filter should relax");
+        assert!(relaxed.filters.is_empty());
+        assert_eq!(relaxed.keywords, vec!["2026"]);
+        assert_eq!(relaxed.semantic_text, "2026");
+    }
+
+    #[test]
+    fn relax_keeps_other_filters_and_keywords() {
+        let parsed = parse_query("video 2026 海边");
+        let relaxed = relax_year_filters(&parsed).expect("year filter should relax");
+        assert!(relaxed
+            .filters
+            .iter()
+            .any(|f| matches!(f, FilterToken::MediaType(t) if t == "video")));
+        assert!(relaxed.keywords.contains(&"2026".to_string()));
+        assert!(relaxed.keywords.contains(&"海边".to_string()));
+    }
+
+    #[test]
+    fn relax_is_none_without_year_filter() {
+        assert!(relax_year_filters(&parse_query("海边 日落")).is_none());
     }
 }
