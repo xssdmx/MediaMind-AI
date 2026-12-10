@@ -839,20 +839,136 @@ fn expand_cjk_query(text: &str) -> String {
     }
 }
 
+/// Characters that separate query tokens: ASCII/Unicode whitespace plus the
+/// punctuation people actually type around Chinese and English keywords.
+fn is_query_separator(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            ',' | '.'
+                | ';'
+                | ':'
+                | '!'
+                | '?'
+                | '"'
+                | '\''
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '<'
+                | '>'
+                | '/'
+                | '\\'
+                | '|'
+                | '+'
+                | '='
+                | '*'
+                | '&'
+                | '^'
+                | '%'
+                | '$'
+                | '#'
+                | '@'
+                | '~'
+                | '`'
+                | '-'
+                | '_'
+                | '。'
+                | '、'
+                | '；'
+                | '：'
+                | '！'
+                | '？'
+                | '…'
+                | '—'
+                | '～'
+                | '·'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '（'
+                | '）'
+                | '【'
+                | '】'
+                | '《'
+                | '》'
+                | '〈'
+                | '〉'
+                | '〔'
+                | '〕'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+        )
+}
+
+/// Normalize a raw query before tokenizing:
+///
+/// - full-width ASCII (U+FF01..=U+FF5E) becomes half-width, so `２０２３` is a year
+/// - the ideographic space (U+3000) becomes a normal space
+/// - whitespace runs collapse to a single space
+///
+/// Only ASCII-compatible forms are folded; Chinese characters are untouched.
+fn normalize_query_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last_was_space = false;
+
+    for ch in text.chars() {
+        let ch = match ch {
+            '\u{3000}' => ' ',
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(ch as u32 - 0xfee0).unwrap_or(ch),
+            other => other,
+        };
+
+        if ch.is_whitespace() {
+            if !last_was_space && !out.is_empty() {
+                out.push(' ');
+            }
+            last_was_space = true;
+        } else {
+            out.push(ch);
+            last_was_space = false;
+        }
+    }
+
+    out.trim().to_string()
+}
+
+/// Split a normalized query into tokens, dropping punctuation-only fragments.
+fn tokenize_query(text: &str) -> Vec<String> {
+    normalize_query_text(text)
+        .split(is_query_separator)
+        .filter(|token| !token.is_empty())
+        .map(|token| token.to_string())
+        .collect()
+}
+
+/// `2023年` / `２０２３年` -> `Some(2023)`, used for date filters.
+fn year_with_suffix(word: &str) -> Option<i64> {
+    let prefix = word.strip_suffix('年')?;
+    let year = prefix.parse::<i64>().ok()?;
+    (1970..=2100).contains(&year).then_some(year)
+}
+
 pub fn parse_query(text: &str) -> ParsedQuery {
     let mut filters = Vec::new();
     let mut keywords = Vec::new();
     let mut semantic_words = Vec::new();
 
-    let now = chrono::Utc::now();
-
-    for word in text.split_whitespace() {
-        // Try to parse year (4 digits)
-        if let Ok(year) = word.parse::<i64>() {
-            if (1970..=2100).contains(&year) {
-                filters.push(FilterToken::Year(year));
-                continue;
-            }
+    for word in tokenize_query(text) {
+        // Try to parse year (4 digits), optionally written as `2023年`.
+        if let Some(year) = year_with_suffix(&word).or_else(|| {
+            word.parse::<i64>()
+                .ok()
+                .filter(|y| (1970..=2100).contains(y))
+        }) {
+            filters.push(FilterToken::Year(year));
+            continue;
         }
 
         // Check for before/after date patterns
@@ -954,4 +1070,74 @@ pub fn find_similar_assets(
     results.truncate(limit as usize);
 
     Ok(results)
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    fn keywords(query: &str) -> Vec<String> {
+        parse_query(query).keywords
+    }
+
+    fn years(query: &str) -> Vec<i64> {
+        parse_query(query)
+            .filters
+            .iter()
+            .filter_map(|f| match f {
+                FilterToken::Year(y) => Some(*y),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fullwidth_text_is_folded_before_tokenizing() {
+        // Full-width digits are still a year filter; full-width comma separates.
+        assert_eq!(years("２０２３年 海边，日落"), vec![2023]);
+        assert_eq!(keywords("２０２３年 海边，日落"), vec!["海边", "日落"]);
+    }
+
+    #[test]
+    fn chinese_punctuation_separates_keywords() {
+        assert_eq!(keywords("海边、沙滩；日落"), vec!["海边", "沙滩", "日落"]);
+        assert_eq!(keywords("「海边」"), vec!["海边"]);
+    }
+
+    #[test]
+    fn whitespace_runs_and_newlines_collapse() {
+        assert_eq!(keywords("海边   日落\n沙滩"), vec!["海边", "日落", "沙滩"]);
+    }
+
+    #[test]
+    fn punctuation_only_query_yields_nothing() {
+        assert!(keywords("，。！？ —— …").is_empty());
+        assert!(parse_query("   ").semantic_text.is_empty());
+    }
+
+    #[test]
+    fn media_type_filter_is_case_insensitive() {
+        let parsed = parse_query("VIDEO 海边");
+        assert!(parsed
+            .filters
+            .iter()
+            .any(|f| matches!(f, FilterToken::MediaType(t) if t == "video")));
+        assert_eq!(parsed.keywords, vec!["海边"]);
+    }
+
+    #[test]
+    fn single_cjk_char_is_semantic_only() {
+        // One character matches almost everything in FTS/LIKE, so it is kept
+        // only for the semantic encoder.
+        let parsed = parse_query("脸");
+        assert!(parsed.keywords.is_empty());
+        assert_eq!(parsed.semantic_text, "脸");
+    }
+
+    #[test]
+    fn year_suffix_only_applies_to_numeric_prefix() {
+        assert!(years("日落").is_empty());
+        assert!(years("生日").is_empty());
+        assert_eq!(years("1999年"), vec![1999]);
+    }
 }
