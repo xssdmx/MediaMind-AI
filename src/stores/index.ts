@@ -81,11 +81,14 @@ interface SearchState {
   usedSemantic: boolean;
   /** Minimum hybrid score (0-1); higher = stricter matching. */
   minScore: number;
+  /** Restrict results to one media type. */
+  mediaFilter: 'all' | 'photo' | 'video';
   setQuery: (query: string) => void;
   setResults: (results: SearchResult[]) => void;
   setUsedSemantic: (used: boolean) => void;
   setLoading: (loading: boolean) => void;
   setMinScore: (score: number) => void;
+  setMediaFilter: (filter: 'all' | 'photo' | 'video') => void;
   submitSearch: () => void;
   clearResults: () => void;
 }
@@ -97,11 +100,13 @@ export const useSearchStore = create<SearchState>((set) => ({
   submitted: false,
   usedSemantic: true,
   minScore: 0.2,
+  mediaFilter: 'all',
   setQuery: (query) => set({ query }),
   setResults: (results) => set({ results, submitted: true }),
   setUsedSemantic: (usedSemantic) => set({ usedSemantic }),
   setLoading: (loading) => set({ loading }),
   setMinScore: (minScore) => set({ minScore }),
+  setMediaFilter: (mediaFilter) => set({ mediaFilter }),
   submitSearch: () => set((state) => ({ submitted: state.query.trim() !== '' })),
   clearResults: () => set({ results: [], query: '', submitted: false, usedSemantic: true }),
 }));

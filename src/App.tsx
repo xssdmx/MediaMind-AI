@@ -597,6 +597,10 @@ const SearchPage: React.FC = () => {
         limit: 50,
         source_id: useSourcesStore.getState().selectedSourceId ?? undefined,
         min_score: useSearchStore.getState().minScore,
+        media_type:
+          useSearchStore.getState().mediaFilter === 'all'
+            ? undefined
+            : useSearchStore.getState().mediaFilter,
       });
       setResults(response.results.filter((r) => r.asset));
       setUsedSemantic(response.used_semantic);
