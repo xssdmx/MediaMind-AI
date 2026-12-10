@@ -2436,13 +2436,33 @@ const SettingsPage: React.FC = () => {
           </div>
           {modelInfo && (
             <div className="space-y-3">
-              {!modelInfo.ai_enabled && (
+              {modelInfo.runtime_state === 'disabled' && (
                 <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">
                   <p className="text-yellow-400 text-sm">
                     {t('This build has no AI runtime — thumbnails only')}
                   </p>
                   <p className="text-surface-400 text-xs mt-1">
                     {t('Rebuild with --features ai to enable local inference')}
+                  </p>
+                </div>
+              )}
+              {modelInfo.runtime_state === 'not_installed' && (
+                <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">
+                  <p className="text-yellow-400 text-sm">
+                    {t('AI models are not installed — keyword search only')}
+                  </p>
+                  <p className="text-surface-400 text-xs mt-1">
+                    {t('Download or import the models below to enable semantic search')}
+                  </p>
+                </div>
+              )}
+              {modelInfo.runtime_state === 'error' && (
+                <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3">
+                  <p className="text-red-400 text-sm">
+                    {t('AI runtime failed to start — keyword search only')}
+                  </p>
+                  <p className="text-surface-400 text-xs mt-1 font-mono break-all">
+                    {modelInfo.runtime_error ?? t('Unknown error')}
                   </p>
                 </div>
               )}

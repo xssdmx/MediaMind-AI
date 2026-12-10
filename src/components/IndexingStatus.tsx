@@ -25,7 +25,9 @@ const IndexingStatus: React.FC = () => {
   const { isRunning, progress, setRunning, setProgress } = useIndexingStore();
   const navigate = useNavigate();
   const [modelReady, setModelReady] = React.useState<boolean | null>(null);
-  const [aiEnabled, setAiEnabled] = React.useState<boolean | null>(null);
+  const [runtimeState, setRuntimeState] = React.useState<
+    'disabled' | 'not_installed' | 'ready' | 'error' | null
+  >(null);
   const [current, setCurrent] = React.useState<{
     taskType: string | null;
     current: string | null;
@@ -77,7 +79,7 @@ const IndexingStatus: React.FC = () => {
   useEffect(() => {
     getModelInfo()
       .then((m) => {
-        setAiEnabled(m.ai_enabled);
+        setRuntimeState(m.runtime_state);
         setModelReady(m.models_available);
       })
       .catch(() => {});
@@ -189,12 +191,19 @@ const IndexingStatus: React.FC = () => {
               />
             </div>
           </div>
-          {aiEnabled === false ? (
+          {runtimeState === 'disabled' ? (
             <span
               className="text-xs text-yellow-400 shrink-0"
               title={t('Rebuild with --features ai to enable local inference')}
             >
               {t('This build has no AI runtime — thumbnails only')}
+            </span>
+          ) : runtimeState === 'error' ? (
+            <span
+              className="text-xs text-red-400 shrink-0"
+              title={t('AI runtime failed to start — keyword search only')}
+            >
+              {t('AI unavailable — keyword search only')}
             </span>
           ) : (
             modelReady === false && (

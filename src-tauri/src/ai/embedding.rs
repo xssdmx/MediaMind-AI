@@ -159,10 +159,14 @@ mod imp {
             None => true,
         };
         if needs_load {
-            let session = Session::builder(ort_env())
+            let session = Session::builder(ort_env()?)
                 .map_err(|e| MediaMindError::Inference(format!("ONNX builder error: {e}")))?
                 .commit_from_file(path)
-                .map_err(|e| MediaMindError::Inference(format!("Failed to load model: {e}")))?;
+                .map_err(|e| {
+                    let message = format!("Failed to load model {}: {e}", path.display());
+                    super::super::runtime::record_error(message.clone());
+                    MediaMindError::Inference(message)
+                })?;
             tracing::info!(
                 "Loaded {} — outputs: {:?}",
                 path.display(),

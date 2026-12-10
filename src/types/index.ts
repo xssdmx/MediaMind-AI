@@ -248,6 +248,8 @@ export interface ModelDownloadEvent {
 export interface ModelInfo {
   model_dir: string;
   ai_enabled: boolean;
+  runtime_state: 'disabled' | 'not_installed' | 'ready' | 'error';
+  runtime_error: string | null;
   missing_models: string[];
   models_available: boolean;
   models: ModelFileStatus[];

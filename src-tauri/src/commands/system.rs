@@ -222,10 +222,13 @@ pub async fn get_model_info() -> Result<ModelInfo, MediaMindError> {
     let manager = crate::ai::model::ModelManager::new(&model_dir);
     let missing = manager.check_prerequisites()?;
     let tokenizer_installed = model_dir.join("tokenizer.json").is_file();
+    let (runtime_state, runtime_error) = crate::ai::runtime::current_state(&model_dir);
 
     Ok(ModelInfo {
         model_dir: model_dir.to_string_lossy().to_string(),
         ai_enabled: cfg!(feature = "ai"),
+        runtime_state: runtime_state.as_str().to_string(),
+        runtime_error,
         missing_models: missing.clone(),
         models_available: missing.is_empty() && tokenizer_installed,
         models: manager.statuses(),
@@ -239,6 +242,10 @@ pub struct ModelInfo {
     /// Whether this build includes the ONNX inference runtime (`--features ai`).
     /// Without it the app can only produce thumbnails, no embeddings.
     pub ai_enabled: bool,
+    /// `disabled` | `not_installed` | `ready` | `error`.
+    pub runtime_state: String,
+    /// Why the runtime failed to initialize/load, when `runtime_state` is `error`.
+    pub runtime_error: Option<String>,
     pub missing_models: Vec<String>,
     pub models_available: bool,
     pub models: Vec<crate::ai::model::ModelFileStatus>,

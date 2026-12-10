@@ -188,10 +188,14 @@ fn load_session(
         None => true,
     };
     if needs_load {
-        let session = Session::builder(super::ort_env())
+        let session = Session::builder(super::ort_env()?)
             .map_err(|e| MediaMindError::Inference(format!("ONNX builder error: {e}")))?
             .commit_from_file(path)
-            .map_err(|e| MediaMindError::Inference(format!("Failed to load model: {e}")))?;
+            .map_err(|e| {
+                let message = format!("Failed to load translator model {}: {e}", path.display());
+                super::runtime::record_error(message.clone());
+                MediaMindError::Inference(message)
+            })?;
         *guard = Some((path.to_path_buf(), session));
     }
     Ok(())

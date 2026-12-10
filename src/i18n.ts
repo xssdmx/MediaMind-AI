@@ -163,6 +163,14 @@ const zhPhrases: Record<string, string> = {
   'Importing...': '导入中…',
   'This build has no AI runtime — thumbnails only':
     '当前安装包未包含 AI 推理，只能生成缩略图',
+  'AI models are not installed — keyword search only':
+    '未安装 AI 模型，目前仅支持关键词搜索',
+  'Download or import the models below to enable semantic search':
+    '下载或导入下方模型后即可启用语义搜索',
+  'AI runtime failed to start — keyword search only':
+    'AI 推理初始化失败，已降级为关键词搜索',
+  'AI unavailable — keyword search only': 'AI 不可用，仅关键词搜索',
+  'Unknown error': '未知错误',
   'Rebuild with --features ai to enable local inference':
     '需要带 --features ai 重新构建才能启用本地推理',
   'Scan': '扫描',
