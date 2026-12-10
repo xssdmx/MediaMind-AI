@@ -17,7 +17,7 @@ use mediamind_ai_lib::ai::model::{default_model_dir, ModelManager};
 use mediamind_ai_lib::db::database::Database;
 use mediamind_ai_lib::db::repository::{MediaAssetRepository, TagRepository};
 use mediamind_ai_lib::search::eval::{evaluate_full, EvalCase};
-use mediamind_ai_lib::search::hybrid::{HybridSearchEngine, SearchQuery};
+use mediamind_ai_lib::search::hybrid::{parse_query, HybridSearchEngine, SearchQuery};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,6 +31,7 @@ struct Args {
     limit: i64,
     top_k: i64,
     seed_count: usize,
+    explain: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -41,6 +42,7 @@ fn parse_args() -> Result<Args, String> {
         limit: DEFAULT_LIMIT,
         top_k: 20,
         seed_count: 60,
+        explain: None,
     };
 
     let mut it = std::env::args().skip(1);
@@ -53,6 +55,7 @@ fn parse_args() -> Result<Args, String> {
             "--dataset" => args.dataset = PathBuf::from(value("--dataset")?),
             "--out" => args.dataset = PathBuf::from(value("--out")?),
             "--generate" => args.generate = true,
+            "--explain" => args.explain = Some(value("--explain")?),
             "--limit" => {
                 args.limit = value("--limit")?
                     .parse()
@@ -71,7 +74,8 @@ fn parse_args() -> Result<Args, String> {
             "-h" | "--help" => {
                 println!(
                     "usage: eval [--db PATH] [--dataset PATH] [--limit N] [--top-k N]\n\
-                     \x20      eval --generate [--out PATH] [--seed-count N]"
+                     \x20      eval --generate [--out PATH] [--seed-count N]\n\
+                     \x20      eval --explain TEXT"
                 );
                 std::process::exit(0);
             }
@@ -253,6 +257,62 @@ fn load_cases(path: &std::path::Path) -> Result<Vec<EvalCase>, String> {
     Ok(cases)
 }
 
+/// Inspect a single query: what the parser produced, which rows the database
+/// would match on a raw LIKE, and what the engine actually ranked.
+fn explain(
+    db_path: &std::path::Path,
+    engine: &HybridSearchEngine,
+    text: &str,
+) -> Result<(), String> {
+    let parsed = parse_query(text);
+    println!("query: {text:?}");
+    println!("  keywords: {:?}", parsed.keywords);
+    println!("  filters:  {:?}", parsed.filters);
+    println!("  semantic: {:?}", parsed.semantic_text);
+
+    let conn = rusqlite::Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    let like = format!("%{text}%");
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, filename, status FROM media_asset \
+             WHERE filename LIKE ?1 OR relative_path LIKE ?1 LIMIT 10",
+        )
+        .map_err(|e| format!("probe prepare: {e}"))?;
+    let rows = stmt
+        .query_map([&like], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| format!("probe: {e}"))?;
+
+    println!("  raw LIKE hits:");
+    for row in rows {
+        let (id, filename, status) = row.map_err(|e| format!("probe row: {e}"))?;
+        println!("    #{id} [{status}] {filename}");
+    }
+
+    let mut query = SearchQuery::new(text.to_string());
+    query.limit = 10;
+    let results = engine.search(&query).map_err(|e| format!("search: {e}"))?;
+    println!("  engine results: {}", results.len());
+    for r in &results {
+        println!(
+            "    {:.4} #{:<6} {:?}{}",
+            r.score,
+            r.asset_id,
+            r.match_type,
+            r.frame_timestamp_ms
+                .map(|t| format!(" @{t}ms"))
+                .unwrap_or_default()
+        );
+    }
+
+    Ok(())
+}
+
 fn main() {
     let args = match parse_args() {
         Ok(a) => a,
@@ -278,6 +338,15 @@ fn main() {
             std::process::exit(2);
         }
     };
+
+    if let Some(text) = args.explain.clone() {
+        let engine = HybridSearchEngine::new(db, Arc::new(ModelManager::new(&default_model_dir())));
+        if let Err(e) = explain(&db_path, &engine, &text) {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+        return;
+    }
 
     if args.generate {
         let cases = match generate_seed(&db, args.seed_count) {
