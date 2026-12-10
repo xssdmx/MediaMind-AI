@@ -1,0 +1,354 @@
+//! `eval` — offline search-quality runner for MediaMind AI.
+//!
+//! Two modes:
+//!
+//! ```text
+//! # Bootstrap a labeled set from the local library (synthetic, needs review):
+//! cargo run --bin eval -- --generate --out fixtures/search-eval.zh.json
+//!
+//! # Score the current engine against a labeled set:
+//! cargo run --bin eval -- --dataset fixtures/search-eval.zh.json
+//! ```
+//!
+//! The dataset is a JSON array of `{ "query": "...", "relevant": [ids] }`.
+//! Output is JSON on stdout so runs can be diffed between commits.
+
+use mediamind_ai_lib::ai::model::{default_model_dir, ModelManager};
+use mediamind_ai_lib::db::database::Database;
+use mediamind_ai_lib::db::repository::{MediaAssetRepository, TagRepository};
+use mediamind_ai_lib::search::eval::{evaluate_full, EvalCase};
+use mediamind_ai_lib::search::hybrid::{HybridSearchEngine, SearchQuery};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const DEFAULT_LIMIT: i64 = 50;
+
+struct Args {
+    db: Option<PathBuf>,
+    dataset: PathBuf,
+    generate: bool,
+    limit: i64,
+    top_k: i64,
+    seed_count: usize,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args {
+        db: None,
+        dataset: PathBuf::from("fixtures/search-eval.zh.json"),
+        generate: false,
+        limit: DEFAULT_LIMIT,
+        top_k: 20,
+        seed_count: 60,
+    };
+
+    let mut it = std::env::args().skip(1);
+    while let Some(flag) = it.next() {
+        let mut value = |name: &str| -> Result<String, String> {
+            it.next().ok_or_else(|| format!("{name} requires a value"))
+        };
+        match flag.as_str() {
+            "--db" => args.db = Some(PathBuf::from(value("--db")?)),
+            "--dataset" => args.dataset = PathBuf::from(value("--dataset")?),
+            "--out" => args.dataset = PathBuf::from(value("--out")?),
+            "--generate" => args.generate = true,
+            "--limit" => {
+                args.limit = value("--limit")?
+                    .parse()
+                    .map_err(|e| format!("invalid --limit: {e}"))?
+            }
+            "--top-k" => {
+                args.top_k = value("--top-k")?
+                    .parse()
+                    .map_err(|e| format!("invalid --top-k: {e}"))?
+            }
+            "--seed-count" => {
+                args.seed_count = value("--seed-count")?
+                    .parse()
+                    .map_err(|e| format!("invalid --seed-count: {e}"))?
+            }
+            "-h" | "--help" => {
+                println!(
+                    "usage: eval [--db PATH] [--dataset PATH] [--limit N] [--top-k N]\n\
+                     \x20      eval --generate [--out PATH] [--seed-count N]"
+                );
+                std::process::exit(0);
+            }
+            other => return Err(format!("unknown flag: {other}")),
+        }
+    }
+
+    Ok(args)
+}
+
+fn default_db_path() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("MediaMind-AI")
+        .join("mediamind.db")
+}
+
+/// Split a filename stem into searchable tokens: ASCII words plus CJK runs.
+fn tokens_from_stem(stem: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cjk = String::new();
+    let mut ascii = String::new();
+
+    let flush = |cjk: &mut String, ascii: &mut String, tokens: &mut Vec<String>| {
+        if cjk.chars().count() >= 2 {
+            tokens.push(cjk.clone());
+        }
+        cjk.clear();
+        if ascii.chars().count() >= 3 {
+            tokens.push(ascii.clone());
+        }
+        ascii.clear();
+    };
+
+    for ch in stem.chars() {
+        if ('\u{4e00}'..='\u{9fff}').contains(&ch) {
+            if !ascii.is_empty() {
+                flush(&mut cjk, &mut ascii, &mut tokens);
+            }
+            cjk.push(ch);
+        } else if ch.is_ascii_alphanumeric() {
+            if !cjk.is_empty() {
+                flush(&mut cjk, &mut ascii, &mut tokens);
+            }
+            ascii.push(ch.to_ascii_lowercase());
+        } else {
+            flush(&mut cjk, &mut ascii, &mut tokens);
+        }
+    }
+    flush(&mut cjk, &mut ascii, &mut tokens);
+
+    tokens
+}
+
+/// Synthesize a labeled set from asset filenames and tags.
+///
+/// This is a *bootstrap* set: queries are derived from metadata the indexer
+/// already read, so it measures whether the engine can find an asset from its
+/// own filename/tag vocabulary. It is deliberately biased toward easy cases
+/// and must be reviewed by a human before it is used as a quality gate.
+fn generate_seed(db: &Database, count: usize) -> Result<Vec<EvalCase>, String> {
+    let assets = MediaAssetRepository::new(db)
+        .list(None, None, 4000, 0)
+        .map_err(|e| format!("list assets: {e}"))?;
+
+    if assets.is_empty() {
+        return Err("library has no assets — scan a folder first".into());
+    }
+
+    let ids: Vec<i64> = assets.iter().filter_map(|a| a.id).collect();
+    let tag_map = TagRepository::new(db)
+        .names_by_assets(&ids)
+        .map_err(|e| format!("load tags: {e}"))?;
+
+    let mut cases = Vec::new();
+    let mut seen = HashSet::new();
+
+    for asset in &assets {
+        let Some(id) = asset.id else { continue };
+
+        let stem = asset
+            .filename
+            .rsplit_once('.')
+            .map(|(s, _)| s)
+            .unwrap_or(&asset.filename);
+
+        let mut candidates = tokens_from_stem(stem);
+        if let Some(tags) = tag_map.get(&id) {
+            candidates.extend(tags.iter().cloned());
+        }
+        candidates.retain(|t| t.chars().count() >= 2);
+
+        // Longest token first: it is the most specific thing to search for.
+        candidates.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
+
+        for token in candidates {
+            if cases.len() >= count {
+                break;
+            }
+            if !seen.insert(token.clone()) {
+                continue;
+            }
+            cases.push(EvalCase {
+                query: token,
+                relevant: vec![id],
+            });
+        }
+
+        if cases.len() >= count {
+            break;
+        }
+    }
+
+    if cases.is_empty() {
+        return Err("could not derive any query from filenames/tags".into());
+    }
+    Ok(cases)
+}
+
+fn load_cases(path: &std::path::Path) -> Result<Vec<EvalCase>, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let parsed: Vec<serde_json::Value> =
+        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?;
+
+    let mut cases = Vec::new();
+    for entry in parsed {
+        let Some(query) = entry.get("query").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let relevant: Vec<i64> = entry
+            .get("relevant")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_i64()).collect())
+            .unwrap_or_default();
+        if relevant.is_empty() {
+            continue;
+        }
+        cases.push(EvalCase {
+            query: query.to_string(),
+            relevant,
+        });
+    }
+    Ok(cases)
+}
+
+fn main() {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+    };
+
+    let db_path = args.db.clone().unwrap_or_else(default_db_path);
+    if !db_path.exists() {
+        eprintln!(
+            "error: database not found at {} (use --db to point at another library)",
+            db_path.display()
+        );
+        std::process::exit(2);
+    }
+
+    let db = match Database::new(&db_path.to_string_lossy()) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("error: open database: {e}");
+            std::process::exit(2);
+        }
+    };
+
+    if args.generate {
+        let cases = match generate_seed(&db, args.seed_count) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+        };
+
+        if let Some(parent) = args.dataset.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let json = serde_json::to_string_pretty(
+            &cases
+                .iter()
+                .map(|c| serde_json::json!({ "query": c.query, "relevant": c.relevant }))
+                .collect::<Vec<_>>(),
+        )
+        .expect("serialize dataset");
+        if let Err(e) = std::fs::write(&args.dataset, json + "\n") {
+            eprintln!("error: write {}: {e}", args.dataset.display());
+            std::process::exit(2);
+        }
+
+        println!(
+            "wrote {} queries to {}",
+            cases.len(),
+            args.dataset.display()
+        );
+        return;
+    }
+
+    let cases = match load_cases(&args.dataset) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+    };
+    if cases.is_empty() {
+        eprintln!("error: dataset has no usable cases");
+        std::process::exit(2);
+    }
+
+    let engine = HybridSearchEngine::new(db, Arc::new(ModelManager::new(&default_model_dir())));
+
+    let mut ranked_per_case = Vec::with_capacity(cases.len());
+    let mut per_query = Vec::with_capacity(cases.len());
+    let mut failures = Vec::new();
+
+    for case in &cases {
+        let mut query = SearchQuery::new(case.query.clone());
+        query.limit = args.limit;
+
+        match engine.search(&query) {
+            Ok(results) => {
+                let ranked: Vec<i64> = results
+                    .iter()
+                    .take(args.top_k as usize)
+                    .map(|r| r.asset_id)
+                    .collect();
+                let first_rank = ranked
+                    .iter()
+                    .position(|id| case.relevant.contains(id))
+                    .map(|i| i as i64 + 1);
+
+                if first_rank.is_none() {
+                    failures.push(case.query.clone());
+                }
+                per_query.push(serde_json::json!({
+                    "query": case.query,
+                    "first_hit_rank": first_rank,
+                    "returned": ranked.len(),
+                }));
+                ranked_per_case.push(ranked);
+            }
+            Err(e) => {
+                failures.push(case.query.clone());
+                per_query.push(serde_json::json!({
+                    "query": case.query,
+                    "error": e.to_string(),
+                }));
+                ranked_per_case.push(Vec::new());
+            }
+        }
+    }
+
+    let report = evaluate_full(&cases, &ranked_per_case);
+    let output = serde_json::json!({
+        "queries": report.queries,
+        "recall_at_10": report.recall_at_10,
+        "recall_at_20": report.recall_at_20,
+        "mrr": report.mrr,
+        "ndcg_at_10": report.ndcg_at_10,
+        "misses": failures.len(),
+        "dataset": args.dataset.display().to_string(),
+        "database": db_path.display().to_string(),
+        "per_query": per_query,
+    });
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&output).expect("serialize report")
+    );
+
+    if report.queries > 0 && report.ndcg_at_10 == 0.0 {
+        std::process::exit(1);
+    }
+}
