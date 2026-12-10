@@ -7,6 +7,7 @@ import MediaCard from './components/MediaCard';
 import AssetDetail from './components/AssetDetail';
 import AddSourceModal from './components/AddSourceModal';
 import IndexingStatus from './components/IndexingStatus';
+import { useT } from './i18n';
 import { useSourcesStore, useAssetsStore, useUIStore, useSearchStore, useFavoritesStore, useSettingsStore } from './stores';
 import {
   listSources,
@@ -496,7 +497,7 @@ const AllMediaPage: React.FC = () => {
               </h3>
               <MediaGrid
                 assets={group.items}
-                onAssetClick={(a) => openAssetExternally(a)}
+                onAssetClick={handleAssetActivate}
                 onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
                 selectedIds={selectedIds}
                 onToggleSelect={toggleSelect}
@@ -508,7 +509,7 @@ const AllMediaPage: React.FC = () => {
         <MediaGrid
           assets={displayedAssets}
           loading={loading}
-          onAssetClick={(a) => openAssetExternally(a)}
+          onAssetClick={handleAssetActivate}
           onAssetInfo={(a) => {
             if (!a.id) return;
             const hit = results.find((r) => r.asset?.id === a.id);
@@ -580,6 +581,7 @@ const AllMediaPage: React.FC = () => {
 
 // Search page
 const SearchPage: React.FC = () => {
+  const t = useT();
   const { query, results, loading, usedSemantic, setLoading, setResults, setUsedSemantic } =
     useSearchStore();
   const { openAssetDetail } = useUIStore();
@@ -614,11 +616,7 @@ const SearchPage: React.FC = () => {
       <div className="max-w-4xl mx-auto">
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-white mb-2">AI Search</h1>
-          <p className="text-surface-500">
-            Search by what you see (“sunset at the beach”), file name, movie title,
-            actor, or an exact line of dialogue. Chinese titles, actors and
-            subtitles are supported; visual descriptions work best in English.
-          </p>
+          <p className="text-surface-500">{t('search.heroHint')}</p>
         </div>
         <div className="max-w-3xl mx-auto mb-8">
           <SearchBar variant="hero" />
@@ -633,15 +631,11 @@ const SearchPage: React.FC = () => {
             </p>
             {!loading && !usedSemantic && results.length > 0 && (
               <p className="mt-2 text-xs text-yellow-400/90 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
-                Keyword results only — the AI model is not installed. Install a model in Settings →
-                AI Models to enable semantic search.
+                {t('search.keywordOnly')}
               </p>
             )}
             {!loading && query && results.length === 0 && (
-              <p className="mt-2 text-sm text-surface-400">
-                No matches. Try a different description, a movie title or actor
-                name, or an exact line from the subtitles.
-              </p>
+              <p className="mt-2 text-sm text-surface-400">{t('search.noMatches')}</p>
             )}
           </div>
         )}
@@ -649,7 +643,7 @@ const SearchPage: React.FC = () => {
         <MediaGrid
           assets={results.map((r) => r.asset!).filter(Boolean)}
           loading={loading}
-          onAssetClick={(a) => openAssetExternally(a)}
+          onAssetClick={handleAssetActivate}
           onAssetInfo={(a) => {
             if (!a.id) return;
             const hit = results.find((r) => r.asset?.id === a.id);
@@ -857,7 +851,7 @@ const FavoritesPage: React.FC = () => {
       <MediaGrid
         assets={assets}
         loading={loading}
-        onAssetClick={(a) => openAssetExternally(a)}
+        onAssetClick={handleAssetActivate}
         onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
         emptyMessage="No favorites yet. Click the heart icon on any item to add it here."
       />
@@ -1728,6 +1722,11 @@ const SettingsPage: React.FC = () => {
   const videoOpener = useSettingsStore((s) => s.videoOpener);
   const setImageOpener = useSettingsStore((s) => s.setImageOpener);
   const setVideoOpener = useSettingsStore((s) => s.setVideoOpener);
+  const openExternallyOnClick = useSettingsStore((s) => s.openExternallyOnClick);
+  const setOpenExternallyOnClick = useSettingsStore((s) => s.setOpenExternallyOnClick);
+  const language = useSettingsStore((s) => s.language);
+  const setLanguage = useSettingsStore((s) => s.setLanguage);
+  const t = useT();
 
   const browseOpener = async (setter: (v: string) => void) => {
     const p = await pickFile();
@@ -2573,17 +2572,63 @@ const SettingsPage: React.FC = () => {
           </section>
         )}
 
+        {/* Language */}
+        <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
+          <h2 className="text-white font-semibold mb-1">{t('settings.language')}</h2>
+          <p className="text-surface-500 text-xs mb-4">{t('settings.languageHint')}</p>
+          <div className="flex gap-2">
+            {(['zh', 'en'] as const).map((lang) => (
+              <button
+                key={lang}
+                onClick={() => setLanguage(lang)}
+                className={
+                  'px-4 py-2 rounded-lg text-sm border transition-colors ' +
+                  (language === lang
+                    ? 'bg-primary-500/20 text-primary-300 border-primary-500/40'
+                    : 'bg-surface-900 text-surface-400 border-surface-700 hover:text-surface-200')
+                }
+              >
+                {lang === 'zh' ? '中文' : 'English'}
+              </button>
+            ))}
+          </div>
+        </section>
+
         {/* Default opening programs */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
-          <h2 className="text-white font-semibold mb-1">Default Opening Programs</h2>
+          <h2 className="text-white font-semibold mb-1">{t('settings.defaultOpeners')}</h2>
           <p className="text-surface-500 text-xs mb-4">
-            What opens when you click a media item in the grid. Leave empty to use the
-            system default application.
+            {t('settings.defaultOpenersHint')}
           </p>
+
+          <label className="flex items-start justify-between gap-4 mb-4 p-3 bg-surface-900 rounded-lg border border-surface-700 cursor-pointer">
+            <div>
+              <p className="text-sm text-surface-200">{t('settings.openOnClick')}</p>
+              <p className="text-xs text-surface-500">{t('settings.openOnClickHint')}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={openExternallyOnClick}
+              onClick={() => setOpenExternallyOnClick(!openExternallyOnClick)}
+              className={
+                'relative shrink-0 w-11 h-6 rounded-full transition-colors ' +
+                (openExternallyOnClick ? 'bg-primary-600' : 'bg-surface-700')
+              }
+            >
+              <span
+                className={
+                  'absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ' +
+                  (openExternallyOnClick ? 'translate-x-5' : '')
+                }
+              />
+            </button>
+          </label>
+
           <div className="space-y-3">
             {[
-              { label: 'Open images with', value: imageOpener, set: setImageOpener },
-              { label: 'Open videos with', value: videoOpener, set: setVideoOpener },
+              { label: t('settings.openImagesWith'), value: imageOpener, set: setImageOpener },
+              { label: t('settings.openVideosWith'), value: videoOpener, set: setVideoOpener },
             ].map((row) => (
               <div key={row.label} className="flex items-center gap-3">
                 <span className="text-sm text-surface-300 w-40 shrink-0">{row.label}</span>
@@ -2591,22 +2636,22 @@ const SettingsPage: React.FC = () => {
                   type="text"
                   value={row.value}
                   onChange={(e) => row.set(e.target.value)}
-                  placeholder="System default"
+                  placeholder={t('common.systemDefault')}
                   className="flex-1 bg-surface-900 border border-surface-700 focus:border-primary-500 rounded-lg px-3 py-2 text-sm text-white outline-none"
                 />
                 <button
                   onClick={() => browseOpener(row.set)}
                   className="bg-surface-700 hover:bg-surface-600 text-surface-200 text-sm px-3 py-2 rounded-lg"
                 >
-                  Browse…
+                  {t('common.browse')}
                 </button>
                 <button
                   onClick={() => row.set('')}
                   disabled={!row.value}
                   className="text-surface-500 hover:text-white text-sm px-2 disabled:opacity-40"
-                  title="Use system default"
+                  title={t('common.systemDefault')}
                 >
-                  Reset
+                  {t('common.reset')}
                 </button>
               </div>
             ))}
@@ -2615,10 +2660,9 @@ const SettingsPage: React.FC = () => {
 
         {/* Privacy */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
-          <h2 className="text-white font-semibold mb-4">Privacy</h2>
+          <h2 className="text-white font-semibold mb-4">{t('settings.privacy')}</h2>
           <p className="text-surface-400 text-sm leading-relaxed">
-            MediaMind AI runs entirely on your machine. Your photos, videos, and metadata are never uploaded to any server.
-            AI models run locally using ONNX Runtime.
+            {t('settings.privacyBody')}
           </p>
         </section>
       </div>
@@ -2691,6 +2735,18 @@ function formatShortDate(ts: number | null): string {
  * Open a media file with the user-configured program for its type, or the OS
  * default when none is set. Used by the grid card body click.
  */
+/**
+ * Card click behaviour. With "Open files when clicked" enabled the file opens
+ * in the configured program; otherwise the detail panel is shown.
+ */
+function handleAssetActivate(asset: MediaAsset) {
+  if (useSettingsStore.getState().openExternallyOnClick) {
+    void openAssetExternally(asset);
+  } else if (asset.id) {
+    useUIStore.getState().openAssetDetail(asset.id);
+  }
+}
+
 async function openAssetExternally(asset: MediaAsset) {
   if (!asset.id) return;
   try {

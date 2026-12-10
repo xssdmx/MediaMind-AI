@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useSourcesStore, useUIStore, useAssetsStore } from '../stores';
 import { removeSource, listSources, getStats, scanSource } from '../api';
+import { useT } from '../i18n';
 import clsx from 'clsx';
 
 const NavItem: React.FC<{
@@ -49,6 +50,7 @@ const NavItem: React.FC<{
 };
 
 const Sidebar: React.FC = () => {
+  const t = useT();
   const { sources, setSources } = useSourcesStore();
   const { stats, toggleAddSource, sidebarCollapsed, setStats } = useUIStore();
   const navigate = useNavigate();
@@ -69,9 +71,7 @@ const Sidebar: React.FC = () => {
   ) => {
     e.stopPropagation();
     if (
-      !window.confirm(
-        `Remove source "${name}" from the library?\n\nFiles on disk are not deleted.`,
-      )
+      !window.confirm(t('sidebar.removeConfirm', { name }))
     ) {
       return;
     }
@@ -90,7 +90,7 @@ const Sidebar: React.FC = () => {
   React.useEffect(() => {
     const onStarted = listen<string>('scan-started', (e) => {
       setScanningId(e.payload);
-      setScanMsg('Scanning…');
+      setScanMsg(t('sidebar.scanning'));
     });
     const onCompleted = listen<any>('scan-completed', async () => {
       setScanningId(null);
@@ -98,10 +98,10 @@ const Sidebar: React.FC = () => {
         const [s, st] = await Promise.all([listSources(), getStats()]);
         setSources(s);
         setStats(st);
-        setScanMsg('Scan finished');
+        setScanMsg(t('sidebar.scanFinished'));
         setTimeout(() => setScanMsg(''), 4000);
       } catch {
-        setScanMsg('Scan finished');
+        setScanMsg(t('sidebar.scanFinished'));
       }
     });
     return () => {
@@ -113,12 +113,12 @@ const Sidebar: React.FC = () => {
   const handleScanSource = async (e: React.MouseEvent, sourceId: string) => {
     e.stopPropagation();
     setScanningId(sourceId);
-    setScanMsg('Starting scan…');
+    setScanMsg(t('sidebar.startingScan'));
     try {
       await scanSource(sourceId);
     } catch (err) {
       setScanningId(null);
-      setScanMsg(`Scan failed: ${String(err)}`);
+      setScanMsg(`${t('sidebar.scanFailed')}: ${String(err)}`);
     }
   };
 
@@ -128,20 +128,20 @@ const Sidebar: React.FC = () => {
         <div className="w-10 h-10 rounded-lg bg-primary-600 flex items-center justify-center mb-4">
           <Search className="w-5 h-5 text-white" />
         </div>
-        <Link to="/" className="p-2 rounded-lg hover:bg-surface-800" title="All Media">
+        <Link to="/" className="p-2 rounded-lg hover:bg-surface-800" title={t('nav.allMedia')}>
           <FolderOpen className="w-5 h-5 text-surface-400" />
         </Link>
-        <Link to="/search" className="p-2 rounded-lg hover:bg-surface-800" title="Search">
+        <Link to="/search" className="p-2 rounded-lg hover:bg-surface-800" title={t('nav.search')}>
           <Search className="w-5 h-5 text-surface-400" />
         </Link>
-        <Link to="/timeline" className="p-2 rounded-lg hover:bg-surface-800" title="Timeline">
+        <Link to="/timeline" className="p-2 rounded-lg hover:bg-surface-800" title={t('nav.timeline')}>
           <Clock className="w-5 h-5 text-surface-400" />
         </Link>
-        <Link to="/collections" className="p-2 rounded-lg hover:bg-surface-800" title="Collections">
+        <Link to="/collections" className="p-2 rounded-lg hover:bg-surface-800" title={t('nav.collections')}>
           <Layers className="w-5 h-5 text-surface-400" />
         </Link>
         <div className="flex-1" />
-        <Link to="/settings" className="p-2 rounded-lg hover:bg-surface-800" title="Settings">
+        <Link to="/settings" className="p-2 rounded-lg hover:bg-surface-800" title={t('nav.settings')}>
           <Settings className="w-5 h-5 text-surface-400" />
         </Link>
       </div>
@@ -157,7 +157,7 @@ const Sidebar: React.FC = () => {
         </div>
         <div>
           <h1 className="text-white font-semibold text-sm">MediaMind AI</h1>
-          <p className="text-surface-500 text-xs">Local-first Search</p>
+          <p className="text-surface-500 text-xs">{t('nav.localFirst')}</p>
         </div>
       </div>
 
@@ -169,13 +169,13 @@ const Sidebar: React.FC = () => {
               <div className="text-xl font-semibold text-white">
                 {formatCount(stats.asset_count)}
               </div>
-              <div className="text-xs text-surface-500">Assets</div>
+              <div className="text-xs text-surface-500">{t('sidebar.assets')}</div>
             </div>
             <div>
               <div className="text-xl font-semibold text-white">
                 {stats.indexed_count}
               </div>
-              <div className="text-xs text-surface-500">Indexed</div>
+              <div className="text-xs text-surface-500">{t('sidebar.indexed')}</div>
             </div>
           </div>
         </div>
@@ -186,43 +186,43 @@ const Sidebar: React.FC = () => {
         <NavItem
           to="/"
           icon={<FolderOpen className="w-4 h-4" />}
-          label="All Media"
+          label={t('nav.allMedia')}
           count={stats?.asset_count}
         />
         <NavItem
           to="/search"
           icon={<Search className="w-4 h-4" />}
-          label="AI Search"
+          label={t('nav.search')}
         />
         <NavItem
           to="/timeline"
           icon={<Clock className="w-4 h-4" />}
-          label="Timeline"
+          label={t('nav.timeline')}
         />
         <NavItem
           to="/favorites"
           icon={<Heart className="w-4 h-4" />}
-          label="Favorites"
+          label={t('nav.favorites')}
         />
         <NavItem
           to="/collections"
           icon={<Layers className="w-4 h-4" />}
-          label="Collections"
+          label={t('nav.collections')}
         />
         <NavItem
           to="/duplicates"
           icon={<Trash2 className="w-4 h-4" />}
-          label="Duplicates"
+          label={t('nav.duplicates')}
         />
         <NavItem
           to="/sources"
           icon={<HardDrive className="w-4 h-4" />}
-          label="Sources"
+          label={t('nav.sources')}
         />
         <NavItem
           to="/tasks"
           icon={<ListChecks className="w-4 h-4" />}
-          label="Task Center"
+          label={t('nav.tasks')}
         />
       </nav>
 
@@ -231,7 +231,7 @@ const Sidebar: React.FC = () => {
         <div className="px-3 py-2">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-xs font-semibold text-surface-500 uppercase tracking-wider">
-              Sources
+              {t('sidebar.sources')}
             </h3>
             <button
               onClick={() => toggleAddSource()}
@@ -251,7 +251,7 @@ const Sidebar: React.FC = () => {
                     ? 'bg-primary-600/20'
                     : 'hover:bg-surface-800/50',
                 )}
-                title={`Show only ${source.source.display_name || getSourceName(source.source.root_path)}`}
+                title={`${t('nav.allMedia')}: ${source.source.display_name || getSourceName(source.source.root_path)}`}
               >
                 <HardDrive
                   className={clsx(
@@ -266,7 +266,7 @@ const Sidebar: React.FC = () => {
                     {source.source.display_name || getSourceName(source.source.root_path)}
                   </p>
                   <p className="text-xs text-surface-500">
-                    {source.asset_count} files
+                    {source.asset_count} {t('sidebar.files')}
                   </p>
                 </div>
                 <span
@@ -281,7 +281,7 @@ const Sidebar: React.FC = () => {
                   onClick={(e) => handleScanSource(e, source.source.id)}
                   disabled={scanningId === source.source.id}
                   className="p-1 rounded text-surface-500 hover:text-primary-400 hover:bg-surface-700 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-100"
-                  title="Scan / rescan this source"
+                  title={t('sidebar.scanTitle')}
                 >
                   <RefreshCw
                     className={clsx(
@@ -300,7 +300,7 @@ const Sidebar: React.FC = () => {
                     )
                   }
                   className="p-1 rounded text-surface-500 hover:text-red-400 hover:bg-surface-700 opacity-0 group-hover:opacity-100 transition-opacity"
-                  title="Remove source"
+                  title={t('sidebar.removeTitle')}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -308,7 +308,7 @@ const Sidebar: React.FC = () => {
             ))}
             {sources.length === 0 && (
               <p className="text-xs text-surface-600 px-3 py-2">
-                No sources added yet
+                {t('sidebar.noSources')}
               </p>
             )}
             {scanMsg && (
@@ -325,7 +325,7 @@ const Sidebar: React.FC = () => {
           className="flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium text-surface-400 hover:text-surface-100 hover:bg-surface-800/50 transition-all"
         >
           <Settings className="w-4 h-4" />
-          <span>Settings</span>
+          <span>{t('nav.settings')}</span>
         </Link>
       </div>
     </div>

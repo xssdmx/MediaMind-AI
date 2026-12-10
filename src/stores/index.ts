@@ -191,8 +191,14 @@ export const useFavoritesStore = create<FavoritesState>((set, get) => ({
 interface SettingsState {
   imageOpener: string;
   videoOpener: string;
+  /** When true, clicking a card opens the file; otherwise it opens details. */
+  openExternallyOnClick: boolean;
+  /** UI language, persisted locally. Defaults to Chinese. */
+  language: 'zh' | 'en';
   setImageOpener: (v: string) => void;
   setVideoOpener: (v: string) => void;
+  setOpenExternallyOnClick: (v: boolean) => void;
+  setLanguage: (v: 'zh' | 'en') => void;
 }
 
 const readPref = (key: string) => {
@@ -221,6 +227,16 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setVideoOpener: (v) => {
     writePref('mm.videoOpener', v);
     set({ videoOpener: v });
+  },
+  openExternallyOnClick: readPref('mm.openExternallyOnClick') === 'true',
+  language: readPref('mm.language') === 'en' ? 'en' : 'zh',
+  setOpenExternallyOnClick: (openExternallyOnClick) => {
+    writePref('mm.openExternallyOnClick', openExternallyOnClick ? 'true' : '');
+    set({ openExternallyOnClick });
+  },
+  setLanguage: (language) => {
+    writePref('mm.language', language);
+    set({ language });
   },
 }));
 

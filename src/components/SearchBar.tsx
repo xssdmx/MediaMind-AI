@@ -1,10 +1,12 @@
 import React from 'react';
 import { Search, X, Loader2, Sparkles } from 'lucide-react';
 import { useSearchStore, useSourcesStore } from '../stores';
+import { useT } from '../i18n';
 import { search } from '../api';
 import { useDebouncedCallback } from '../hooks/useDebounce';
 
 const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inline' }) => {
+  const t = useT();
   const {
     query,
     setQuery,
@@ -194,12 +196,12 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
       )}
       {isHero && (
         <div className="flex items-center justify-center gap-2 mt-4 text-xs">
-          <span className="text-surface-500">Match strength</span>
+          <span className="text-surface-500">{t('search.matchStrength')}</span>
           {(
             [
-              ['Broad', 0.15],
-              ['Balanced', 0.2],
-              ['Strict', 0.26],
+              [t('search.broad'), 0.15],
+              [t('search.balanced'), 0.2],
+              [t('search.strict'), 0.26],
             ] as const
           ).map(([label, value]) => (
             <button
@@ -223,12 +225,12 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
 
       {isHero && (
         <div className="flex items-center justify-center gap-2 mt-2 text-xs">
-          <span className="text-surface-500">Type</span>
+          <span className="text-surface-500">{t('search.type')}</span>
           {(
             [
-              ['All', 'all'],
-              ['Photos', 'photo'],
-              ['Videos', 'video'],
+              [t('search.all'), 'all'],
+              [t('search.photos'), 'photo'],
+              [t('search.videos'), 'video'],
             ] as const
           ).map(([label, value]) => (
             <button
