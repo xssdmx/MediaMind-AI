@@ -22,6 +22,10 @@ use chrono::Datelike;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+/// Score for a hit that satisfied only a filter (year/type), not a term.
+/// Above the UI's "balanced" cut-off (0.3) so these results stay visible.
+const FILTER_ONLY_SCORE: f64 = 0.4;
+
 /// Search query parameters
 #[derive(Debug, Clone, Default)]
 pub struct SearchQuery {
@@ -99,6 +103,13 @@ impl HybridSearchEngine {
                 }
             }
         }
+
+        // A query that is nothing but filters ("2026") has no term to score
+        // against, so every candidate ties at zero and the noise floor below
+        // drops the entire result set. Date-filtered hits are real matches:
+        // keep them at a fixed score and preserve the recency ordering that
+        // the candidate query already produced.
+        let pure_filter_query = parsed.keywords.is_empty() && parsed.semantic_text.is_empty();
 
         // Subtitle matches are a separate candidate source: a line of dialogue
         // is strong evidence even when no visual frame matches.
@@ -200,7 +211,9 @@ impl HybridSearchEngine {
 
             // Ranking: semantic leads when available; otherwise text only.
             // Recency/quality are intentionally excluded (see module docs).
-            let combined = if text_embedding.is_some() {
+            let combined = if pure_filter_query {
+                FILTER_ONLY_SCORE
+            } else if text_embedding.is_some() {
                 // Keep the cosine scale: the UI's thresholds (0.12 / 0.2 /
                 // 0.3) are compared against this value. Scaling pure semantic
                 // hits by 0.85 made a cosine of 0.26 the effective Balanced
@@ -248,7 +261,9 @@ impl HybridSearchEngine {
         // CLIP cosine for unrelated content sits around 0.2; keep a floor plus
         // a relative band around the best hit. Keyword-only mode keeps genuine
         // text/subtitle hits.
-        let floor = if text_embedding.is_some() {
+        let floor = if pure_filter_query {
+            0.0
+        } else if text_embedding.is_some() {
             // Relative to the best *visual* match, not the best overall
             // result: a strong filename hit would otherwise raise the floor
             // above every semantic result.
