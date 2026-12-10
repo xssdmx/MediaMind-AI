@@ -55,7 +55,14 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # dependency and still compiles on every platform.
 # rc.14 fixes the Windows build script copying DLLs into a missing
 # `target/<profile>/examples` folder when Developer Mode enables symlinks.
-ort = { version = "=2.0.0-rc.14", optional = true }
+#
+# `directml` — pyke.io only ships DirectML-backed binaries for Windows
+# (dist.tsv has no `x86_64-pc-windows-msvc + none` row). Enabling the
+# feature here makes ort-sys's build.rs pick the correct tarball and
+# emit the DirectML/D3D12/DXGI linker flags it needs. On Linux/macOS
+# `resolve_dist` still picks the CPU-only tarball because no dist row
+# lists those platforms with `directml`.
+ort = { version = "=2.0.0-rc.14", optional = true, features = ["directml"] }
 ndarray = { version = "0.17", optional = true }
 tokenizers = { version = "0.20", optional = true }
 
