@@ -1404,6 +1404,8 @@ const TaskCenterPage: React.FC = () => {
   );
 
   const current = data?.current ?? null;
+  const queueDrained =
+    totals.total > 0 && totals.pending === 0 && totals.running === 0;
 
   return (
     <div className="p-6">
@@ -1411,7 +1413,11 @@ const TaskCenterPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-semibold text-white">{t('Task Center')}</h1>
           <p className="text-surface-500 text-sm">
-            {data?.is_running ? t('Processing in background') : t('Idle')}
+            {data?.is_running
+              ? queueDrained
+                ? t('Completed')
+                : t('Processing in background')
+              : t('Idle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -2430,6 +2436,16 @@ const SettingsPage: React.FC = () => {
           </div>
           {modelInfo && (
             <div className="space-y-3">
+              {!modelInfo.ai_enabled && (
+                <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">
+                  <p className="text-yellow-400 text-sm">
+                    {t('This build has no AI runtime — thumbnails only')}
+                  </p>
+                  <p className="text-surface-400 text-xs mt-1">
+                    {t('Rebuild with --features ai to enable local inference')}
+                  </p>
+                </div>
+              )}
               <div className="bg-surface-900/50 rounded-lg p-3">
                 <div className="flex items-center justify-between">
                   <div>

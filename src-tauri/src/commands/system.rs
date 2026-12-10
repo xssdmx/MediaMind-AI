@@ -225,6 +225,7 @@ pub async fn get_model_info() -> Result<ModelInfo, MediaMindError> {
 
     Ok(ModelInfo {
         model_dir: model_dir.to_string_lossy().to_string(),
+        ai_enabled: cfg!(feature = "ai"),
         missing_models: missing.clone(),
         models_available: missing.is_empty() && tokenizer_installed,
         models: manager.statuses(),
@@ -235,6 +236,9 @@ pub async fn get_model_info() -> Result<ModelInfo, MediaMindError> {
 #[derive(Debug, serde::Serialize)]
 pub struct ModelInfo {
     pub model_dir: String,
+    /// Whether this build includes the ONNX inference runtime (`--features ai`).
+    /// Without it the app can only produce thumbnails, no embeddings.
+    pub ai_enabled: bool,
     pub missing_models: Vec<String>,
     pub models_available: bool,
     pub models: Vec<crate::ai::model::ModelFileStatus>,

@@ -247,6 +247,7 @@ export interface ModelDownloadEvent {
 
 export interface ModelInfo {
   model_dir: string;
+  ai_enabled: boolean;
   missing_models: string[];
   models_available: boolean;
   models: ModelFileStatus[];

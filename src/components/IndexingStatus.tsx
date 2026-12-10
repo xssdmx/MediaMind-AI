@@ -25,6 +25,7 @@ const IndexingStatus: React.FC = () => {
   const { isRunning, progress, setRunning, setProgress } = useIndexingStore();
   const navigate = useNavigate();
   const [modelReady, setModelReady] = React.useState<boolean | null>(null);
+  const [aiEnabled, setAiEnabled] = React.useState<boolean | null>(null);
   const [current, setCurrent] = React.useState<{
     taskType: string | null;
     current: string | null;
@@ -75,7 +76,10 @@ const IndexingStatus: React.FC = () => {
 
   useEffect(() => {
     getModelInfo()
-      .then((m) => setModelReady(m.models_available))
+      .then((m) => {
+        setAiEnabled(m.ai_enabled);
+        setModelReady(m.models_available);
+      })
       .catch(() => {});
   }, []);
 
@@ -185,13 +189,22 @@ const IndexingStatus: React.FC = () => {
               />
             </div>
           </div>
-          {modelReady === false && (
+          {aiEnabled === false ? (
             <span
               className="text-xs text-yellow-400 shrink-0"
-              title={t('Install a model in Settings → AI Models')}
+              title={t('Rebuild with --features ai to enable local inference')}
             >
-              {t('No AI model — thumbnails only')}
+              {t('This build has no AI runtime — thumbnails only')}
             </span>
+          ) : (
+            modelReady === false && (
+              <span
+                className="text-xs text-yellow-400 shrink-0"
+                title={t('Install a model in Settings → AI Models')}
+              >
+                {t('No AI model — thumbnails only')}
+              </span>
+            )
           )}
         </div>
       )}
@@ -209,9 +222,13 @@ const IndexingStatus: React.FC = () => {
         <div className="flex items-center gap-2 text-xs text-surface-500 min-w-0">
           <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse shrink-0" />
           {stuck ? (
-            <span className="text-yellow-400">
-              {t('No task running — press Start AI Indexing')}
-            </span>
+            progress && progress.pending_assets === 0 ? (
+              <span className="text-green-400">{t('All queued tasks are done.')}</span>
+            ) : (
+              <span className="text-yellow-400">
+                {t('No task running — press Start AI Indexing')}
+              </span>
+            )
           ) : current?.current ? (
             <span className="truncate max-w-xs">
               {current.taskType

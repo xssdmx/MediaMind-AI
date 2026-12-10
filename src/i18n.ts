@@ -161,6 +161,10 @@ const zhPhrases: Record<string, string> = {
   'Verify': '校验',
   'Import...': '导入…',
   'Importing...': '导入中…',
+  'This build has no AI runtime — thumbnails only':
+    '当前安装包未包含 AI 推理，只能生成缩略图',
+  'Rebuild with --features ai to enable local inference':
+    '需要带 --features ai 重新构建才能启用本地推理',
   'Scan': '扫描',
   'Scanning...': '扫描中…',
   'paused': '已暂停',
@@ -183,6 +187,8 @@ const zhPhrases: Record<string, string> = {
   'pending': '待处理',
   'running': '运行中',
   'completed': '已完成',
+  'Completed': '已完成',
+  'All queued tasks are done.': '所有排队任务已完成。',
   'failed': '失败',
   'cancelled': '已取消',
   'System': '系统',
