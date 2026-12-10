@@ -1,0 +1,6 @@
+# ONNX Runtime's Windows static libraries are compiled with the static C/C++
+# runtime (/MT). Rust defaults to the dynamic runtime (/MD), and linking both
+# produces LNK2005 / LNK1169 (msvcprt.lib already defined in libcpmt.lib).
+# Building the app with a static CRT keeps both sides consistent.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
