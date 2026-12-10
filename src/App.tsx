@@ -2107,7 +2107,7 @@ const SettingsPage: React.FC = () => {
             </div>
             <div className="bg-surface-900/50 rounded-lg p-3">
               <p className="text-surface-500 text-xs mb-1">MediaMind AI</p>
-              <p className="text-surface-300">v0.1.0</p>
+              <p className="text-surface-300">v0.2.0</p>
             </div>
           </div>
         </section>
