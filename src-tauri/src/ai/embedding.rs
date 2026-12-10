@@ -131,6 +131,7 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(feature = "ai")]
 mod imp {
     use super::*;
+    use crate::ai::ort_env;
     use ndarray::{Array4, ArrayViewD};
     use once_cell::sync::Lazy;
     use ort::session::Session;
@@ -158,7 +159,7 @@ mod imp {
             None => true,
         };
         if needs_load {
-            let session = Session::builder()
+            let session = Session::builder(ort_env())
                 .map_err(|e| MediaMindError::Inference(format!("ONNX builder error: {e}")))?
                 .commit_from_file(path)
                 .map_err(|e| MediaMindError::Inference(format!("Failed to load model: {e}")))?;
@@ -166,9 +167,9 @@ mod imp {
                 "Loaded {} — outputs: {:?}",
                 path.display(),
                 session
-                    .outputs
+                    .outputs()
                     .iter()
-                    .map(|o| o.name.clone())
+                    .map(|o| o.name().to_string())
                     .collect::<Vec<_>>()
             );
             *guard = Some((path.to_path_buf(), session));
@@ -217,7 +218,7 @@ mod imp {
     /// vectors that lived in a different space than the other tower — visual
     /// and text embeddings could never match.
     fn select_output<'a>(
-        outputs: &'a ort::session::SessionOutputs<'a>,
+        outputs: &'a ort::session::SessionOutputs<'_>,
         preferred: &str,
         fallbacks: &[&str],
     ) -> Result<ArrayViewD<'a, f32>, MediaMindError> {
@@ -341,7 +342,10 @@ mod imp {
         // `input_ids`; other exports also require `attention_mask`. Feed the
         // mask only when the graph declares it, otherwise ONNX Runtime rejects
         // the extra input.
-        let wants_mask = session.inputs.iter().any(|i| i.name == "attention_mask");
+        let wants_mask = session
+            .inputs()
+            .iter()
+            .any(|i| i.name() == "attention_mask");
         let outputs = if wants_mask {
             session.run(ort::inputs![
                 "input_ids" => ids_tensor,

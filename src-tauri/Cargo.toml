@@ -53,8 +53,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # AI inference (optional). Enable with `--features ai` after adding the CLIP
 # model files. Kept optional so the default build has no native/ONNX runtime
 # dependency and still compiles on every platform.
-ort = { version = "=2.0.0-rc.10", optional = true }
-ndarray = { version = "0.16", optional = true }
+# rc.14 fixes the Windows build script copying DLLs into a missing
+# `target/<profile>/examples` folder when Developer Mode enables symlinks.
+ort = { version = "=2.0.0-rc.14", optional = true }
+ndarray = { version = "0.17", optional = true }
 tokenizers = { version = "0.20", optional = true }
 
 # Utilities
