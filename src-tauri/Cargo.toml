@@ -5,6 +5,9 @@ description = "MediaMind AI - Local-first AI Media Search & Management"
 authors = ["MediaMind AI"]
 edition = "2021"
 rust-version = "1.77"
+# The `eval` helper binary was added in src/bin, so `cargo run` (and tauri dev)
+# needs an explicit default. The Tauri app is the primary binary.
+default-run = "mediamind-ai"
 
 [lib]
 name = "mediamind_ai_lib"
