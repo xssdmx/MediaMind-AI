@@ -89,6 +89,42 @@ fn default_db_path() -> PathBuf {
         .join("mediamind.db")
 }
 
+/// Tokens that carry no retrieval signal: unique IDs, hashes, and file
+/// extensions. Keeping them in the seed set inflates recall because a hash is
+/// guaranteed to hit exactly one file.
+fn is_noise_token(token: &str) -> bool {
+    const EXTENSION_NOISE: [&str; 12] = [
+        "jpeg",
+        "jpg",
+        "png",
+        "pdf",
+        "mp4",
+        "mov",
+        "webp",
+        "heic",
+        "gif",
+        "image",
+        "screenshot",
+        "screen",
+    ];
+
+    let lower = token.to_ascii_lowercase();
+    if EXTENSION_NOISE.contains(&lower.as_str()) {
+        return true;
+    }
+
+    // Long hex strings (md5/sha/uuid fragments) and long digit runs (timestamps,
+    // snowflake IDs) match one file by construction.
+    if token.len() >= 12 && token.chars().all(|c| c.is_ascii_hexdigit()) {
+        return true;
+    }
+    if token.len() >= 6 && token.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+
+    false
+}
+
 /// Split a filename stem into searchable tokens: ASCII words plus CJK runs.
 fn tokens_from_stem(stem: &str) -> Vec<String> {
     let mut tokens = Vec::new();
@@ -162,7 +198,7 @@ fn generate_seed(db: &Database, count: usize) -> Result<Vec<EvalCase>, String> {
         if let Some(tags) = tag_map.get(&id) {
             candidates.extend(tags.iter().cloned());
         }
-        candidates.retain(|t| t.chars().count() >= 2);
+        candidates.retain(|t| t.chars().count() >= 2 && !is_noise_token(t));
 
         // Longest token first: it is the most specific thing to search for.
         candidates.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
