@@ -121,8 +121,8 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
             onChange={handleChange}
             placeholder={
               isHero
-                ? 'Search for photos, videos, people, places...\nTry: sunset at the beach, my child playing in 2023'
-                : 'Search your media library...'
+                ? t('Search for photos, videos, people, places...\nTry: sunset at the beach, my child playing in 2023')
+                : t('Search your media library...')
             }
             className={
               'flex-1 bg-transparent outline-none text-white placeholder-surface-500 ' +
@@ -146,7 +146,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
               className="flex items-center gap-2 bg-primary-600 hover:bg-primary-500 text-white px-5 py-2.5 rounded-lg font-medium transition-colors"
             >
               <Sparkles className="w-4 h-4" />
-              Search
+              {t('Search')}
             </button>
           )}
         </div>
@@ -184,12 +184,13 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
             <button
               key={suggestion}
               onClick={() => {
-                setQuery(suggestion);
-                performSearch(suggestion);
+                const label = t(suggestion);
+                setQuery(label);
+                performSearch(label);
               }}
               className="px-3 py-1.5 bg-surface-800/60 hover:bg-surface-700 text-surface-300 text-xs rounded-full border border-surface-700 transition-colors"
             >
-              {suggestion}
+              {t(suggestion)}
             </button>
           ))}
         </div>

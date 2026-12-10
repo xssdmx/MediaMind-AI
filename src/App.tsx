@@ -164,6 +164,7 @@ const AllMediaPage: React.FC = () => {
   const { assets, setAssets, appendAssets, loading, setLoading, filter, setFilter } = useAssetsStore();
   const { openAssetDetail } = useUIStore();
   const toggleAddSource = useUIStore((s) => s.toggleAddSource);
+  const t = useT();
   const sources = useSourcesStore((s) => s.sources);
   const { query, results } = useSearchStore();
   const setFavorites = useFavoritesStore((s) => s.setFavorites);
@@ -260,18 +261,18 @@ const AllMediaPage: React.FC = () => {
   };
 
   const filterTabs: { label: string; value: string | null }[] = [
-    { label: 'All', value: null },
-    { label: 'Photos', value: 'photo' },
-    { label: 'Videos', value: 'video' },
+    { label: t('All'), value: null },
+    { label: t('Photos'), value: 'photo' },
+    { label: t('Videos'), value: 'video' },
   ];
 
   const sortOptions: { label: string; value: string }[] = [
-    { label: 'Date taken', value: 'captured' },
-    { label: 'Date modified', value: 'modified' },
-    { label: 'Date added', value: 'imported' },
-    { label: 'File name', value: 'name' },
-    { label: 'File size', value: 'size' },
-    { label: 'Folder', value: 'folder' },
+    { label: t('Date taken'), value: 'captured' },
+    { label: t('Date modified'), value: 'modified' },
+    { label: t('Date added'), value: 'imported' },
+    { label: t('File name'), value: 'name' },
+    { label: t('File size'), value: 'size' },
+    { label: t('Folder'), value: 'folder' },
   ];
 
   // When sorting by folder, group the loaded page under folder headers.
@@ -325,9 +326,9 @@ const AllMediaPage: React.FC = () => {
     setBatchMsg('');
     try {
       await setFavorites(selectedIds, favorite);
-      setBatchMsg(favorite ? 'Added to favorites' : 'Removed from favorites');
+      setBatchMsg(favorite ? t('Added to favorites') : t('Removed from favorites'));
     } catch {
-      setBatchMsg('Failed to update favorites');
+      setBatchMsg(t('Failed to update favorites'));
     } finally {
       setBatchBusy(false);
     }
@@ -340,9 +341,12 @@ const AllMediaPage: React.FC = () => {
     setBatchMsg('');
     try {
       const r = await exportAssets(selectedIds, dir);
-      setBatchMsg(`Exported ${r.exported}${r.failed ? `, ${r.failed} failed` : ''}`);
+      setBatchMsg(
+        t('Exported {n}', { n: r.exported }) +
+          (r.failed ? ' · ' + t('{n} failed', { n: r.failed }) : ''),
+      );
     } catch {
-      setBatchMsg('Export failed');
+      setBatchMsg(t('Export failed'));
     } finally {
       setBatchBusy(false);
     }
@@ -361,21 +365,23 @@ const AllMediaPage: React.FC = () => {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
           </div>
-          <h1 className="text-2xl font-semibold text-white mb-3">Your photos and videos, searchable.</h1>
+          <h1 className="text-2xl font-semibold text-white mb-3">
+            {t('Your photos and videos, searchable.')}
+          </h1>
           <p className="text-surface-400 mb-2 max-w-lg mx-auto">
-            MediaMind AI indexes your media entirely on this machine — nothing is uploaded.
+            {t('MediaMind AI indexes your media entirely on this machine — nothing is uploaded.')}
           </p>
           <p className="text-surface-500 text-sm mb-8">
-            Supports JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF and MP4, MOV, AVI, MKV, WEBM.
+            {t('Supports JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF and MP4, MOV, AVI, MKV, WEBM.')}
           </p>
           <button
             onClick={() => toggleAddSource(true)}
             className="bg-primary-600 hover:bg-primary-500 text-white px-6 py-3 rounded-xl font-medium transition-colors"
           >
-            + Add your first folder
+            {t('+ Add your first folder')}
           </button>
           <p className="text-xs text-surface-600 mt-6">
-            Try searching for “sunset at the beach” or “photos from 2023”.
+            {t('Try searching for “sunset at the beach” or “photos from 2023”.')}
           </p>
         </div>
       </div>
@@ -386,24 +392,26 @@ const AllMediaPage: React.FC = () => {
     <div className="p-6">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h1 className="text-2xl font-semibold text-white">All Media</h1>
+          <h1 className="text-2xl font-semibold text-white">{t('All Media')}</h1>
           <p className="text-surface-500 text-sm">
             {isSearching
-              ? `${displayedAssets.length} search results`
-              : `${assets.length} of ${total} items`}
+              ? t('{n} search results', { n: displayedAssets.length })
+              : t('{shown} of {total} items', { shown: assets.length, total })}
           </p>
           {filter.sourceId && (
             <div className="mt-2 inline-flex items-center gap-2 bg-primary-600/15 text-primary-300 text-xs px-2.5 py-1 rounded-full">
               <span>
-                Source:{' '}
-                {sources.find((s) => s.source.id === filter.sourceId)?.source.display_name ||
-                  sources.find((s) => s.source.id === filter.sourceId)?.source.root_path ||
-                  filter.sourceId}
+                {t('Source: {name}', {
+                  name:
+                    sources.find((s) => s.source.id === filter.sourceId)?.source.display_name ||
+                    sources.find((s) => s.source.id === filter.sourceId)?.source.root_path ||
+                    filter.sourceId,
+                })}
               </span>
               <button
                 onClick={() => setFilter({ sourceId: null })}
                 className="hover:text-white"
-                title="Clear source filter"
+                title={t('Clear source filter')}
               >
                 ✕
               </button>
@@ -437,12 +445,12 @@ const AllMediaPage: React.FC = () => {
             value={filter.folder ?? ''}
             onChange={(e) => setFilter({ folder: e.target.value || null })}
             className="bg-surface-800 text-surface-300 text-sm rounded-lg px-3 py-1.5 outline-none border border-surface-700 focus:border-primary-500 max-w-[220px]"
-            title="Filter by folder"
+            title={t('Filter by folder')}
           >
-            <option value="">All folders</option>
+            <option value="">{t('All folders')}</option>
             {folders.map((f) => (
               <option key={f.path || '__root__'} value={f.path}>
-                {f.path || '(root)'} ({f.count})
+                {f.path || t('(root)')} ({f.count})
               </option>
             ))}
           </select>
@@ -452,7 +460,7 @@ const AllMediaPage: React.FC = () => {
             value={filter.sortBy}
             onChange={(e) => setFilter({ sortBy: e.target.value })}
             className="bg-surface-800 text-surface-300 text-sm rounded-lg px-3 py-1.5 outline-none border border-surface-700 focus:border-primary-500"
-            title="Sort by"
+            title={t('Sort by')}
           >
             {sortOptions.map((o) => (
               <option key={o.value} value={o.value}>
@@ -466,9 +474,9 @@ const AllMediaPage: React.FC = () => {
               setFilter({ sortOrder: filter.sortOrder === 'asc' ? 'desc' : 'asc' })
             }
             className="bg-surface-800 hover:bg-surface-700 text-surface-300 text-sm px-3 py-1.5 rounded-lg border border-surface-700"
-            title={filter.sortOrder === 'asc' ? 'Ascending' : 'Descending'}
+            title={filter.sortOrder === 'asc' ? t('Ascending') : t('Descending')}
           >
-            {filter.sortOrder === 'asc' ? '↑ Asc' : '↓ Desc'}
+            {filter.sortOrder === 'asc' ? t('↑ Asc') : t('↓ Desc')}
           </button>
         </div>
       )}
@@ -476,11 +484,11 @@ const AllMediaPage: React.FC = () => {
       {filter.folder && !isSearching && (
         <div className="mb-3">
           <span className="inline-flex items-center gap-2 bg-surface-800 text-surface-300 text-xs px-2.5 py-1 rounded-full">
-            Folder: {filter.folder}
+            {t('Folder: {name}', { name: filter.folder })}
             <button
               onClick={() => setFilter({ folder: null })}
               className="hover:text-white"
-              title="Clear folder filter"
+              title={t('Clear folder filter')}
             >
               ✕
             </button>
@@ -517,39 +525,41 @@ const AllMediaPage: React.FC = () => {
           }}
           selectedIds={selectedIds}
           onToggleSelect={toggleSelect}
-          emptyMessage={isSearching ? 'No media matches your search.' : undefined}
+          emptyMessage={isSearching ? t('No media matches your search.') : undefined}
         />
       )}
 
       {selectedIds.length > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-surface-800/95 backdrop-blur border border-surface-700 rounded-xl px-4 py-2.5 shadow-2xl">
-          <span className="text-sm text-white font-medium mr-1">{selectedIds.length} selected</span>
+          <span className="text-sm text-white font-medium mr-1">
+            {t('{n} selected', { n: selectedIds.length })}
+          </span>
           <button
             onClick={() => setSelectedIds(allLoadedSelected ? [] : visibleIds)}
             className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
           >
-            {allLoadedSelected ? 'Deselect all' : 'Select all loaded'}
+            {allLoadedSelected ? t('Deselect all') : t('Select all loaded')}
           </button>
           <button
             disabled={batchBusy}
             onClick={() => handleBatchFavorite(true)}
             className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
           >
-            Favorite
+            {t('Favorite')}
           </button>
           <button
             disabled={batchBusy}
             onClick={() => handleBatchFavorite(false)}
             className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
           >
-            Unfavorite
+            {t('Unfavorite')}
           </button>
           <button
             disabled={batchBusy}
             onClick={handleBatchExport}
             className="text-xs px-2.5 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white"
           >
-            {batchBusy ? 'Working...' : 'Export'}
+            {batchBusy ? t('Working...') : t('Export')}
           </button>
           <button
             onClick={() => {
@@ -558,7 +568,7 @@ const AllMediaPage: React.FC = () => {
             }}
             className="text-xs px-2.5 py-1.5 rounded-lg text-surface-400 hover:text-white"
           >
-            Clear
+            {t('Clear')}
           </button>
           {batchMsg && <span className="text-xs text-surface-400 ml-1">{batchMsg}</span>}
         </div>
@@ -571,7 +581,7 @@ const AllMediaPage: React.FC = () => {
             disabled={loadingMore}
             className="bg-surface-800 hover:bg-surface-700 disabled:opacity-60 text-white px-6 py-2.5 rounded-lg font-medium transition-colors"
           >
-            {loadingMore ? 'Loading...' : 'Load more'}
+            {loadingMore ? t('Loading...') : t('Load more')}
           </button>
         </div>
       )}
@@ -615,7 +625,7 @@ const SearchPage: React.FC = () => {
     <div className="p-6">
       <div className="max-w-4xl mx-auto">
         <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-white mb-2">AI Search</h1>
+          <h1 className="text-3xl font-bold text-white mb-2">{t('AI Search')}</h1>
           <p className="text-surface-500">{t('search.heroHint')}</p>
         </div>
         <div className="max-w-3xl mx-auto mb-8">
@@ -626,8 +636,11 @@ const SearchPage: React.FC = () => {
           <div className="mb-4">
             <p className="text-surface-400 text-sm">
               {loading
-                ? 'Searching...'
-                : `${results.length} result${results.length !== 1 ? 's' : ''} for "${query}"`}
+                ? t('Searching...')
+                : t(results.length === 1 ? '{n} result for "{q}"' : '{n} results for "{q}"', {
+                    n: results.length,
+                    q: query,
+                  })}
             </p>
             {!loading && !usedSemantic && results.length > 0 && (
               <p className="mt-2 text-xs text-yellow-400/90 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
@@ -649,7 +662,9 @@ const SearchPage: React.FC = () => {
             const hit = results.find((r) => r.asset?.id === a.id);
             openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
           }}
-          emptyMessage="Try searching for something like 'sunset at the beach' or 'photos from 2023'"
+          emptyMessage={t(
+            "Try searching for something like 'sunset at the beach' or 'photos from 2023'",
+          )}
         />
         {/* We expose handleSearch via window event since no state-based search routing is needed */}
         <SearchHandler onSearch={handleSearch} />
@@ -675,6 +690,7 @@ const SearchHandler: React.FC<{ onSearch: (text: string) => Promise<void> }> = (
 const TIMELINE_PAGE = 500;
 
 const TimelinePage: React.FC = () => {
+  const t = useT();
   const [timeline, setTimeline] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -728,16 +744,16 @@ const TimelinePage: React.FC = () => {
 
   return (
     <div className="p-6">
-      <h1 className="text-2xl font-semibold text-white mb-6">Timeline</h1>
+      <h1 className="text-2xl font-semibold text-white mb-6">{t('Timeline')}</h1>
       {loading ? (
-        <div className="text-surface-500 text-sm">Loading timeline...</div>
+        <div className="text-surface-500 text-sm">{t('Loading timeline...')}</div>
       ) : (
         <div className="space-y-8">
           {timeline.map((group) => (
             <div key={group.date}>
               <div className="flex items-center gap-3 mb-4 pb-2 border-b border-surface-800">
                 <h2 className="text-lg font-semibold text-white">{group.date}</h2>
-                <span className="text-xs text-surface-500">{group.count} items</span>
+                <span className="text-xs text-surface-500">{t('{n} items', { n: group.count })}</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
                 {(expanded[group.date] ? group.asset_ids : group.asset_ids.slice(0, 12)).map(
@@ -754,7 +770,7 @@ const TimelinePage: React.FC = () => {
                     onClick={() => setExpanded((e) => ({ ...e, [group.date]: true }))}
                     className="aspect-square rounded-lg bg-surface-800 hover:bg-surface-700 flex items-center justify-center text-surface-400 hover:text-white text-sm transition-colors"
                   >
-                    +{group.asset_ids.length - 12} more
+                    {t('+{n} more', { n: group.asset_ids.length - 12 })}
                   </button>
                 )}
               </div>
@@ -767,7 +783,7 @@ const TimelinePage: React.FC = () => {
                 disabled={loadingMore}
                 className="bg-surface-800 hover:bg-surface-700 disabled:opacity-60 text-white px-6 py-2.5 rounded-lg font-medium transition-colors"
               >
-                {loadingMore ? 'Loading...' : 'Load more'}
+                {loadingMore ? t('Loading...') : t('Load more')}
               </button>
             </div>
           )}
@@ -822,6 +838,7 @@ const TimelineThumb: React.FC<{ assetId: number; onClick: () => void }> = ({ ass
 
 // Favorites page
 const FavoritesPage: React.FC = () => {
+  const t = useT();
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const { openAssetDetail } = useUIStore();
@@ -847,13 +864,13 @@ const FavoritesPage: React.FC = () => {
 
   return (
     <div className="p-6">
-      <h1 className="text-2xl font-semibold text-white mb-6">Favorites</h1>
+      <h1 className="text-2xl font-semibold text-white mb-6">{t('Favorites')}</h1>
       <MediaGrid
         assets={assets}
         loading={loading}
         onAssetClick={handleAssetActivate}
         onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
-        emptyMessage="No favorites yet. Click the heart icon on any item to add it here."
+        emptyMessage={t('No favorites yet. Click the heart icon on any item to add it here.')}
       />
     </div>
   );
@@ -861,6 +878,7 @@ const FavoritesPage: React.FC = () => {
 
 // Collections page
 const CollectionsPage: React.FC = () => {
+  const t = useT();
   const [collections, setCollections] = useState<any[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
@@ -886,12 +904,12 @@ const CollectionsPage: React.FC = () => {
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-semibold text-white">Collections</h1>
+        <h1 className="text-2xl font-semibold text-white">{t('Collections')}</h1>
         <button
           onClick={() => setShowCreate(true)}
           className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg font-medium transition-colors"
         >
-          + New Collection
+          {t('+ New Collection')}
         </button>
       </div>
 
@@ -901,7 +919,7 @@ const CollectionsPage: React.FC = () => {
             type="text"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="Collection name"
+            placeholder={t('Collection name')}
             className="flex-1 bg-surface-900 border border-surface-700 rounded-lg px-4 py-2 text-white outline-none"
             autoFocus
             onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
@@ -910,13 +928,13 @@ const CollectionsPage: React.FC = () => {
             onClick={handleCreate}
             className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg"
           >
-            Create
+            {t('Create')}
           </button>
           <button
             onClick={() => setShowCreate(false)}
             className="text-surface-400 hover:text-white px-4 py-2"
           >
-            Cancel
+            {t('Cancel')}
           </button>
         </div>
       )}
@@ -929,15 +947,17 @@ const CollectionsPage: React.FC = () => {
             className="bg-surface-800 rounded-xl p-5 border border-surface-700 hover:border-primary-500 transition-colors cursor-pointer"
           >
             <h3 className="text-white font-semibold text-lg mb-1">{c.collection.name}</h3>
-            <p className="text-surface-500 text-sm">{c.item_count} items</p>
+            <p className="text-surface-500 text-sm">{t('{n} items', { n: c.item_count })}</p>
             <p className="text-xs text-surface-600 mt-3">
-              Created {new Date(c.collection.created_at * 1000).toLocaleDateString()}
+              {t('Created {date}', {
+                date: new Date(c.collection.created_at * 1000).toLocaleDateString(),
+              })}
             </p>
           </div>
         ))}
         {collections.length === 0 && (
           <div className="col-span-full text-center py-16 text-surface-500">
-            No collections yet. Create one to organize your media.
+            {t('No collections yet. Create one to organize your media.')}
           </div>
         )}
       </div>
@@ -947,6 +967,7 @@ const CollectionsPage: React.FC = () => {
 
 // Collection detail page
 const CollectionDetailPage: React.FC = () => {
+  const t = useT();
   const { collectionId } = useParams<{ collectionId: string }>();
   const navigate = useNavigate();
   const { openAssetDetail } = useUIStore();
@@ -964,7 +985,7 @@ const CollectionDetailPage: React.FC = () => {
         getCollection(collectionId),
         getCollectionItems(collectionId),
       ]);
-      setName(col?.name ?? 'Collection');
+      setName(col?.name ?? t('Collection'));
       setNewName(col?.name ?? '');
       setAssets(ids.length > 0 ? await getAssetsByIds(ids) : []);
     } finally {
@@ -991,7 +1012,8 @@ const CollectionDetailPage: React.FC = () => {
 
   const handleDelete = async () => {
     if (!collectionId) return;
-    if (!window.confirm(`Delete collection "${name}"? The media files are not deleted.`)) return;
+    if (!window.confirm(t('Delete collection "{name}"? The media files are not deleted.', { name })))
+      return;
     await deleteCollection(collectionId);
     navigate('/collections');
   };
@@ -1002,7 +1024,7 @@ const CollectionDetailPage: React.FC = () => {
         onClick={() => navigate('/collections')}
         className="text-surface-400 hover:text-white text-sm mb-4"
       >
-        ← Collections
+        {t('← Collections')}
       </button>
       <div className="flex items-center justify-between mb-6">
         {renaming ? (
@@ -1015,10 +1037,10 @@ const CollectionDetailPage: React.FC = () => {
               onKeyDown={(e) => e.key === 'Enter' && handleRename()}
             />
             <button onClick={handleRename} className="text-primary-400 hover:text-primary-300 text-sm">
-              Save
+              {t('Save')}
             </button>
             <button onClick={() => setRenaming(false)} className="text-surface-500 text-sm">
-              Cancel
+              {t('Cancel')}
             </button>
           </div>
         ) : (
@@ -1028,7 +1050,7 @@ const CollectionDetailPage: React.FC = () => {
               onClick={() => setRenaming(true)}
               className="text-surface-500 hover:text-white text-sm"
             >
-              Rename
+              {t('Rename')}
             </button>
           </div>
         )}
@@ -1036,13 +1058,13 @@ const CollectionDetailPage: React.FC = () => {
           onClick={handleDelete}
           className="text-red-400 hover:text-red-300 text-sm"
         >
-          Delete collection
+          {t('Delete collection')}
         </button>
       </div>
 
       {assets.length === 0 && !loading ? (
         <div className="text-center py-16 text-surface-500">
-          This collection is empty. Open any asset and add it to this collection.
+          {t('This collection is empty. Open any asset and add it to this collection.')}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
@@ -1050,26 +1072,27 @@ const CollectionDetailPage: React.FC = () => {
             <div key={asset.id} className="relative group">
               <MediaCard
                 asset={asset}
-                onClick={() => openAssetExternally(asset)}
+                onClick={() => handleAssetActivate(asset)}
                 onInfo={() => asset.id && openAssetDetail(asset.id)}
               />
               <button
                 onClick={() => asset.id && handleRemove(asset.id)}
                 className="absolute top-1 right-1 bg-black/70 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity"
               >
-                Remove
+                {t('Remove')}
               </button>
             </div>
           ))}
         </div>
       )}
-      {loading && <div className="text-surface-500 text-sm">Loading...</div>}
+      {loading && <div className="text-surface-500 text-sm">{t('Loading...')}</div>}
     </div>
   );
 };
 
 // Duplicates page
 const DuplicatesPage: React.FC = () => {
+  const t = useT();
   const [groups, setGroups] = useState<MediaAsset[][]>([]);
   const [loading, setLoading] = useState(true);
   const { openAssetDetail } = useUIStore();
@@ -1082,23 +1105,27 @@ const DuplicatesPage: React.FC = () => {
 
   return (
     <div className="p-6">
-      <h1 className="text-2xl font-semibold text-white mb-6">Duplicates</h1>
+      <h1 className="text-2xl font-semibold text-white mb-6">{t('Duplicates')}</h1>
       {loading ? (
-        <div className="text-surface-500 text-sm">Scanning for duplicates...</div>
+        <div className="text-surface-500 text-sm">{t('Scanning for duplicates...')}</div>
       ) : groups.length === 0 ? (
         <div className="text-center py-16 text-surface-500">
-          No exact duplicates found. Great!
+          {t('No exact duplicates found. Great!')}
         </div>
       ) : (
         <div className="space-y-8">
           <p className="text-surface-400 text-sm">
-            Found {groups.length} group{groups.length !== 1 ? 's' : ''} of duplicate files.
-            Original files are never automatically deleted.
+            {t(
+              groups.length === 1
+                ? 'Found {n} group of duplicate files. Original files are never automatically deleted.'
+                : 'Found {n} groups of duplicate files. Original files are never automatically deleted.',
+              { n: groups.length },
+            )}
           </p>
           {groups.map((group, idx) => (
             <div key={idx}>
               <h3 className="text-sm text-surface-500 mb-3">
-                Group {idx + 1} ({group.length} copies)
+                {t('Group {n} ({m} copies)', { n: idx + 1, m: group.length })}
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {group.map((asset, i) => (
@@ -1120,13 +1147,13 @@ const DuplicatesPage: React.FC = () => {
                           />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-surface-600 text-xs">
-                            No preview
+                            {t('No preview')}
                           </div>
                         )}
                       </button>
                       {i === 0 && (
                         <span className="absolute top-2 left-2 bg-green-500/80 text-white text-xs px-2 py-0.5 rounded">
-                          Suggested keep
+                          {t('Suggested keep')}
                         </span>
                       )}
                     </div>
@@ -1146,7 +1173,7 @@ const DuplicatesPage: React.FC = () => {
                         }
                         className="text-primary-400 hover:text-primary-300"
                       >
-                        Reveal in folder
+                        {t('Reveal in folder')}
                       </button>
                     </div>
                   </div>
@@ -1162,6 +1189,7 @@ const DuplicatesPage: React.FC = () => {
 
 // Sources management page
 const SourcesPage: React.FC = () => {
+  const t = useT();
   const { sources, setSources } = useSourcesStore();
   const { setStats } = useUIStore();
   const [busy, setBusy] = useState<string | null>(null);
@@ -1187,7 +1215,8 @@ const SourcesPage: React.FC = () => {
   };
 
   const handleRemove = async (id: string, name: string) => {
-    if (!window.confirm(`Remove source "${name}"? Files on disk are not deleted.`)) return;
+    if (!window.confirm(t('Remove source "{name}"? Files on disk are not deleted.', { name })))
+      return;
     setBusy(id);
     try {
       await removeSource(id);
@@ -1201,31 +1230,31 @@ const SourcesPage: React.FC = () => {
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-semibold text-white">Sources</h1>
-          <p className="text-surface-500 text-sm">Folders indexed by MediaMind AI</p>
+          <h1 className="text-2xl font-semibold text-white">{t('Sources')}</h1>
+          <p className="text-surface-500 text-sm">{t('Folders indexed by MediaMind AI')}</p>
         </div>
         <button
           onClick={() => useUIStore.getState().toggleAddSource(true)}
           className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg font-medium transition-colors"
         >
-          + Add Source
+          {t('+ Add Source')}
         </button>
       </div>
 
       {sources.length === 0 ? (
-        <div className="text-center py-16 text-surface-500">No sources added yet.</div>
+        <div className="text-center py-16 text-surface-500">{t('No sources added yet.')}</div>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-surface-700">
           <table className="w-full text-sm">
             <thead className="bg-surface-800 text-surface-400">
               <tr>
-                <th className="text-left px-4 py-3">Name</th>
-                <th className="text-left px-4 py-3">Path</th>
-                <th className="text-center px-4 py-3">Status</th>
-                <th className="text-right px-4 py-3">Assets</th>
-                <th className="text-right px-4 py-3">Indexed</th>
-                <th className="text-left px-4 py-3">Last scan</th>
-                <th className="text-right px-4 py-3">Actions</th>
+                <th className="text-left px-4 py-3">{t('Name')}</th>
+                <th className="text-left px-4 py-3">{t('Path')}</th>
+                <th className="text-center px-4 py-3">{t('Status')}</th>
+                <th className="text-right px-4 py-3">{t('Assets')}</th>
+                <th className="text-right px-4 py-3">{t('Indexed')}</th>
+                <th className="text-left px-4 py-3">{t('Last scan')}</th>
+                <th className="text-right px-4 py-3">{t('Actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -1250,7 +1279,7 @@ const SourcesPage: React.FC = () => {
                           (s.source.status === 'online' ? 'bg-green-500' : 'bg-surface-600')
                         }
                       />
-                      {s.source.status === 'online' ? 'Online' : 'Offline'}
+                      {s.source.status === 'online' ? t('Online') : t('Offline')}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right text-surface-200">
@@ -1262,7 +1291,7 @@ const SourcesPage: React.FC = () => {
                   <td className="px-4 py-3 text-surface-500 text-xs">
                     {s.source.last_scan_at
                       ? new Date(s.source.last_scan_at * 1000).toLocaleString()
-                      : 'Never'}
+                      : t('Never')}
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
                     <button
@@ -1270,7 +1299,7 @@ const SourcesPage: React.FC = () => {
                       disabled={busy === s.source.id}
                       className="text-primary-400 hover:text-primary-300 disabled:opacity-50 text-sm mr-4"
                     >
-                      {busy === s.source.id ? 'Scanning...' : 'Scan'}
+                      {busy === s.source.id ? t('Scanning...') : t('Scan')}
                     </button>
                     <button
                       onClick={() =>
@@ -1282,7 +1311,7 @@ const SourcesPage: React.FC = () => {
                       disabled={busy === s.source.id}
                       className="text-red-400 hover:text-red-300 disabled:opacity-50 text-sm"
                     >
-                      Remove
+                      {t('Remove')}
                     </button>
                   </td>
                 </tr>
@@ -1325,6 +1354,7 @@ function errText(e: unknown): string {
 }
 
 const TaskCenterPage: React.FC = () => {
+  const t = useT();
   const [data, setData] = useState<TaskCenter | null>(null);
   const [recent, setRecent] = useState<TaskRow[]>([]);
   const [busy, setBusy] = useState(false);
@@ -1379,9 +1409,9 @@ const TaskCenterPage: React.FC = () => {
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-semibold text-white">Task Center</h1>
+          <h1 className="text-2xl font-semibold text-white">{t('Task Center')}</h1>
           <p className="text-surface-500 text-sm">
-            {data?.is_running ? 'Processing in background' : 'Idle'}
+            {data?.is_running ? t('Processing in background') : t('Idle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1389,39 +1419,44 @@ const TaskCenterPage: React.FC = () => {
             onClick={() =>
               run(async () => {
                 const n = await startIndexing();
-                setNote(`Queued ${n} tasks`);
+                setNote(t('Queued {n} tasks', { n }));
               })
             }
             disabled={busy || data?.is_running}
             className="bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-medium"
           >
-            {data?.is_running ? 'Running' : 'Start indexing'}
+            {data?.is_running ? t('Running') : t('Start indexing')}
           </button>
           <button
             onClick={() => run(stopIndexing)}
             disabled={busy || !data?.is_running}
             className="bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-medium"
           >
-            Pause
+            {t('Pause')}
           </button>
           <button
             onClick={() => run(cancelIndexing)}
             disabled={busy}
             className="bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-medium"
           >
-            Cancel queue
+            {t('Cancel queue')}
           </button>
           <button
             onClick={() =>
               run(async () => {
                 const n = await retryFailedTasks();
-                setNote(n > 0 ? `Re-queued ${n} failed tasks` : 'No failed tasks to retry');
+                setNote(
+                  n > 0
+                    ? t('Re-queued {n} failed tasks', { n })
+                    : t('No failed tasks to retry'),
+                );
               })
             }
             disabled={busy || totals.failed === 0}
             className="bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-medium"
           >
-            Retry failed{totals.failed > 0 ? ` (${totals.failed})` : ''}
+            {t('Retry failed')}
+            {totals.failed > 0 ? ` (${totals.failed})` : ''}
           </button>
         </div>
       </div>
@@ -1431,14 +1466,16 @@ const TaskCenterPage: React.FC = () => {
         <div className="mb-4 space-y-2">
           {ffmpegOk === false && (
             <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg px-4 py-2.5 text-xs text-yellow-300">
-              ffmpeg was not found on PATH — video keyframe extraction is disabled. Install ffmpeg
-              and restart MediaMind to index videos.
+              {t(
+                'ffmpeg was not found on PATH — video keyframe extraction is disabled. Install ffmpeg and restart MediaMind to index videos.',
+              )}
             </div>
           )}
           {modelReady === false && (
             <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg px-4 py-2.5 text-xs text-yellow-300">
-              No AI model installed — only thumbnails will be generated. Install a model in
-              Settings → AI Models to enable semantic search and video frame embeddings.
+              {t(
+                'No AI model installed — only thumbnails will be generated. Install a model in Settings → AI Models to enable semantic search and video frame embeddings.',
+              )}
             </div>
           )}
         </div>
@@ -1447,10 +1484,14 @@ const TaskCenterPage: React.FC = () => {
       {/* Current activity window */}
       <div className="bg-surface-800 rounded-xl p-4 border border-surface-700 mb-4">
         <div className="flex items-center justify-between mb-2">
-          <h2 className="text-white font-semibold text-sm">Current activity</h2>
+          <h2 className="text-white font-semibold text-sm">{t('Current activity')}</h2>
           <span className="text-xs text-surface-500">
-            {totals.completed} done · {totals.pending} pending · {totals.running} running ·{' '}
-            {totals.failed} failed
+            {t('{done} done · {pending} pending · {running} running · {failed} failed', {
+              done: totals.completed,
+              pending: totals.pending,
+              running: totals.running,
+              failed: totals.failed,
+            })}
           </span>
         </div>
         {current ? (
@@ -1458,13 +1499,18 @@ const TaskCenterPage: React.FC = () => {
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="text-surface-200 truncate">
                 <span className="text-primary-400">
-                  {STAGE_LABELS[current.task_type] ?? current.task_type}
+                  {t(STAGE_LABELS[current.task_type] ?? current.task_type)}
                 </span>
                 {' · '}
-                {current.filename ?? (current.asset_id ? `asset #${current.asset_id}` : '—')}
+                {current.filename ??
+                  (current.asset_id
+                    ? t('asset #{id}', { id: current.asset_id })
+                    : '—')}
               </span>
               <span className="text-surface-400 shrink-0 ml-3">
-                {current.progress > 0 ? `${Math.round(current.progress)}%` : 'starting'}
+                {current.progress > 0
+                  ? `${Math.round(current.progress)}%`
+                  : t('starting')}
               </span>
             </div>
             <div className="h-2 bg-surface-700 rounded-full overflow-hidden">
@@ -1474,14 +1520,16 @@ const TaskCenterPage: React.FC = () => {
               />
             </div>
             <p className="text-[11px] text-surface-600 mt-1.5">
-              last update {new Date(current.updated_at * 1000).toLocaleTimeString()}
+              {t('last update {time}', {
+                time: new Date(current.updated_at * 1000).toLocaleTimeString(),
+              })}
             </p>
           </div>
         ) : (
           <p className="text-sm text-surface-500">
             {data?.is_running
-              ? 'Worker is running but no task is claimed yet — waiting for the queue…'
-              : 'No task running. Click “Start indexing” to begin.'}
+              ? t('Worker is running but no task is claimed yet — waiting for the queue…')
+              : t('No task running. Click “Start indexing” to begin.')}
           </p>
         )}
       </div>
@@ -1501,19 +1549,19 @@ const TaskCenterPage: React.FC = () => {
             >
               <div className="flex items-center justify-between mb-2">
                 <span className="text-white text-sm font-medium">
-                  {STAGE_LABELS[stage.task_type] ?? stage.task_type}
+                  {t(STAGE_LABELS[stage.task_type] ?? stage.task_type)}
                   {paused && (
-                    <span className="ml-2 text-xs text-yellow-400">paused</span>
+                    <span className="ml-2 text-xs text-yellow-400">{t('paused')}</span>
                   )}
                 </span>
                 <div className="flex items-center gap-3">
                   <span className="text-xs text-surface-400">
                     {isIdle
-                      ? 'No tasks'
-                      : `${done} / ${stage.total} done` +
-                        (stage.failed > 0 ? ` · ${stage.failed} failed` : '') +
-                        (stage.running > 0 ? ` · ${stage.running} running` : '') +
-                        (stage.pending > 0 ? ` · ${stage.pending} pending` : '')}
+                      ? t('No tasks')
+                      : t('{done} / {total} done', { done, total: stage.total }) +
+                        (stage.failed > 0 ? t(' · {n} failed', { n: stage.failed }) : '') +
+                        (stage.running > 0 ? t(' · {n} running', { n: stage.running }) : '') +
+                        (stage.pending > 0 ? t(' · {n} pending', { n: stage.pending }) : '')}
                   </span>
                   <button
                     onClick={() =>
@@ -1527,7 +1575,7 @@ const TaskCenterPage: React.FC = () => {
                         : 'bg-surface-700 text-surface-300 hover:bg-surface-600')
                     }
                   >
-                    {paused ? 'Resume' : 'Pause'}
+                    {paused ? t('Resume') : t('Pause')}
                   </button>
                 </div>
               </div>
@@ -1549,50 +1597,50 @@ const TaskCenterPage: React.FC = () => {
 
       {/* Recent tasks with failure reasons */}
       <div className="mt-6">
-        <h2 className="text-white font-semibold text-sm mb-2">Recent tasks</h2>
+        <h2 className="text-white font-semibold text-sm mb-2">{t('Recent tasks')}</h2>
         {recent.length === 0 ? (
-          <p className="text-sm text-surface-500">No tasks yet.</p>
+          <p className="text-sm text-surface-500">{t('No tasks yet.')}</p>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-surface-700">
             <table className="w-full text-xs">
               <thead className="bg-surface-800 text-surface-400">
                 <tr>
-                  <th className="text-left px-3 py-2">Stage</th>
-                  <th className="text-left px-3 py-2">Status</th>
-                  <th className="text-right px-3 py-2">Progress</th>
-                  <th className="text-left px-3 py-2">Error</th>
-                  <th className="text-right px-3 py-2">Updated</th>
+                  <th className="text-left px-3 py-2">{t('Stage')}</th>
+                  <th className="text-left px-3 py-2">{t('Status')}</th>
+                  <th className="text-right px-3 py-2">{t('Progress')}</th>
+                  <th className="text-left px-3 py-2">{t('Error')}</th>
+                  <th className="text-right px-3 py-2">{t('Updated')}</th>
                 </tr>
               </thead>
               <tbody>
-                {recent.map((t) => (
-                  <tr key={t.id} className="border-t border-surface-800">
+                {recent.map((task) => (
+                  <tr key={task.id} className="border-t border-surface-800">
                     <td className="px-3 py-2 text-surface-300 whitespace-nowrap">
-                      {STAGE_LABELS[t.task_type] ?? t.task_type}
+                      {t(STAGE_LABELS[task.task_type] ?? task.task_type)}
                     </td>
                     <td className="px-3 py-2">
                       <span
                         className={
-                          t.status === 'failed'
+                          task.status === 'failed'
                             ? 'text-red-400'
-                            : t.status === 'running'
+                            : task.status === 'running'
                               ? 'text-primary-400'
-                              : t.status === 'completed'
+                              : task.status === 'completed'
                                 ? 'text-green-400'
                                 : 'text-surface-400'
                         }
                       >
-                        {t.status}
+                        {t(task.status)}
                       </span>
                     </td>
                     <td className="px-3 py-2 text-right text-surface-400">
-                      {Math.round(t.progress)}%
+                      {Math.round(task.progress)}%
                     </td>
-                    <td className="px-3 py-2 text-red-300/90 max-w-xs truncate" title={t.error_message ?? ''}>
-                      {t.error_message ?? ''}
+                    <td className="px-3 py-2 text-red-300/90 max-w-xs truncate" title={task.error_message ?? ''}>
+                      {task.error_message ?? ''}
                     </td>
                     <td className="px-3 py-2 text-right text-surface-500 whitespace-nowrap">
-                      {new Date(t.updated_at * 1000).toLocaleTimeString()}
+                      {new Date(task.updated_at * 1000).toLocaleTimeString()}
                     </td>
                   </tr>
                 ))}
@@ -1603,8 +1651,9 @@ const TaskCenterPage: React.FC = () => {
       </div>
 
       <p className="text-xs text-surface-600 mt-4">
-        Pause stops the queue but keeps pending tasks; Cancel removes pending tasks. Completed
-        indexing is never discarded.
+        {t(
+          'Pause stops the queue but keeps pending tasks; Cancel removes pending tasks. Completed indexing is never discarded.',
+        )}
       </p>
     </div>
   );
@@ -1612,6 +1661,7 @@ const TaskCenterPage: React.FC = () => {
 
 // Settings page
 const LicensesPage: React.FC = () => {
+  const t = useT();
   const navigate = useNavigate();
   const [catalog, setCatalog] = useState<any>(null);
 
@@ -1630,7 +1680,7 @@ const LicensesPage: React.FC = () => {
         {label}
       </a>
     ) : (
-      <span className="text-surface-600">{label} (not provided)</span>
+      <span className="text-surface-600">{label} {t('(not provided)')}</span>
     );
 
   return (
@@ -1640,18 +1690,18 @@ const LicensesPage: React.FC = () => {
           onClick={() => navigate('/settings')}
           className="text-surface-400 hover:text-white text-sm"
         >
-          ← Back
+          {t('← Back')}
         </button>
-        <h1 className="text-2xl font-bold text-white">Licenses &amp; Notices</h1>
+        <h1 className="text-2xl font-bold text-white">{t('Licenses & Notices')}</h1>
       </div>
 
       <section className="bg-surface-800 rounded-xl p-5 border border-surface-700 mb-5">
-        <h2 className="text-white font-semibold mb-2">Model Licenses</h2>
+        <h2 className="text-white font-semibold mb-2">{t('Model Licenses')}</h2>
         <p className="text-surface-500 text-xs mb-3">
-          Each model carries its own license, independent of the application license.
+          {t('Each model carries its own license, independent of the application license.')}
         </p>
         {(catalog?.models ?? []).length === 0 && (
-          <p className="text-surface-500 text-sm">No models described in the manifest.</p>
+          <p className="text-surface-500 text-sm">{t('No models described in the manifest.')}</p>
         )}
         {(catalog?.models ?? []).map((m: any) => (
           <div key={m.id} className="bg-surface-900/50 rounded-lg p-3 mb-2">
@@ -1659,46 +1709,49 @@ const LicensesPage: React.FC = () => {
               {m.display_name} <span className="text-surface-500 text-xs">v{m.version}</span>
             </p>
             <p className="text-surface-500 text-xs mt-1">
-              License: {m.license || 'see upstream'} · {link(m.license_url, 'License text')} ·{' '}
-              {link(m.source_url, 'Source')} · {link(m.model_card_url, 'Model card')}
+              {t('License:')} {m.license || t('see upstream')} ·{' '}
+              {link(m.license_url, t('License text'))} · {link(m.source_url, t('Source'))} ·{' '}
+              {link(m.model_card_url, t('Model card'))}
             </p>
           </div>
         ))}
       </section>
 
       <section className="bg-surface-800 rounded-xl p-5 border border-surface-700 mb-5">
-        <h2 className="text-white font-semibold mb-2">Third-Party Software</h2>
+        <h2 className="text-white font-semibold mb-2">{t('Third-Party Software')}</h2>
         <ul className="text-surface-400 text-sm space-y-2">
           <li>
-            <span className="text-surface-200">ONNX Runtime</span> — MIT License. Used for local
-            inference when the AI feature is enabled.
+            <span className="text-surface-200">ONNX Runtime</span>{' '}
+            {t('— MIT License. Used for local inference when the AI feature is enabled.')}
           </li>
           <li>
-            <span className="text-surface-200">OpenCLIP / CLIP</span> — model implementation and
-            weights are licensed by their respective authors; see the model card.
+            <span className="text-surface-200">OpenCLIP / CLIP</span>{' '}
+            {t(
+              '— model implementation and weights are licensed by their respective authors; see the model card.',
+            )}
           </li>
           <li>
-            <span className="text-surface-200">FFmpeg</span> — invoked as an external program for
-            video thumbnails and keyframes. Its license depends on the installed build
-            (LGPL/GPL); FFmpeg is not bundled or redistributed by this app.
+            <span className="text-surface-200">FFmpeg</span>{' '}
+            {t(
+              '— invoked as an external program for video thumbnails and keyframes. Its license depends on the installed build (LGPL/GPL); FFmpeg is not bundled or redistributed by this app.',
+            )}
           </li>
           <li>
-            <span className="text-surface-200">Rust crates &amp; Tauri</span> — MIT/Apache-2.0;
-            full dependency notices are available in the repository.
+            <span className="text-surface-200">Rust crates &amp; Tauri</span>{' '}
+            {t('— MIT/Apache-2.0; full dependency notices are available in the repository.')}
           </li>
         </ul>
       </section>
 
       <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
-        <h2 className="text-white font-semibold mb-2">Model Distribution</h2>
+        <h2 className="text-white font-semibold mb-2">{t('Model Distribution')}</h2>
         <p className="text-surface-400 text-sm leading-relaxed">
-          Models are downloaded from the manifest and verified with SHA-256 before installation.
-          Model files are never uploaded; inference runs entirely on this machine. If a model is
-          missing or fails to download, search automatically falls back to keyword and metadata
-          matching.
+          {t(
+            'Models are downloaded from the manifest and verified with SHA-256 before installation. Model files are never uploaded; inference runs entirely on this machine. If a model is missing or fails to download, search automatically falls back to keyword and metadata matching.',
+          )}
         </p>
         <p className="text-surface-500 text-xs mt-2">
-          Manifest: <span className="font-mono">{catalog?.manifest_path ?? '—'}</span>
+          {t('Manifest: {path}', { path: catalog?.manifest_path ?? '—' })}
         </p>
       </section>
     </div>
@@ -1748,14 +1801,14 @@ const SettingsPage: React.FC = () => {
 
   const handleInstallFfmpeg = async () => {
     setFfmpegBusy(true);
-    setFfmpegMsg('Downloading a static FFmpeg build — this can take a few minutes…');
+    setFfmpegMsg(t('Downloading a static FFmpeg build — this can take a few minutes…'));
     try {
       const r = await installFfmpeg();
       setFfmpegOk(true);
-      setFfmpegMsg(`Installed to ${r.ffmpeg}`);
+      setFfmpegMsg(t('Installed to {path}', { path: r.ffmpeg }));
       refreshStorage();
     } catch (e) {
-      setFfmpegMsg(`Install failed: ${errText(e)}`);
+      setFfmpegMsg(t('Install failed: {err}', { err: errText(e) }));
       checkFfmpeg().then(setFfmpegOk).catch(() => {});
     } finally {
       setFfmpegBusy(false);
@@ -1774,23 +1827,26 @@ const SettingsPage: React.FC = () => {
     try {
       const r: CleanupReport = await cleanupOrphans();
       const parts: string[] = [];
-      if (r.orphan_frames_deleted) parts.push(`${r.orphan_frames_deleted} frame rows`);
+      if (r.orphan_frames_deleted)
+        parts.push(t('{n} frame rows', { n: r.orphan_frames_deleted }));
       if (r.orphan_embeddings_deleted)
-        parts.push(`${r.orphan_embeddings_deleted} embedding rows`);
+        parts.push(t('{n} embedding rows', { n: r.orphan_embeddings_deleted }));
       if (r.orphan_transcripts_deleted)
-        parts.push(`${r.orphan_transcripts_deleted} transcript rows`);
+        parts.push(t('{n} transcript rows', { n: r.orphan_transcripts_deleted }));
       if (r.orphan_movie_meta_deleted)
-        parts.push(`${r.orphan_movie_meta_deleted} movie meta rows`);
+        parts.push(t('{n} movie meta rows', { n: r.orphan_movie_meta_deleted }));
       if (r.orphan_thumb_files_deleted)
-        parts.push(`${r.orphan_thumb_files_deleted} orphan thumbnail files`);
+        parts.push(t('{n} orphan thumbnail files', { n: r.orphan_thumb_files_deleted }));
       if (r.completed_tasks_deleted)
-        parts.push(`${r.completed_tasks_deleted} completed task rows`);
+        parts.push(t('{n} completed task rows', { n: r.completed_tasks_deleted }));
       setCleanupMsg(
-        parts.length > 0 ? `Cleaned up: ${parts.join(', ')}` : 'Nothing to clean up.',
+        parts.length > 0
+          ? t('Cleaned up: {list}', { list: parts.join('，') })
+          : t('Nothing to clean up.'),
       );
       await refreshStorage();
     } catch (e: any) {
-      setCleanupMsg(`Cleanup failed: ${String(e)}`);
+      setCleanupMsg(t('Cleanup failed: {err}', { err: String(e) }));
     } finally {
       setCleanupBusy(false);
     }
@@ -1847,9 +1903,9 @@ const SettingsPage: React.FC = () => {
     try {
       const saved = await setVideoSettings(videoSettings);
       setVideoSettingsState(saved);
-      setVideoMsg('Saved. Re-index a video (or start indexing) to apply.');
+      setVideoMsg(t('Saved. Re-index a video (or start indexing) to apply.'));
     } catch (e) {
-      setVideoMsg(`Save failed: ${String(e)}`);
+      setVideoMsg(t('Save failed: {err}', { err: String(e) }));
     } finally {
       setVideoBusy(false);
     }
@@ -1885,9 +1941,9 @@ const SettingsPage: React.FC = () => {
     try {
       await importModelFile(modelId, source);
       await refreshModels();
-      setModelMsg('Model imported. Restart indexing to generate embeddings.');
+      setModelMsg(t('Model imported. Restart indexing to generate embeddings.'));
     } catch (e: any) {
-      setModelMsg(`Import failed: ${String(e)}`);
+      setModelMsg(t('Import failed: {err}', { err: String(e) }));
     } finally {
       setModelBusy('');
     }
@@ -1901,9 +1957,9 @@ const SettingsPage: React.FC = () => {
     try {
       await importTokenizerFile(source);
       await refreshModels();
-      setModelMsg('Tokenizer imported.');
+      setModelMsg(t('Tokenizer imported.'));
     } catch (e: any) {
-      setModelMsg(`Import failed: ${String(e)}`);
+      setModelMsg(t('Import failed: {err}', { err: String(e) }));
     } finally {
       setModelBusy('');
     }
@@ -1923,9 +1979,9 @@ const SettingsPage: React.FC = () => {
     setVerifyMsg('');
     try {
       await downloadModel(id);
-      setVerifyMsg('Download complete. Restart indexing to use the model.');
+      setVerifyMsg(t('Download complete. Restart indexing to use the model.'));
     } catch (e: any) {
-      setVerifyMsg(`Download failed: ${String(e)}`);
+      setVerifyMsg(t('Download failed: {err}', { err: String(e) }));
     } finally {
       setModelBusy('');
       await refreshCatalog();
@@ -1937,9 +1993,9 @@ const SettingsPage: React.FC = () => {
     try {
       await removeModel(id);
       await refreshCatalog();
-      setVerifyMsg('Model files removed.');
+      setVerifyMsg(t('Model files removed.'));
     } catch (e: any) {
-      setVerifyMsg(`Remove failed: ${String(e)}`);
+      setVerifyMsg(t('Remove failed: {err}', { err: String(e) }));
     } finally {
       setModelBusy('');
     }
@@ -1953,11 +2009,13 @@ const SettingsPage: React.FC = () => {
       const bad = results.filter((r) => !r.ok);
       setVerifyMsg(
         bad.length
-          ? `Verification failed: ${bad.map((b) => b.filename).join(', ')}`
-          : 'All files verified (SHA-256 OK).',
+          ? t('Verification failed: {files}', {
+              files: bad.map((b) => b.filename).join(', '),
+            })
+          : t('All files verified (SHA-256 OK).'),
       );
     } catch (e: any) {
-      setVerifyMsg(`Verification error: ${String(e)}`);
+      setVerifyMsg(t('Verification error: {err}', { err: String(e) }));
     } finally {
       setModelBusy('');
     }
@@ -1968,20 +2026,20 @@ const SettingsPage: React.FC = () => {
     try {
       const c = await reloadManifest(manifestUrl || undefined);
       setCatalog(c);
-      setVerifyMsg('Manifest reloaded.');
+      setVerifyMsg(t('Manifest reloaded.'));
     } catch (e: any) {
-      setVerifyMsg(`Manifest load failed: ${String(e)}`);
+      setVerifyMsg(t('Manifest load failed: {err}', { err: String(e) }));
     }
   };
 
   return (
     <div className="p-6 max-w-3xl">
-      <h1 className="text-2xl font-semibold text-white mb-6">Settings</h1>
+      <h1 className="text-2xl font-semibold text-white mb-6">{t('Settings')}</h1>
 
       <div className="space-y-6">
         {/* System Info */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
-          <h2 className="text-white font-semibold mb-4">System</h2>
+          <h2 className="text-white font-semibold mb-4">{t('System')}</h2>
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div className="bg-surface-900/50 rounded-lg p-3 col-span-2">
               <div className="flex items-center justify-between">
@@ -1993,19 +2051,19 @@ const SettingsPage: React.FC = () => {
                   }
                 >
                   {ffmpegOk === null
-                    ? 'Checking...'
+                    ? t('Checking...')
                     : ffmpegOk
-                      ? 'Available'
-                      : 'Not installed'}
+                      ? t('Available')
+                      : t('Not installed')}
                 </p>
               </div>
 
               {ffmpegOk === false && (
                 <div className="mt-2 space-y-2">
                   <p className="text-[11px] text-surface-500">
-                    Required for video thumbnails, keyframe extraction and
-                    subtitle search. Install a managed build without leaving the
-                    app, or use your package manager.
+                    {t(
+                      'Required for video thumbnails, keyframe extraction and subtitle search. Install a managed build without leaving the app, or use your package manager.',
+                    )}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     <button
@@ -2013,18 +2071,18 @@ const SettingsPage: React.FC = () => {
                       disabled={ffmpegBusy}
                       className="text-xs px-2.5 py-1 rounded-md bg-primary-600 hover:bg-primary-500 text-white disabled:opacity-50"
                     >
-                      {ffmpegBusy ? 'Installing…' : 'Install FFmpeg'}
+                      {ffmpegBusy ? t('Installing…') : t('Install FFmpeg')}
                     </button>
                     <button
                       onClick={refreshFfmpeg}
                       disabled={ffmpegBusy}
                       className="text-xs px-2.5 py-1 rounded-md bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50"
                     >
-                      Re-check
+                      {t('Re-check')}
                     </button>
                   </div>
                   <details className="text-[11px] text-surface-500">
-                    <summary className="cursor-pointer">Install manually instead</summary>
+                    <summary className="cursor-pointer">{t('Install manually instead')}</summary>
                     <p className="mt-1 font-mono text-surface-400">macOS: brew install ffmpeg</p>
                     <p className="font-mono text-surface-400">
                       Windows: winget install Gyan.FFmpeg
@@ -2056,21 +2114,22 @@ const SettingsPage: React.FC = () => {
 
         {/* Video Indexing */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
-          <h2 className="text-white font-semibold mb-1">Video Indexing</h2>
+          <h2 className="text-white font-semibold mb-1">{t('Video Indexing')}</h2>
           <p className="text-surface-500 text-xs mb-4">
-            Controls how frames are sampled from videos. Changes apply to newly indexed or
-            manually re-indexed videos; existing videos keep their current frames until re-indexed.
+            {t(
+              'Controls how frames are sampled from videos. Changes apply to newly indexed or manually re-indexed videos; existing videos keep their current frames until re-indexed.',
+            )}
           </p>
 
           {!videoSettings ? (
-            <p className="text-surface-500 text-sm">Loading…</p>
+            <p className="text-surface-500 text-sm">{t('Loading…')}</p>
           ) : (
             <div className="space-y-4">
               <div className="flex flex-wrap gap-2">
                 {[
-                  ['balanced', 'Balanced'],
-                  ['precise', 'High precision'],
-                  ['compact', 'Save space'],
+                  ['balanced', t('Balanced')],
+                  ['precise', t('High precision')],
+                  ['compact', t('Save space')],
                 ].map(([key, label]) => (
                   <button
                     key={key}
@@ -2084,7 +2143,7 @@ const SettingsPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <label className="block">
-                  <span className="text-surface-400 text-xs">Sampling mode</span>
+                  <span className="text-surface-400 text-xs">{t('Sampling mode')}</span>
                   <select
                     value={videoSettings.mode}
                     onChange={(e) =>
@@ -2092,13 +2151,13 @@ const SettingsPage: React.FC = () => {
                     }
                     className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
                   >
-                    <option value="fast">Fast (even sampling)</option>
-                    <option value="scene">Scene detection (slower)</option>
+                    <option value="fast">{t('Fast (even sampling)')}</option>
+                    <option value="scene">{t('Scene detection (slower)')}</option>
                   </select>
                 </label>
 
                 <label className="block">
-                  <span className="text-surface-400 text-xs">Max frames per video</span>
+                  <span className="text-surface-400 text-xs">{t('Max frames per video')}</span>
                   <input
                     type="number"
                     min={10}
@@ -2110,7 +2169,7 @@ const SettingsPage: React.FC = () => {
                 </label>
 
                 <label className="block">
-                  <span className="text-surface-400 text-xs">Minimum interval (seconds)</span>
+                  <span className="text-surface-400 text-xs">{t('Minimum interval (seconds)')}</span>
                   <input
                     type="number"
                     min={0.5}
@@ -2125,20 +2184,20 @@ const SettingsPage: React.FC = () => {
                 </label>
 
                 <label className="block">
-                  <span className="text-surface-400 text-xs">Frame width</span>
+                  <span className="text-surface-400 text-xs">{t('Frame width')}</span>
                   <select
                     value={videoSettings.frame_width}
                     onChange={(e) => patchVideo({ frame_width: Number(e.target.value) })}
                     className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
                   >
-                    <option value={240}>240 px (smallest)</option>
-                    <option value={320}>320 px (recommended)</option>
-                    <option value={480}>480 px (sharper previews)</option>
+                    <option value={240}>{t('240 px (smallest)')}</option>
+                    <option value={320}>{t('320 px (recommended)')}</option>
+                    <option value={480}>{t('480 px (sharper previews)')}</option>
                   </select>
                 </label>
 
                 <label className="block">
-                  <span className="text-surface-400 text-xs">Duplicate threshold (0–32)</span>
+                  <span className="text-surface-400 text-xs">{t('Duplicate threshold (0–32)')}</span>
                   <input
                     type="number"
                     min={0}
@@ -2151,7 +2210,7 @@ const SettingsPage: React.FC = () => {
 
                 <label className="block">
                   <span className="text-surface-400 text-xs">
-                    Scene threshold (0.05–0.95)
+                    {t('Scene threshold (0.05–0.95)')}
                   </span>
                   <input
                     type="number"
@@ -2173,7 +2232,7 @@ const SettingsPage: React.FC = () => {
                     checked={videoSettings.keep_frames}
                     onChange={(e) => patchVideo({ keep_frames: e.target.checked })}
                   />
-                  Keep frame previews
+                  {t('Keep frame previews')}
                 </label>
                 <label className="flex items-center gap-2">
                   <input
@@ -2181,7 +2240,7 @@ const SettingsPage: React.FC = () => {
                     checked={videoSettings.low_priority}
                     onChange={(e) => patchVideo({ low_priority: e.target.checked })}
                   />
-                  Low-priority indexing
+                  {t('Low-priority indexing')}
                 </label>
               </div>
 
@@ -2203,16 +2262,21 @@ const SettingsPage: React.FC = () => {
                           : 12
                       : 2;
                     const mb = (frames * perFrame) / 1024;
-                    return `≈ ${frames} frames · ≈ ${mb.toFixed(1)} MB per 2-hour movie`;
+                    return t('≈ {frames} frames · ≈ {mb} MB per 2-hour movie', {
+                      frames,
+                      mb: mb.toFixed(1),
+                    });
                   })()}
-                  {videoSettings.mode === 'scene' ? ' · scene detection needs a full decode' : ''}
+                  {videoSettings.mode === 'scene'
+                    ? t(' · scene detection needs a full decode')
+                    : ''}
                 </p>
                 <button
                   onClick={handleSaveVideoSettings}
                   disabled={videoBusy}
                   className="text-xs px-3 py-2 rounded-lg bg-primary-600 hover:bg-primary-500 disabled:opacity-40 text-white"
                 >
-                  {videoBusy ? 'Saving…' : 'Save'}
+                  {videoBusy ? t('Saving…') : t('Save')}
                 </button>
               </div>
               {videoMsg && <p className="text-xs text-surface-400">{videoMsg}</p>}
@@ -2222,10 +2286,11 @@ const SettingsPage: React.FC = () => {
 
         {/* AI Models */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
-          <h2 className="text-white font-semibold mb-1">AI Models</h2>
+          <h2 className="text-white font-semibold mb-1">{t('AI Models')}</h2>
           <p className="text-surface-500 text-xs mb-4">
-            Download the bundled CLIP model once (about 580 MB) to enable semantic search.
-            Downloads are resumable and SHA-256 verified; everything runs offline afterwards.
+            {t(
+              'Download the bundled CLIP model once (about 580 MB) to enable semantic search. Downloads are resumable and SHA-256 verified; everything runs offline afterwards.',
+            )}
           </p>
 
           {/* Downloadable model catalogue / manifest */}
@@ -2234,20 +2299,20 @@ const SettingsPage: React.FC = () => {
               <input
                 value={manifestUrl}
                 onChange={(e) => setManifestUrl(e.target.value)}
-                placeholder="Manifest URL (optional)"
+                placeholder={t('Manifest URL (optional)')}
                 className="flex-1 min-w-[220px] bg-surface-900 border border-surface-700 focus:border-primary-500 rounded-lg px-3 py-2 text-sm text-white outline-none"
               />
               <button
                 onClick={handleFetchManifest}
                 className="text-xs px-3 py-2 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
               >
-                Fetch manifest
+                {t('Fetch manifest')}
               </button>
               <button
                 onClick={() => navigate('/licenses')}
                 className="text-xs px-3 py-2 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
               >
-                Licenses &amp; notices
+                {t('Licenses & notices')}
               </button>
             </div>
 
@@ -2272,9 +2337,11 @@ const SettingsPage: React.FC = () => {
                       )}
                     </p>
                     <p className="text-surface-500 text-xs">
-                      {formatBytes(m.total_size)} · {m.files.length} file
-                      {m.files.length === 1 ? '' : 's'}
-                      {m.installed ? ' · installed' : ''}
+                      {formatBytes(m.total_size)} ·{' '}
+                      {t(m.files.length === 1 ? '{n} file' : '{n} files', {
+                        n: m.files.length,
+                      })}
+                      {m.installed ? t(' · installed') : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -2282,23 +2349,27 @@ const SettingsPage: React.FC = () => {
                       disabled={modelBusy === m.id || !m.has_urls}
                       onClick={() => handleDownloadModel(m.id)}
                       className="text-xs px-2.5 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-500 disabled:opacity-40 text-white"
-                      title={m.has_urls ? 'Download' : 'No download URL in manifest'}
+                      title={m.has_urls ? t('Download') : t('No download URL in manifest')}
                     >
-                      {modelBusy === m.id ? 'Working...' : m.installed ? 'Re-download' : 'Download'}
+                      {modelBusy === m.id
+                        ? t('Working...')
+                        : m.installed
+                          ? t('Re-download')
+                          : t('Download')}
                     </button>
                     <button
                       disabled={modelBusy === m.id}
                       onClick={() => handleVerifyModel(m.id)}
                       className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-40 text-surface-200"
                     >
-                      Verify
+                      {t('Verify')}
                     </button>
                     <button
                       disabled={modelBusy === m.id || !m.installed}
                       onClick={() => handleRemoveModel(m.id)}
                       className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-red-500/30 disabled:opacity-40 text-surface-200"
                     >
-                      Remove
+                      {t('Remove')}
                     </button>
                   </div>
                 </div>
@@ -2317,7 +2388,7 @@ const SettingsPage: React.FC = () => {
                               f.installed ? 'text-green-400' : 'text-surface-500'
                             }
                           >
-                            {f.installed ? 'installed' : formatBytes(f.partial_bytes || 0)}
+                            {f.installed ? t('installed') : formatBytes(f.partial_bytes || 0)}
                           </span>
                         </div>
                         {p && p.status !== 'done' && (
@@ -2350,8 +2421,9 @@ const SettingsPage: React.FC = () => {
 
             {catalog && (catalog.models ?? []).length === 0 && (
               <p className="text-surface-500 text-xs">
-                No downloadable models in the manifest. You can still import files manually
-                below.
+                {t(
+                  'No downloadable models in the manifest. You can still import files manually below.',
+                )}
               </p>
             )}
             {verifyMsg && <p className="text-xs text-surface-400 mt-2">{verifyMsg}</p>}
@@ -2361,7 +2433,7 @@ const SettingsPage: React.FC = () => {
               <div className="bg-surface-900/50 rounded-lg p-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-surface-300 text-sm">Models Directory</p>
+                    <p className="text-surface-300 text-sm">{t('Models Directory')}</p>
                     <p className="text-surface-500 text-xs font-mono break-all">
                       {modelInfo.model_dir}
                     </p>
@@ -2373,7 +2445,7 @@ const SettingsPage: React.FC = () => {
                         : 'text-yellow-400 text-sm'
                     }
                   >
-                    {modelInfo.models_available ? 'Ready' : 'Missing'}
+                    {modelInfo.models_available ? t('Ready') : t('Missing')}
                   </p>
                 </div>
               </div>
@@ -2386,7 +2458,8 @@ const SettingsPage: React.FC = () => {
                   <div className="min-w-0">
                     <p className="text-surface-300 text-sm truncate">{m.name}</p>
                     <p className="text-surface-500 text-xs font-mono truncate">
-                      {m.filename} · {m.installed ? formatBytes(m.size_bytes) : 'not installed'}
+                      {m.filename} ·{' '}
+                      {m.installed ? formatBytes(m.size_bytes) : t('not installed')}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 ml-3">
@@ -2397,14 +2470,14 @@ const SettingsPage: React.FC = () => {
                           : 'text-yellow-400 text-xs'
                       }
                     >
-                      {m.installed ? 'OK' : 'Missing'}
+                      {m.installed ? t('OK') : t('Missing')}
                     </span>
                     <button
                       disabled={modelBusy === m.model_id}
                       onClick={() => handleImportModel(m.model_id)}
                       className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
                     >
-                      {modelBusy === m.model_id ? 'Importing...' : 'Import...'}
+                      {modelBusy === m.model_id ? t('Importing...') : t('Import...')}
                     </button>
                   </div>
                 </div>
@@ -2412,7 +2485,7 @@ const SettingsPage: React.FC = () => {
 
               <div className="flex items-center justify-between bg-surface-900/50 rounded-lg p-3">
                 <div>
-                  <p className="text-surface-300 text-sm">Tokenizer</p>
+                  <p className="text-surface-300 text-sm">{t('Tokenizer')}</p>
                   <p className="text-surface-500 text-xs font-mono">tokenizer.json</p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2423,14 +2496,14 @@ const SettingsPage: React.FC = () => {
                         : 'text-yellow-400 text-xs'
                     }
                   >
-                    {modelInfo.tokenizer_installed ? 'OK' : 'Missing'}
+                    {modelInfo.tokenizer_installed ? t('OK') : t('Missing')}
                   </span>
                   <button
                     disabled={modelBusy === 'tokenizer'}
                     onClick={handleImportTokenizer}
                     className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
                   >
-                    {modelBusy === 'tokenizer' ? 'Importing...' : 'Import...'}
+                    {modelBusy === 'tokenizer' ? t('Importing...') : t('Import...')}
                   </button>
                 </div>
               </div>
@@ -2440,7 +2513,7 @@ const SettingsPage: React.FC = () => {
               {modelInfo.missing_models?.length > 0 && (
                 <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">
                   <p className="text-yellow-400 text-sm mb-2">
-                    Without these files, search falls back to keywords and metadata:
+                    {t('Without these files, search falls back to keywords and metadata:')}
                   </p>
                   <ul className="space-y-1">
                     {modelInfo.missing_models.map((m: string, i: number) => (
@@ -2453,21 +2526,21 @@ const SettingsPage: React.FC = () => {
               )}
             </div>
           )}
-          {!modelInfo && <p className="text-surface-500 text-sm">Loading...</p>}
+          {!modelInfo && <p className="text-surface-500 text-sm">{t('Loading...')}</p>}
         </section>
 
         {/* Storage Stats */}
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
-          <h2 className="text-white font-semibold mb-4">Library Stats</h2>
+          <h2 className="text-white font-semibold mb-4">{t('Library Stats')}</h2>
           {stats && (
             <div className="grid grid-cols-3 gap-4">
-              <StatCard label="Total Assets" value={stats.asset_count} />
-              <StatCard label="Photos" value={stats.photo_count} />
-              <StatCard label="Videos" value={stats.video_count} />
-              <StatCard label="Indexed" value={stats.indexed_count} accent />
-              <StatCard label="Sources" value={stats.source_count} />
+              <StatCard label={t('Total Assets')} value={stats.asset_count} />
+              <StatCard label={t('Photos')} value={stats.photo_count} />
+              <StatCard label={t('Videos')} value={stats.video_count} />
+              <StatCard label={t('Indexed')} value={stats.indexed_count} accent />
+              <StatCard label={t('Sources')} value={stats.source_count} />
               <StatCard
-                label="Coverage"
+                label={t('Coverage')}
                 value={`${stats.asset_count > 0 ? Math.round((stats.indexed_count / stats.asset_count) * 100) : 0}%`}
                 accent
               />
@@ -2479,10 +2552,11 @@ const SettingsPage: React.FC = () => {
         <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
           <div className="flex items-start justify-between mb-4">
             <div>
-              <h2 className="text-white font-semibold">Storage & Privacy</h2>
+              <h2 className="text-white font-semibold">{t('Storage & Privacy')}</h2>
               <p className="text-surface-500 text-xs mt-0.5">
-                Everything MediaMind AI stores lives under this folder. You can safely delete
-                orphaned thumbnails / vectors from here.
+                {t(
+                  'Everything MediaMind AI stores lives under this folder. You can safely delete orphaned thumbnails / vectors from here.',
+                )}
               </p>
             </div>
             <div className="flex gap-2">
@@ -2490,15 +2564,17 @@ const SettingsPage: React.FC = () => {
                 onClick={() => refreshStorage()}
                 className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200"
               >
-                Refresh
+                {t('Refresh')}
               </button>
               <button
                 onClick={handleCleanup}
                 disabled={cleanupBusy}
                 className="text-xs px-2.5 py-1.5 rounded-lg bg-yellow-500/15 text-yellow-300 hover:bg-yellow-500/25 disabled:opacity-50"
-                title="Deletes cache files and DB rows whose asset no longer exists on disk"
+                title={t(
+                  'Deletes cache files and DB rows whose asset no longer exists on disk',
+                )}
               >
-                {cleanupBusy ? 'Cleaning…' : 'Clean orphaned data'}
+                {cleanupBusy ? t('Cleaning…') : t('Clean orphaned data')}
               </button>
             </div>
           </div>
@@ -2506,41 +2582,42 @@ const SettingsPage: React.FC = () => {
           {storage ? (
             <div className="space-y-2 text-xs">
               <StorageRow
-                label="Data folder"
+                label={t('Data folder')}
                 path={storage.data_dir}
                 size={null}
               />
               <StorageRow
-                label="SQLite database"
+                label={t('SQLite database')}
                 path={storage.db_path}
                 size={storage.db_size_bytes}
               />
               <StorageRow
-                label="Thumbnail cache"
+                label={t('Thumbnail cache')}
                 path={storage.thumbnails_dir}
                 size={storage.thumbnails_size_bytes}
               />
               <StorageRow
-                label="AI models"
+                label={t('AI models')}
                 path={storage.models_dir}
                 size={storage.models_size_bytes}
               />
               <StorageRow
-                label="Config file"
+                label={t('Config file')}
                 path={storage.config_path}
                 size={null}
               />
             </div>
           ) : (
-            <p className="text-surface-500 text-sm">Loading storage paths…</p>
+            <p className="text-surface-500 text-sm">{t('Loading storage paths…')}</p>
           )}
 
           {cleanupMsg && (
             <p className="mt-3 text-xs text-green-400">{cleanupMsg}</p>
           )}
           <p className="text-xs text-surface-600 mt-3">
-            No media files are ever deleted by MediaMind. AI embeddings, thumbnails, and
-            subtitles can be re-generated from the originals at any time.
+            {t(
+              'No media files are ever deleted by MediaMind. AI embeddings, thumbnails, and subtitles can be re-generated from the originals at any time.',
+            )}
           </p>
         </section>
 
@@ -2549,25 +2626,26 @@ const SettingsPage: React.FC = () => {
           <section className="bg-primary-500/10 border border-primary-500/30 rounded-xl p-4 flex items-center justify-between">
             <div>
               <p className="text-primary-300 font-medium text-sm">
-                ✨ AI model is installed
+                {t('✨ AI model is installed')}
               </p>
               <p className="text-surface-400 text-xs mt-0.5">
-                MediaMind can now run semantic search. Start indexing to generate vectors for your
-                library.
+                {t(
+                  'MediaMind can now run semantic search. Start indexing to generate vectors for your library.',
+                )}
               </p>
             </div>
             <button
               onClick={async () => {
                 try {
                   const n = await startIndexing();
-                  setVerifyMsg(`Queued ${n} tasks for indexing.`);
+                  setVerifyMsg(t('Queued {n} tasks for indexing.', { n }));
                 } catch (e: any) {
-                  setVerifyMsg(`Failed: ${String(e)}`);
+                  setVerifyMsg(t('Failed: {err}', { err: errText(e) }));
                 }
               }}
               className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg text-sm font-medium"
             >
-              Start indexing
+              {t('Start indexing')}
             </button>
           </section>
         )}
@@ -2684,6 +2762,7 @@ const StorageRow: React.FC<{ label: string; path: string; size: number | null }>
   path,
   size,
 }) => {
+  const t = useT();
   const [copied, setCopied] = React.useState(false);
   const copy = async () => {
     try {
@@ -2698,14 +2777,14 @@ const StorageRow: React.FC<{ label: string; path: string; size: number | null }>
       <span
         className="font-mono text-surface-300 flex-1 truncate cursor-pointer hover:text-white"
         onClick={copy}
-        title="Click to copy full path"
+        title={t('Click to copy full path')}
       >
         {path}
       </span>
       {size != null && (
         <span className="text-surface-500 shrink-0">{formatBytes(size)}</span>
       )}
-      {copied && <span className="text-green-400 shrink-0">copied</span>}
+      {copied && <span className="text-green-400 shrink-0">{t('copied')}</span>}
     </div>
   );
 };

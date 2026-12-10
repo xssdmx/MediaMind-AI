@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { X, FolderPlus, Loader2, HardDrive, FileImage, FileVideo, ShieldCheck } from 'lucide-react';
 import { addSource, pickDirectory, listSources, scanSource } from '../api';
 import { useSourcesStore, useUIStore } from '../stores';
+import { useT } from '../i18n';
 
 /**
  * Two-step "add source" flow:
@@ -13,6 +14,7 @@ import { useSourcesStore, useUIStore } from '../stores';
  * closed, so closing this dialog during a scan does not interrupt it.
  */
 const AddSourceModal: React.FC = () => {
+  const t = useT();
   const { showAddSource, toggleAddSource } = useUIStore();
   const { setSources } = useSourcesStore();
   const [step, setStep] = useState<'select' | 'confirm'>('select');
@@ -35,7 +37,7 @@ const AddSourceModal: React.FC = () => {
 
   const handleNext = () => {
     if (!customPath.trim()) {
-      setError('Please select or enter a valid directory path');
+      setError(t('Please select or enter a valid directory path'));
       return;
     }
     setError(null);
@@ -58,7 +60,7 @@ const AddSourceModal: React.FC = () => {
         // Fire-and-forget: the backend spawns the scan and returns immediately.
         scanSource(result.source_id).catch(() => {});
       } else {
-        setError(result.message || 'Failed to add source');
+        setError(result.message || t('Failed to add source'));
       }
     } catch (err: any) {
       setError(err?.message ?? String(err));
@@ -84,9 +86,9 @@ const AddSourceModal: React.FC = () => {
               <FolderPlus className="w-5 h-5 text-primary-400" />
             </div>
             <div>
-              <h2 className="text-white font-semibold">Add Media Source</h2>
+              <h2 className="text-white font-semibold">{t('Add Media Source')}</h2>
               <p className="text-surface-500 text-xs">
-                {step === 'select' ? 'Step 1 · Select a folder' : 'Step 2 · Confirm import'}
+                {step === 'select' ? t('Step 1 · Select a folder') : t('Step 2 · Confirm import')}
               </p>
             </div>
           </div>
@@ -107,17 +109,17 @@ const AddSourceModal: React.FC = () => {
                 className="w-full flex items-center justify-center gap-3 bg-surface-800 hover:bg-surface-700 text-white py-3.5 rounded-xl font-medium transition-colors"
               >
                 <HardDrive className="w-5 h-5" />
-                Browse to a folder...
+                {t('Browse to a folder...')}
               </button>
 
               <div className="flex items-center gap-3">
                 <div className="flex-1 h-px bg-surface-800" />
-                <span className="text-xs text-surface-600">OR</span>
+                <span className="text-xs text-surface-600">{t('OR')}</span>
                 <div className="flex-1 h-px bg-surface-800" />
               </div>
 
               <div>
-                <label className="text-xs text-surface-500 mb-1.5 block">Directory path</label>
+                <label className="text-xs text-surface-500 mb-1.5 block">{t('Directory path')}</label>
                 <input
                   type="text"
                   value={customPath}
@@ -128,12 +130,14 @@ const AddSourceModal: React.FC = () => {
               </div>
 
               <div>
-                <label className="text-xs text-surface-500 mb-1.5 block">Display name (optional)</label>
+                <label className="text-xs text-surface-500 mb-1.5 block">
+                  {t('Display name (optional)')}
+                </label>
                 <input
                   type="text"
                   value={selectedName}
                   onChange={(e) => setSelectedName(e.target.value)}
-                  placeholder="My Vacation Photos"
+                  placeholder={t('My Vacation Photos')}
                   className="w-full bg-surface-800 border border-surface-700 focus:border-primary-500 rounded-lg px-4 py-2.5 text-white outline-none transition-colors text-sm"
                 />
               </div>
@@ -148,25 +152,28 @@ const AddSourceModal: React.FC = () => {
             <>
               <div className="bg-surface-800/50 rounded-lg p-3 space-y-2 text-sm">
                 <div>
-                  <p className="text-surface-500 text-xs mb-0.5">Name</p>
-                  <p className="text-surface-200">{selectedName || 'Unnamed source'}</p>
+                  <p className="text-surface-500 text-xs mb-0.5">{t('Name')}</p>
+                  <p className="text-surface-200">{selectedName || t('Unnamed source')}</p>
                 </div>
                 <div>
-                  <p className="text-surface-500 text-xs mb-0.5">Full path</p>
+                  <p className="text-surface-500 text-xs mb-0.5">{t('Full path')}</p>
                   <p className="text-surface-200 break-all text-xs">{customPath}</p>
                 </div>
               </div>
 
               <div className="bg-surface-800/30 border border-surface-700/50 rounded-lg p-3 text-xs text-surface-500 space-y-1.5">
                 <p className="flex items-center gap-1.5 text-surface-400">
-                  <FileImage className="w-3.5 h-3.5" /> Images: JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF
+                  <FileImage className="w-3.5 h-3.5" />{' '}
+                  {t('Images: JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF')}
                 </p>
                 <p className="flex items-center gap-1.5 text-surface-400">
-                  <FileVideo className="w-3.5 h-3.5" /> Videos: MP4, MOV, AVI, MKV, WEBM, M4V
+                  <FileVideo className="w-3.5 h-3.5" />{' '}
+                  {t('Videos: MP4, MOV, AVI, MKV, WEBM, M4V')}
                 </p>
-                <p>Subfolders are included; hidden files and system directories are skipped.</p>
+                <p>{t('Subfolders are included; hidden files and system directories are skipped.')}</p>
                 <p className="flex items-center gap-1.5 text-green-400/80">
-                  <ShieldCheck className="w-3.5 h-3.5" /> Original files are read-only — never moved or modified.
+                  <ShieldCheck className="w-3.5 h-3.5" />{' '}
+                  {t('Original files are read-only — never moved or modified.')}
                 </p>
               </div>
 
@@ -186,7 +193,7 @@ const AddSourceModal: React.FC = () => {
               onClick={() => setStep('select')}
               className="px-4 py-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800 transition-colors"
             >
-              Back
+              {t('Back')}
             </button>
           ) : (
             <span />
@@ -196,7 +203,7 @@ const AddSourceModal: React.FC = () => {
               onClick={() => toggleAddSource(false)}
               className="px-4 py-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800 transition-colors"
             >
-              Cancel
+              {t('Cancel')}
             </button>
             {step === 'select' ? (
               <button
@@ -204,7 +211,7 @@ const AddSourceModal: React.FC = () => {
                 disabled={!customPath.trim()}
                 className="bg-primary-600 hover:bg-primary-500 disabled:bg-surface-700 disabled:text-surface-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
               >
-                Next
+                {t('Next')}
               </button>
             ) : (
               <button
@@ -215,10 +222,10 @@ const AddSourceModal: React.FC = () => {
                 {scanning ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    Adding...
+                    {t('Adding...')}
                   </>
                 ) : (
-                  <>Add &amp; Scan</>
+                  <>{t('Add & Scan')}</>
                 )}
               </button>
             )}

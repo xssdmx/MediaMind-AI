@@ -16,6 +16,7 @@ import {
   getAssetIndexStatus,
 } from '../api';
 import { useUIStore, useFavoritesStore, useSettingsStore } from '../stores';
+import { useT } from '../i18n';
 
 const STAGE_LABEL: Record<string, string> = {
   thumbnail: 'Thumbnail',
@@ -57,6 +58,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   hasPrev = false,
   hasNext = false,
 }) => {
+  const t = useT();
   const { closeAssetDetail } = useUIStore();
   const isFav = useFavoritesStore((s) => (asset.id ? s.ids.includes(asset.id) : false));
   const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
@@ -136,31 +138,31 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
       const queued = await queueSingleAsset(asset.id, true);
       setActionMsg(
         queued > 0
-          ? `Queued ${queued} task${queued === 1 ? '' : 's'}. Progress is shown under AI Tags.`
-          : 'Nothing to re-index for this file (it may already be queued).',
+          ? t('Queued {n} tasks. Progress is shown under AI Tags.', { n: queued })
+          : t('Nothing to re-index for this file (it may already be queued).'),
       );
       await loadStatus();
     } catch (e) {
-      setActionMsg(`Re-index failed: ${String(e)}`);
+      setActionMsg(t('Re-index failed: {err}', { err: String(e) }));
     } finally {
       setReindexBusy(false);
     }
   };
 
   const addTag = async () => {
-    const t = tagInput.trim();
+    const value = tagInput.trim();
     if (!asset.id) return;
-    if (!t || tags.includes(t)) {
+    if (!value || tags.includes(value)) {
       setTagInput('');
       return;
     }
     setTagsBusy(true);
     try {
-      const next = await setAssetTags(asset.id, [...tags, t]);
+      const next = await setAssetTags(asset.id, [...tags, value]);
       setTags(next);
       setTagInput('');
     } catch (e) {
-      setActionMsg(`Saving tags failed: ${String(e)}`);
+      setActionMsg(t('Saving tags failed: {err}', { err: String(e) }));
     } finally {
       setTagsBusy(false);
     }
@@ -176,7 +178,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
       );
       setTags(next);
     } catch (e) {
-      setActionMsg(`Saving tags failed: ${String(e)}`);
+      setActionMsg(t('Saving tags failed: {err}', { err: String(e) }));
     } finally {
       setTagsBusy(false);
     }
@@ -187,7 +189,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
     try {
       await openPathWith(filePath, opener || null);
     } catch (e) {
-      setActionMsg('Could not open the file.');
+      setActionMsg(t('Could not open the file.'));
     }
   };
 
@@ -197,7 +199,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
     try {
       await revealInFileManager(filePath);
     } catch (e) {
-      setActionMsg('Could not reveal the file in the file manager.');
+      setActionMsg(t('Could not reveal the file in the file manager.'));
     }
   };
 
@@ -209,12 +211,12 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
       const res = await exportAssets([asset.id], dir);
       setActionMsg(
         res.failed > 0
-          ? `Exported ${res.exported}, failed ${res.failed}.`
-          : `Exported to ${dir}`,
+          ? t('Exported {n}, failed {m}.', { n: res.exported, m: res.failed })
+          : t('Exported to {dir}', { dir }),
       );
       setTimeout(() => setActionMsg(null), 3000);
     } catch (e) {
-      setActionMsg('Export failed.');
+      setActionMsg(t('Export failed.'));
     }
   };
 
@@ -285,7 +287,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
               onClick={onPrev}
               disabled={!hasPrev}
               className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white disabled:opacity-30 transition-colors"
-              title="Previous (←)"
+              title={t('Previous (←)')}
             >
               ‹
             </button>
@@ -293,7 +295,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
               onClick={onNext}
               disabled={!hasNext}
               className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white disabled:opacity-30 transition-colors"
-              title="Next (→)"
+              title={t('Next (→)')}
             >
               ›
             </button>
@@ -320,7 +322,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
                 />
                 {startTimeMs != null && (
                   <div className="absolute top-3 left-3 bg-black/70 text-white text-xs px-2 py-1 rounded backdrop-blur-sm">
-                    Jumped to {formatDuration(startTimeMs)}
+                    {t('Jumped to {time}', { time: formatDuration(startTimeMs) })}
                   </div>
                 )}
               </div>
@@ -345,7 +347,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
                   <Play className="w-10 h-10 text-white ml-2" />
                 </div>
               ) : (
-                <div className="text-surface-600 text-sm">No preview available</div>
+                <div className="text-surface-600 text-sm">{t('No preview available')}</div>
               )}
             </div>
           )}
@@ -358,15 +360,15 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             className="flex-1 flex items-center justify-center gap-2 bg-primary-600 hover:bg-primary-500 text-white py-2.5 rounded-lg font-medium transition-colors"
           >
             <ExternalLink className="w-4 h-4" />
-            Open
+            {t('Open')}
           </button>
           <button
             onClick={handleReveal}
             className="flex items-center justify-center gap-2 bg-surface-800 hover:bg-surface-700 text-white px-3 py-2.5 rounded-lg font-medium transition-colors"
-            title="Show in file manager"
+            title={t('Show in file manager')}
           >
             <Folder className="w-4 h-4" />
-            Reveal
+            {t('Reveal')}
           </button>
           <button
             onClick={handleToggleFavorite}
@@ -382,7 +384,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           <button
             onClick={handleExport}
             className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors"
-            title="Download (copy to folder)"
+            title={t('Download (copy to folder)')}
           >
             <Download className="w-5 h-5" />
           </button>
@@ -390,7 +392,11 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             onClick={handleReindex}
             disabled={reindexBusy}
             className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors disabled:opacity-40"
-            title={isVideo ? 'Re-index video (frames, subtitles, metadata)' : 'Regenerate thumbnail and AI tag'}
+            title={
+              isVideo
+                ? t('Re-index video (frames, subtitles, metadata)')
+                : t('Regenerate thumbnail and AI tag')
+            }
           >
             <RefreshCw className={'w-5 h-5 ' + (reindexBusy ? 'animate-spin' : '')} />
           </button>
@@ -407,7 +413,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             <div className="flex items-center justify-between mb-1">
               <p className="text-xs text-surface-500 flex items-center gap-1">
                 <Folder className="w-3 h-3" />
-                Location
+                {t('Location')}
               </p>
               <button
                 onClick={() => {
@@ -420,15 +426,17 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
                 }}
                 className="text-xs text-primary-400 hover:text-primary-300"
               >
-                {copied ? 'Copied' : 'Copy'}
+                {copied ? t('Copied') : t('Copy')}
               </button>
             </div>
-            <p className="text-sm text-surface-300 break-all">{filePath || 'Unavailable'}</p>
+            <p className="text-sm text-surface-300 break-all">
+              {filePath || t('Unavailable')}
+            </p>
           </div>
 
           {asset.status === 'offline' && (
             <div className="bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 text-xs p-3 rounded-lg">
-              This file is offline. Reconnect the drive containing it, then rescan the source.
+              {t('This file is offline. Reconnect the drive containing it, then rescan the source.')}
             </div>
           )}
 
@@ -436,40 +444,43 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <DetailItem
               icon={<FileImage className="w-4 h-4" />}
-              label="Format"
-              value={asset.extension?.toUpperCase() || 'Unknown'}
+              label={t('Format')}
+              value={asset.extension?.toUpperCase() || t('Unknown')}
             />
             <DetailItem
               icon={<Maximize className="w-4 h-4" />}
-              label="Dimensions"
+              label={t('Dimensions')}
               value={
                 asset.width && asset.height
                   ? `${asset.width} × ${asset.height}`
-                  : 'Unknown'
+                  : t('Unknown')
               }
             />
             <DetailItem
               icon={<Clock className="w-4 h-4" />}
-              label="Size"
-              value={formatFileSize(asset.file_size)}
+              label={t('Size')}
+              value={formatFileSize(asset.file_size, t('Unknown'))}
             />
             {isVideo && asset.duration_ms && (
               <DetailItem
                 icon={<Play className="w-4 h-4" />}
-                label="Duration"
+                label={t('Duration')}
                 value={formatDuration(asset.duration_ms)}
               />
             )}
             <DetailItem
               icon={<Calendar className="w-4 h-4" />}
-              label="Taken"
-              value={formatTimestamp(asset.captured_at || asset.modified_at)}
+              label={t('Taken')}
+              value={formatTimestamp(
+                asset.captured_at || asset.modified_at,
+                t('Unknown'),
+              )}
             />
             <DetailItem
               icon={<Hash className="w-4 h-4" />}
-              label="Indexed"
+              label={t('Indexed')}
               value={
-                (indexStatus?.ai_indexed ?? asset.ai_indexed) ? 'Yes' : 'Pending'
+                (indexStatus?.ai_indexed ?? asset.ai_indexed) ? t('Yes') : t('Pending')
               }
               valueClass={
                 (indexStatus?.ai_indexed ?? asset.ai_indexed)
@@ -482,17 +493,19 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           {/* Movie metadata (title / cast parsed locally) */}
           {isVideo && movieMeta && (movieMeta.title || movieMeta.actors.length > 0) && (
             <div className="bg-surface-800/50 rounded-lg p-3">
-              <p className="text-xs text-surface-500 mb-2">Movie</p>
+              <p className="text-xs text-surface-500 mb-2">{t('Movie')}</p>
               <p className="text-sm text-surface-200 font-medium">
                 {movieMeta.title || asset.filename}
                 {movieMeta.year ? ` (${movieMeta.year})` : ''}
               </p>
               {movieMeta.director && (
-                <p className="text-xs text-surface-400 mt-1">Director: {movieMeta.director}</p>
+                <p className="text-xs text-surface-400 mt-1">
+                  {t('Director: {name}', { name: movieMeta.director })}
+                </p>
               )}
               {movieMeta.actors.length > 0 && (
                 <p className="text-xs text-surface-400 mt-1">
-                  Cast: {movieMeta.actors.join(', ')}
+                  {t('Cast: {names}', { names: movieMeta.actors.join(', ') })}
                 </p>
               )}
               {movieMeta.plot && (
@@ -504,7 +517,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           {/* Source info */}
           {source && (
             <div className="bg-surface-800/50 rounded-lg p-3">
-              <p className="text-xs text-surface-500 mb-2">Source</p>
+              <p className="text-xs text-surface-500 mb-2">{t('Source')}</p>
               <div className="flex items-center gap-2">
                 <div
                   className={
@@ -524,52 +537,58 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           {/* AI indexing status + editable tags */}
           <div className="bg-surface-800/50 rounded-lg p-3">
             <div className="flex items-center justify-between mb-2">
-              <p className="text-xs text-surface-500">AI Indexing & Tags</p>
+              <p className="text-xs text-surface-500">{t('AI Indexing & Tags')}</p>
               <button
                 onClick={handleReindex}
                 disabled={reindexBusy}
                 className="flex items-center gap-1 text-xs px-2 py-1 rounded-md bg-primary-600/20 text-primary-300 hover:bg-primary-600/30 disabled:opacity-50"
-                title="Queue thumbnail, embedding and (for video) frame extraction for this file"
+                title={t(
+                  'Queue thumbnail, embedding and (for video) frame extraction for this file',
+                )}
               >
                 <RefreshCw className={'w-3.5 h-3.5 ' + (reindexBusy ? 'animate-spin' : '')} />
-                {reindexBusy ? 'Queuing…' : isVideo ? 'Re-index video' : 'Start AI indexing'}
+                {reindexBusy
+                  ? t('Queuing…')
+                  : isVideo
+                    ? t('Re-index video')
+                    : t('Start AI indexing')}
               </button>
             </div>
 
             {/* Per-stage status so the user can see what this file is doing */}
             {indexStatus && indexStatus.tasks.length > 0 && (
               <div className="space-y-1 mb-2">
-                {indexStatus.tasks.map((t) => (
+                {indexStatus.tasks.map((task) => (
                   <div
-                    key={t.task_type}
+                    key={task.task_type}
                     className="flex items-center justify-between text-[11px]"
                   >
                     <span className="text-surface-400">
-                      {STAGE_LABEL[t.task_type] ?? t.task_type}
+                      {t(STAGE_LABEL[task.task_type] ?? task.task_type)}
                     </span>
-                    <span className={statusColor(t.status)}>
-                      {t.status}
-                      {t.status === 'running' && t.progress > 0
-                        ? ` · ${Math.round(t.progress)}%`
+                    <span className={statusColor(task.status)}>
+                      {t(task.status)}
+                      {task.status === 'running' && task.progress > 0
+                        ? ` · ${Math.round(task.progress)}%`
                         : ''}
                     </span>
                   </div>
                 ))}
                 {indexStatus.tasks
-                  .filter((t) => t.status === 'failed' && t.error_message)
-                  .map((t) => (
+                  .filter((task) => task.status === 'failed' && task.error_message)
+                  .map((task) => (
                     <p
-                      key={`${t.task_type}-err`}
+                      key={`${task.task_type}-err`}
                       className="text-[11px] text-red-300/90 break-all"
                     >
-                      {t.error_message}
+                      {task.error_message}
                     </p>
                   ))}
               </div>
             )}
             {!indexStatus || indexStatus.tasks.length === 0 ? (
               <p className="text-[11px] text-surface-600 mb-2">
-                Not indexed yet. Click “Start AI indexing” to queue this file.
+                {t('Not indexed yet. Click “Start AI indexing” to queue this file.')}
               </p>
             ) : null}
 
@@ -577,12 +596,13 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             {indexStatus && indexStatus.tasks.length > 0 && (
               indexStatus.ai_indexed ? (
                 <p className="text-[11px] text-green-400 mb-2">
-                  AI indexing complete — this file is searchable.
+                  {t('AI indexing complete — this file is searchable.')}
                 </p>
-              ) : indexStatus.tasks.every((t) => t.status === 'completed') ? (
+              ) : indexStatus.tasks.every((task) => task.status === 'completed') ? (
                 <p className="text-[11px] text-yellow-400/90 mb-2">
-                  Thumbnail ready, but no AI embedding was produced. Install an AI
-                  model in Settings to enable visual search.
+                  {t(
+                    'Thumbnail ready, but no AI embedding was produced. Install an AI model in Settings to enable visual search.',
+                  )}
                 </p>
               ) : null
             )}
@@ -591,7 +611,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             {indexStatus && (
               <div className="grid grid-cols-3 gap-2 mb-2 text-[11px]">
                 <div className="bg-surface-900/60 rounded p-2">
-                  <p className="text-surface-500">Image vectors</p>
+                  <p className="text-surface-500">{t('Image vectors')}</p>
                   <p className="text-surface-200">
                     {indexStatus.embedding_count}
                     {indexStatus.embedding_dim > 0
@@ -600,11 +620,11 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
                   </p>
                 </div>
                 <div className="bg-surface-900/60 rounded p-2">
-                  <p className="text-surface-500">Keyframes</p>
+                  <p className="text-surface-500">{t('Keyframes')}</p>
                   <p className="text-surface-200">{indexStatus.frame_count}</p>
                 </div>
                 <div className="bg-surface-900/60 rounded p-2">
-                  <p className="text-surface-500">Subtitle cues</p>
+                  <p className="text-surface-500">{t('Subtitle cues')}</p>
                   <p className="text-surface-200">{indexStatus.transcript_count}</p>
                 </div>
               </div>
@@ -612,24 +632,24 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
 
             {/* Editable tags */}
             <div className="flex flex-wrap gap-1.5 mb-2">
-              {tags.map((t) => (
+              {tags.map((tag) => (
                 <span
-                  key={t}
+                  key={tag}
                   className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-primary-500/20 text-primary-300 border border-primary-500/30"
                 >
-                  {t}
+                  {tag}
                   <button
-                    onClick={() => removeTag(t)}
+                    onClick={() => removeTag(tag)}
                     disabled={tagsBusy}
                     className="text-primary-400/70 hover:text-primary-200 disabled:opacity-40"
-                    title="Remove tag"
+                    title={t('Remove tag')}
                   >
                     ×
                   </button>
                 </span>
               ))}
               {tags.length === 0 && (
-                <span className="text-xs text-surface-600">No tags yet</span>
+                <span className="text-xs text-surface-600">{t('No tags yet')}</span>
               )}
             </div>
             <div className="flex gap-1.5">
@@ -642,7 +662,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
                     addTag();
                   }
                 }}
-                placeholder="Add a tag and press Enter"
+                placeholder={t('Add a tag and press Enter')}
                 className="flex-1 bg-surface-900 border border-surface-700 rounded-md px-2 py-1 text-xs text-surface-200 placeholder-surface-600 focus:outline-none focus:border-primary-500"
               />
               <button
@@ -651,7 +671,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
                 className="flex items-center gap-1 text-xs px-2 py-1 rounded-md bg-surface-700 text-surface-200 hover:bg-surface-600 disabled:opacity-40"
               >
                 <Plus className="w-3 h-3" />
-                Add
+                {t('Add')}
               </button>
             </div>
           </div>
@@ -676,8 +696,8 @@ const DetailItem: React.FC<{
   </div>
 );
 
-function formatFileSize(bytes: number | null): string {
-  if (!bytes) return 'Unknown';
+function formatFileSize(bytes: number | null, unknown = 'Unknown'): string {
+  if (!bytes) return unknown;
   const units = ['B', 'KB', 'MB', 'GB'];
   let size = bytes;
   let idx = 0;
@@ -697,12 +717,12 @@ function formatDuration(ms: number): string {
   return `${minutes}:${String(secs).padStart(2, '0')}`;
 }
 
-function formatTimestamp(ts: number | null): string {
-  if (!ts) return 'Unknown';
+function formatTimestamp(ts: number | null, unknown = 'Unknown'): string {
+  if (!ts) return unknown;
   try {
     return new Date(ts * 1000).toLocaleString();
   } catch {
-    return 'Unknown';
+    return unknown;
   }
 }
 

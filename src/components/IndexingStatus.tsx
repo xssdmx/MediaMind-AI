@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Play, Pause, ListChecks } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useIndexingStore } from '../stores';
+import { useT } from '../i18n';
 import {
   isIndexing,
   getIndexProgress,
@@ -20,6 +21,7 @@ const TASK_LABELS: Record<string, string> = {
 };
 
 const IndexingStatus: React.FC = () => {
+  const t = useT();
   const { isRunning, progress, setRunning, setProgress } = useIndexingStore();
   const navigate = useNavigate();
   const [modelReady, setModelReady] = React.useState<boolean | null>(null);
@@ -154,12 +156,12 @@ const IndexingStatus: React.FC = () => {
         {isRunning ? (
           <>
             <Pause className="w-4 h-4" />
-            Pause
+            {t('Pause')}
           </>
         ) : (
           <>
             <Play className="w-4 h-4" />
-            Start AI Indexing
+            {t('Start AI Indexing')}
           </>
         )}
       </button>
@@ -171,7 +173,7 @@ const IndexingStatus: React.FC = () => {
               <span>
                 {progress.indexed_assets} / {progress.total_assets}{' '}
                 {progress.pending_assets > 0
-                  ? `· ${progress.pending_assets} pending`
+                  ? `· ${t('{n} pending', { n: progress.pending_assets })}`
                   : ''}
               </span>
               <span>{progress.percentage.toFixed(1)}%</span>
@@ -184,8 +186,11 @@ const IndexingStatus: React.FC = () => {
             </div>
           </div>
           {modelReady === false && (
-            <span className="text-xs text-yellow-400 shrink-0" title="Install a model in Settings → AI Models">
-              No AI model — thumbnails only
+            <span
+              className="text-xs text-yellow-400 shrink-0"
+              title={t('Install a model in Settings → AI Models')}
+            >
+              {t('No AI model — thumbnails only')}
             </span>
           )}
         </div>
@@ -194,10 +199,10 @@ const IndexingStatus: React.FC = () => {
       <button
         onClick={() => navigate('/tasks')}
         className="flex items-center gap-1.5 text-xs text-surface-400 hover:text-white px-2 py-1.5 rounded-lg hover:bg-surface-700 shrink-0"
-        title="Open the Task Center for per-file progress and errors"
+        title={t('Open the Task Center for per-file progress and errors')}
       >
         <ListChecks className="w-4 h-4" />
-        Details
+        {t('Details')}
       </button>
 
       {isRunning && (
@@ -205,12 +210,12 @@ const IndexingStatus: React.FC = () => {
           <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse shrink-0" />
           {stuck ? (
             <span className="text-yellow-400">
-              No task running — press Start AI Indexing
+              {t('No task running — press Start AI Indexing')}
             </span>
           ) : current?.current ? (
             <span className="truncate max-w-xs">
               {current.taskType
-                ? `${TASK_LABELS[current.taskType] ?? current.taskType} · `
+                ? `${t(TASK_LABELS[current.taskType] ?? current.taskType)} · `
                 : ''}
               {current.current}{' '}
               {current.progress > 0 ? `· ${Math.round(current.progress)}%` : ''}
@@ -218,20 +223,20 @@ const IndexingStatus: React.FC = () => {
           ) : progress?.current_file ? (
             <span className="truncate max-w-xs">
               {progress.current_task
-                ? `${TASK_LABELS[progress.current_task] ?? progress.current_task} · `
+                ? `${t(TASK_LABELS[progress.current_task] ?? progress.current_task)} · `
                 : ''}
               {progress.current_file}
             </span>
           ) : (
-            <span>AI Indexing in progress</span>
+            <span>{t('AI Indexing in progress')}</span>
           )}
           {isRunning && (
             <button
               onClick={handleRetryFailed}
               className="ml-2 text-xs px-2 py-0.5 rounded-md bg-surface-700 hover:bg-surface-600 text-surface-300"
-              title="Retry any previously-failed tasks"
+              title={t('Retry any previously-failed tasks')}
             >
-              Retry failed
+              {t('Retry failed')}
             </button>
           )}
         </div>

@@ -4,7 +4,11 @@ export type Lang = 'zh' | 'en';
 
 /**
  * UI strings. Chinese is the default language; English is kept in sync here.
- * Components read the current language from the settings store through `useT`.
+ * Components read the current language through `useT`.
+ *
+ * Two lookup styles are supported:
+ *  - semantic keys (`nav.allMedia`) for shared navigation strings
+ *  - English source phrases (`t('All Media')`) for page-level copy
  */
 const messages: Record<string, { zh: string; en: string }> = {
   // Navigation
@@ -90,17 +94,477 @@ const messages: Record<string, { zh: string; en: string }> = {
   },
 };
 
+/**
+ * English source phrase → Chinese translation. Keyed by the exact English copy
+ * used in the UI so new strings can be wrapped with `t('English text')` without
+ * inventing a key. Placeholders use `{name}`.
+ */
+const zhPhrases: Record<string, string> = {
+  // ---- Shared ----
+  'All': '全部',
+  'Photos': '图片',
+  'Videos': '视频',
+  'Photo': '图片',
+  'Video': '视频',
+  'All folders': '全部文件夹',
+  '(root)': '（根目录）',
+  'Filter by folder': '按文件夹筛选',
+  'Date taken': '拍摄日期',
+  'Date modified': '修改日期',
+  'Date added': '添加日期',
+  'File name': '文件名',
+  'File size': '文件大小',
+  'Folder': '文件夹',
+  'Sort by': '排序方式',
+  'Ascending': '升序',
+  'Descending': '降序',
+  '↑ Asc': '↑ 升序',
+  '↓ Desc': '↓ 降序',
+  'Clear source filter': '清除来源筛选',
+  'Clear folder filter': '清除文件夹筛选',
+  'Loading...': '加载中…',
+  'Loading…': '加载中…',
+  'Load more': '加载更多',
+  'Save': '保存',
+  'Cancel': '取消',
+  'Create': '创建',
+  'Rename': '重命名',
+  'Remove': '移除',
+  'Remove tag': '移除标签',
+  'Add': '添加',
+  'Back': '返回',
+  'Next': '下一步',
+  'Copy': '复制',
+  'Copied': '已复制',
+  'Unknown': '未知',
+  'Unknown date': '未知日期',
+  'Never': '从未',
+  'Search': '搜索',
+  'Favorite': '收藏',
+  'Unfavorite': '取消收藏',
+  'Export': '导出',
+  'Working...': '处理中…',
+  'Clear': '清除',
+  'Refresh': '刷新',
+  'Details': '详情',
+  'Offline': '离线',
+  'Online': '在线',
+  'Ready': '就绪',
+  'Missing': '缺失',
+  'OK': '正常',
+  'Yes': '是',
+  'Pending': '待处理',
+  'installed': '已安装',
+  'not installed': '未安装',
+  'Download': '下载',
+  'Re-download': '重新下载',
+  'Verify': '校验',
+  'Import...': '导入…',
+  'Importing...': '导入中…',
+  'Scan': '扫描',
+  'Scanning...': '扫描中…',
+  'paused': '已暂停',
+  'Pause': '暂停',
+  'Resume': '继续',
+  'Running': '运行中',
+  'starting': '准备中',
+  'Source': '来源',
+  'Status': '状态',
+  'Progress': '进度',
+  'Error': '错误',
+  'Stage': '阶段',
+  'Updated': '更新时间',
+  'Name': '名称',
+  'Path': '路径',
+  'Assets': '素材',
+  'Indexed': '已索引',
+  'Last scan': '上次扫描',
+  'Actions': '操作',
+  'pending': '待处理',
+  'running': '运行中',
+  'completed': '已完成',
+  'failed': '失败',
+  'cancelled': '已取消',
+  'System': '系统',
+  'Format': '格式',
+  'Dimensions': '尺寸',
+  'Size': '大小',
+  'Duration': '时长',
+  'Taken': '拍摄时间',
+  'Location': '位置',
+  'Unavailable': '不可用',
+  'Movie': '影片',
+  'Director: {name}': '导演：{name}',
+  'Cast: {names}': '演员：{names}',
+
+  // ---- All Media ----
+  'All Media': '全部媒体',
+  '{shown} of {total} items': '已显示 {shown} / {total} 项',
+  '{n} search results': '{n} 条搜索结果',
+  'Source: {name}': '来源：{name}',
+  'Folder: {name}': '文件夹：{name}',
+  'No media matches your search.': '没有符合搜索条件的媒体。',
+  '{n} selected': '已选择 {n} 项',
+  'Deselect all': '取消全选',
+  'Select all loaded': '全选已加载',
+  'Added to favorites': '已加入收藏',
+  'Removed from favorites': '已取消收藏',
+  'Failed to update favorites': '更新收藏失败',
+  'Exported {n}': '已导出 {n} 项',
+  '{n} failed': '{n} 项失败',
+  'Export failed': '导出失败',
+  'Your photos and videos, searchable.': '你的照片和视频，一搜即得。',
+  'MediaMind AI indexes your media entirely on this machine — nothing is uploaded.':
+    'MediaMind AI 完全在本机为你的媒体建立索引，不会上传任何内容。',
+  'Supports JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF and MP4, MOV, AVI, MKV, WEBM.':
+    '支持 JPG、PNG、HEIC、WebP、BMP、TIFF、AVIF 以及 MP4、MOV、AVI、MKV、WEBM。',
+  '+ Add your first folder': '+ 添加第一个文件夹',
+  'Try searching for “sunset at the beach” or “photos from 2023”.':
+    '试试搜索“海边日落”或“2023 年的照片”。',
+  'No media found. Try adding a source from the sidebar.':
+    '没有找到媒体。试试从侧边栏添加一个来源。',
+
+  // ---- Search page ----
+  'AI Search': 'AI 搜索',
+  'Searching...': '搜索中…',
+  '{n} results for "{q}"': '“{q}” 的 {n} 条结果',
+  '{n} result for "{q}"': '“{q}” 的 {n} 条结果',
+  "Try searching for something like 'sunset at the beach' or 'photos from 2023'":
+    '试试搜索“海边日落”或“2023 年的照片”之类的内容',
+  'Search for photos, videos, people, places...\nTry: sunset at the beach, my child playing in 2023':
+    '搜索照片、视频、人物、地点…\n例如：海边日落、2023 年孩子玩耍',
+  'Search your media library...': '搜索你的媒体库…',
+  'sunset at the beach': '海边日落',
+  'photos from 2023': '2023 年的照片',
+  'videos of my child': '孩子的视频',
+  'travel memories': '旅行回忆',
+  'dog running in snow': '雪地里奔跑的狗',
+
+  // ---- Timeline ----
+  'Timeline': '时间线',
+  'Loading timeline...': '正在加载时间线…',
+  '{n} items': '{n} 项',
+  '+{n} more': '+{n} 项',
+
+  // ---- Favorites ----
+  'Favorites': '收藏',
+  'No favorites yet. Click the heart icon on any item to add it here.':
+    '还没有收藏。点击任意项目上的心形图标即可添加。',
+
+  // ---- Collections ----
+  'Collections': '合集',
+  '+ New Collection': '+ 新建合集',
+  'Collection name': '合集名称',
+  'Collection': '合集',
+  'Created {date}': '创建于 {date}',
+  'No collections yet. Create one to organize your media.':
+    '还没有合集。创建一个来整理你的媒体。',
+  '← Collections': '← 合集',
+  'Delete collection': '删除合集',
+  'Delete collection "{name}"? The media files are not deleted.':
+    '删除合集“{name}”？媒体文件不会被删除。',
+  'This collection is empty. Open any asset and add it to this collection.':
+    '这个合集是空的。打开任意素材并将其加入此合集。',
+
+  // ---- Duplicates ----
+  'Duplicates': '重复项',
+  'Scanning for duplicates...': '正在扫描重复项…',
+  'No exact duplicates found. Great!': '没有发现完全重复的文件，很好！',
+  'Found {n} groups of duplicate files. Original files are never automatically deleted.':
+    '发现 {n} 组重复文件。原始文件永远不会被自动删除。',
+  'Found {n} group of duplicate files. Original files are never automatically deleted.':
+    '发现 {n} 组重复文件。原始文件永远不会被自动删除。',
+  'Group {n} ({m} copies)': '第 {n} 组（{m} 个副本）',
+  'No preview': '无预览',
+  'Suggested keep': '建议保留',
+  'Reveal in folder': '在文件夹中显示',
+
+  // ---- Sources ----
+  'Sources': '来源',
+  'Folders indexed by MediaMind AI': '由 MediaMind AI 建立索引的文件夹',
+  '+ Add Source': '+ 添加来源',
+  'No sources added yet.': '还没有添加来源。',
+  'Remove source "{name}"? Files on disk are not deleted.':
+    '移除来源“{name}”？磁盘上的文件不会被删除。',
+
+  // ---- Task Center ----
+  'File scan': '文件扫描',
+  'Thumbnails': '缩略图',
+  'Metadata': '元数据',
+  'AI image index': 'AI 图像索引',
+  'Video keyframes': '视频关键帧',
+  'Transcription': '转写',
+  'Task Center': '任务中心',
+  'Processing in background': '后台处理中',
+  'Idle': '空闲',
+  'Start indexing': '开始索引',
+  'Cancel queue': '取消队列',
+  'Retry failed': '重试失败',
+  'Queued {n} tasks': '已排队 {n} 个任务',
+  'Re-queued {n} failed tasks': '已重新排队 {n} 个失败任务',
+  'No failed tasks to retry': '没有可重试的失败任务',
+  'ffmpeg was not found on PATH — video keyframe extraction is disabled. Install ffmpeg and restart MediaMind to index videos.':
+    '未在 PATH 中找到 ffmpeg——视频关键帧提取已禁用。请安装 ffmpeg 并重启 MediaMind 以索引视频。',
+  'No AI model installed — only thumbnails will be generated. Install a model in Settings → AI Models to enable semantic search and video frame embeddings.':
+    '未安装 AI 模型——只会生成缩略图。在 设置 → AI 模型 中安装模型以启用语义搜索和视频帧向量。',
+  'Current activity': '当前活动',
+  '{done} done · {pending} pending · {running} running · {failed} failed':
+    '已完成 {done} · 待处理 {pending} · 运行中 {running} · 失败 {failed}',
+  'asset #{id}': '素材 #{id}',
+  'last update {time}': '最后更新 {time}',
+  'Worker is running but no task is claimed yet — waiting for the queue…':
+    '工作线程正在运行，但还没有领取任务——正在等待队列…',
+  'No task running. Click “Start indexing” to begin.':
+    '没有运行中的任务。点击“开始索引”开始。',
+  'No tasks': '无任务',
+  '{done} / {total} done': '已完成 {done} / {total}',
+  ' · {n} failed': ' · {n} 失败',
+  ' · {n} running': ' · {n} 运行中',
+  ' · {n} pending': ' · {n} 待处理',
+  'Recent tasks': '最近任务',
+  'No tasks yet.': '还没有任务。',
+  'Pause stops the queue but keeps pending tasks; Cancel removes pending tasks. Completed indexing is never discarded.':
+    '暂停会停止队列但保留待处理任务；取消会移除待处理任务。已完成的索引结果永远不会被丢弃。',
+
+  // ---- Settings ----
+  'Settings': '设置',
+  'Checking...': '检查中…',
+  'Available': '可用',
+  'Not installed': '未安装',
+  'Required for video thumbnails, keyframe extraction and subtitle search. Install a managed build without leaving the app, or use your package manager.':
+    '视频缩略图、关键帧提取和字幕搜索需要它。可以直接在应用内安装托管版本，也可以使用系统的包管理器。',
+  'Install FFmpeg': '安装 FFmpeg',
+  'Installing…': '正在安装…',
+  'Re-check': '重新检查',
+  'Install manually instead': '改为手动安装',
+  'Video Indexing': '视频索引',
+  'Controls how frames are sampled from videos. Changes apply to newly indexed or manually re-indexed videos; existing videos keep their current frames until re-indexed.':
+    '控制从视频中采样帧的方式。更改会应用于新索引或手动重新索引的视频；已有视频在重新索引前保持当前帧。',
+  'Balanced': '均衡',
+  'High precision': '高精度',
+  'Save space': '节省空间',
+  'Sampling mode': '采样模式',
+  'Fast (even sampling)': '快速（均匀采样）',
+  'Scene detection (slower)': '场景检测（较慢）',
+  'Max frames per video': '每个视频最大帧数',
+  'Minimum interval (seconds)': '最小间隔（秒）',
+  'Frame width': '帧宽度',
+  '240 px (smallest)': '240 px（最小）',
+  '320 px (recommended)': '320 px（推荐）',
+  '480 px (sharper previews)': '480 px（更清晰预览）',
+  'Duplicate threshold (0–32)': '去重阈值（0–32）',
+  'Scene threshold (0.05–0.95)': '场景阈值（0.05–0.95）',
+  'Keep frame previews': '保留帧预览',
+  'Low-priority indexing': '低优先级索引',
+  '≈ {frames} frames · ≈ {mb} MB per 2-hour movie':
+    '约 {frames} 帧 · 每 2 小时视频约 {mb} MB',
+  ' · scene detection needs a full decode': ' · 场景检测需要完整解码',
+  'Saving…': '保存中…',
+  'AI Models': 'AI 模型',
+  'AI models': 'AI 模型',
+  'Download the bundled CLIP model once (about 580 MB) to enable semantic search. Downloads are resumable and SHA-256 verified; everything runs offline afterwards.':
+    '下载一次内置的 CLIP 模型（约 580 MB）即可启用语义搜索。下载支持断点续传并进行 SHA-256 校验，之后完全离线运行。',
+  'Manifest URL (optional)': 'Manifest 地址（可选）',
+  'Fetch manifest': '获取 Manifest',
+  'Licenses & notices': '许可证与声明',
+  'No download URL in manifest': 'Manifest 中没有下载地址',
+  '{n} file': '{n} 个文件',
+  '{n} files': '{n} 个文件',
+  ' · installed': ' · 已安装',
+  'No downloadable models in the manifest. You can still import files manually below.':
+    'Manifest 中没有可下载的模型。你仍可在下方手动导入文件。',
+  'Models Directory': '模型目录',
+  'Tokenizer': '分词器',
+  'Without these files, search falls back to keywords and metadata:':
+    '缺少这些文件时，搜索将回退到关键词和元数据匹配：',
+  'Library Stats': '媒体库统计',
+  'Total Assets': '素材总数',
+  'Coverage': '覆盖率',
+  'Storage & Privacy': '存储与隐私',
+  'Everything MediaMind AI stores lives under this folder. You can safely delete orphaned thumbnails / vectors from here.':
+    'MediaMind AI 存储的所有内容都在此文件夹下。你可以在此安全删除孤立的缩略图 / 向量。',
+  'Clean orphaned data': '清理孤立数据',
+  'Cleaning…': '清理中…',
+  'Deletes cache files and DB rows whose asset no longer exists on disk':
+    '删除素材已不在磁盘上的缓存文件和数据库记录',
+  'Data folder': '数据目录',
+  'SQLite database': 'SQLite 数据库',
+  'Thumbnail cache': '缩略图缓存',
+  'Config file': '配置文件',
+  'Loading storage paths…': '正在加载存储路径…',
+  'No media files are ever deleted by MediaMind. AI embeddings, thumbnails, and subtitles can be re-generated from the originals at any time.':
+    'MediaMind 绝不会删除任何媒体文件。AI 向量、缩略图和字幕随时可以从原始文件重新生成。',
+  '✨ AI model is installed': '✨ AI 模型已安装',
+  'MediaMind can now run semantic search. Start indexing to generate vectors for your library.':
+    'MediaMind 现在可以运行语义搜索。开始索引以为你的媒体库生成向量。',
+  'Click to copy full path': '点击复制完整路径',
+  'copied': '已复制',
+  'Downloading a static FFmpeg build — this can take a few minutes…':
+    '正在下载静态 FFmpeg 构建包——这可能需要几分钟…',
+  'Installed to {path}': '已安装到 {path}',
+  'Install failed: {err}': '安装失败：{err}',
+  'Cleaned up: {list}': '已清理：{list}',
+  'Nothing to clean up.': '没有需要清理的内容。',
+  'Cleanup failed: {err}': '清理失败：{err}',
+  '{n} frame rows': '{n} 条帧记录',
+  '{n} embedding rows': '{n} 条向量记录',
+  '{n} transcript rows': '{n} 条字幕记录',
+  '{n} movie meta rows': '{n} 条影片元数据记录',
+  '{n} orphan thumbnail files': '{n} 个孤立缩略图文件',
+  '{n} completed task rows': '{n} 条已完成任务记录',
+  'Saved. Re-index a video (or start indexing) to apply.':
+    '已保存。重新索引视频（或开始索引）以应用。',
+  'Save failed: {err}': '保存失败：{err}',
+  'Model imported. Restart indexing to generate embeddings.':
+    '模型已导入。重新开始索引以生成向量。',
+  'Import failed: {err}': '导入失败：{err}',
+  'Tokenizer imported.': '分词器已导入。',
+  'Download complete. Restart indexing to use the model.':
+    '下载完成。重新开始索引即可使用该模型。',
+  'Download failed: {err}': '下载失败：{err}',
+  'Model files removed.': '模型文件已移除。',
+  'Remove failed: {err}': '移除失败：{err}',
+  'Verification failed: {files}': '校验失败：{files}',
+  'All files verified (SHA-256 OK).': '所有文件校验通过（SHA-256 正常）。',
+  'Verification error: {err}': '校验出错：{err}',
+  'Manifest reloaded.': 'Manifest 已重新加载。',
+  'Manifest load failed: {err}': 'Manifest 加载失败：{err}',
+  'Queued {n} tasks for indexing.': '已排队 {n} 个索引任务。',
+  'Failed: {err}': '失败：{err}',
+
+  // ---- Licenses ----
+  '← Back': '← 返回',
+  'Licenses & Notices': '许可证与声明',
+  'Model Licenses': '模型许可证',
+  'Each model carries its own license, independent of the application license.':
+    '每个模型都有自己的许可证，与应用本身的许可证无关。',
+  'No models described in the manifest.': 'Manifest 中未描述任何模型。',
+  'see upstream': '见上游',
+  'License:': '许可证：',
+  'License text': '许可证文本',
+  'Model card': '模型卡',
+  '(not provided)': '（未提供）',
+  'Third-Party Software': '第三方软件',
+  '— MIT License. Used for local inference when the AI feature is enabled.':
+    '— MIT 许可证。启用 AI 功能时用于本地推理。',
+  '— model implementation and weights are licensed by their respective authors; see the model card.':
+    '— 模型实现和权重的许可见其各自作者；详情请参阅模型卡。',
+  '— invoked as an external program for video thumbnails and keyframes. Its license depends on the installed build (LGPL/GPL); FFmpeg is not bundled or redistributed by this app.':
+    '— 作为外部程序调用，用于视频缩略图和关键帧。其许可证取决于所安装的构建版本（LGPL/GPL）；本应用不捆绑也不重新分发 FFmpeg。',
+  '— MIT/Apache-2.0; full dependency notices are available in the repository.':
+    '— MIT/Apache-2.0；完整的依赖声明可在代码仓库中查看。',
+  'ONNX Runtime': 'ONNX Runtime',
+  'OpenCLIP / CLIP': 'OpenCLIP / CLIP',
+  'FFmpeg': 'FFmpeg',
+  'Rust crates & Tauri': 'Rust crates 与 Tauri',
+  'Model Distribution': '模型分发',
+  'Models are downloaded from the manifest and verified with SHA-256 before installation. Model files are never uploaded; inference runs entirely on this machine. If a model is missing or fails to download, search automatically falls back to keyword and metadata matching.':
+    '模型从 Manifest 下载，并在安装前进行 SHA-256 校验。模型文件从不上传，推理完全在本机运行。如果模型缺失或下载失败，搜索会自动回退到关键词和元数据匹配。',
+  'Manifest: {path}': 'Manifest：{path}',
+
+  // ---- Add Source ----
+  'Add Media Source': '添加媒体来源',
+  'Step 1 · Select a folder': '第 1 步 · 选择文件夹',
+  'Step 2 · Confirm import': '第 2 步 · 确认导入',
+  'Browse to a folder...': '浏览文件夹…',
+  'OR': '或',
+  'Directory path': '目录路径',
+  'Display name (optional)': '显示名称（可选）',
+  'My Vacation Photos': '我的度假照片',
+  'Please select or enter a valid directory path': '请选择或输入有效的目录路径',
+  'Failed to add source': '添加来源失败',
+  'Full path': '完整路径',
+  'Unnamed source': '未命名来源',
+  'Images: JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF':
+    '图片：JPG、PNG、HEIC、WebP、BMP、TIFF、AVIF',
+  'Videos: MP4, MOV, AVI, MKV, WEBM, M4V': '视频：MP4、MOV、AVI、MKV、WEBM、M4V',
+  'Subfolders are included; hidden files and system directories are skipped.':
+    '包含子文件夹；跳过隐藏文件和系统目录。',
+  'Original files are read-only — never moved or modified.':
+    '原始文件只读——绝不会被移动或修改。',
+  'Adding...': '添加中…',
+  'Add & Scan': '添加并扫描',
+
+  // ---- Indexing status bar ----
+  'Start AI Indexing': '开始 AI 索引',
+  '{n} pending': '{n} 待处理',
+  'No AI model — thumbnails only': '无 AI 模型——仅生成缩略图',
+  'Install a model in Settings → AI Models': '在 设置 → AI 模型 中安装模型',
+  'Open the Task Center for per-file progress and errors':
+    '打开任务中心查看每个文件的进度和错误',
+  'No task running — press Start AI Indexing': '没有运行中的任务——请点击“开始 AI 索引”',
+  'AI Indexing in progress': 'AI 索引进行中',
+  'Retry any previously-failed tasks': '重试之前失败的任务',
+  'FAILED: {err}': '失败：{err}',
+
+  // ---- Media card ----
+  'Properties': '属性',
+  'Select': '选择',
+
+  // ---- Asset detail ----
+  'Thumbnail': '缩略图',
+  'AI embedding': 'AI 向量',
+  'Video frames': '视频帧',
+  'Previous (←)': '上一个（←）',
+  'Next (→)': '下一个（→）',
+  'Jumped to {time}': '已跳转到 {time}',
+  'No preview available': '无可用预览',
+  'Open': '打开',
+  'Show in file manager': '在文件管理器中显示',
+  'Reveal': '显示',
+  'Download (copy to folder)': '下载（复制到文件夹）',
+  'Re-index video (frames, subtitles, metadata)': '重新索引视频（帧、字幕、元数据）',
+  'Regenerate thumbnail and AI tag': '重新生成缩略图和 AI 标签',
+  'This file is offline. Reconnect the drive containing it, then rescan the source.':
+    '此文件已离线。请重新连接所在磁盘，然后重新扫描来源。',
+  'AI Indexing & Tags': 'AI 索引与标签',
+  'Queue thumbnail, embedding and (for video) frame extraction for this file':
+    '为此文件排队缩略图、向量以及（视频）关键帧提取',
+  'Queuing…': '排队中…',
+  'Re-index video': '重新索引视频',
+  'Start AI indexing': '开始 AI 索引',
+  'Not indexed yet. Click “Start AI indexing” to queue this file.':
+    '尚未索引。点击“开始 AI 索引”将此文件加入队列。',
+  'AI indexing complete — this file is searchable.':
+    'AI 索引完成——此文件可被搜索。',
+  'Thumbnail ready, but no AI embedding was produced. Install an AI model in Settings to enable visual search.':
+    '缩略图已生成，但未生成 AI 向量。请在设置中安装 AI 模型以启用视觉搜索。',
+  'Image vectors': '图像向量',
+  'Keyframes': '关键帧',
+  'Subtitle cues': '字幕条目',
+  'No tags yet': '还没有标签',
+  'Add a tag and press Enter': '添加标签后按回车',
+  'Queued {n} tasks. Progress is shown under AI Tags.':
+    '已排队 {n} 个任务。进度显示在“AI 标签”下。',
+  'Nothing to re-index for this file (it may already be queued).':
+    '此文件没有需要重新索引的内容（可能已在队列中）。',
+  'Re-index failed: {err}': '重新索引失败：{err}',
+  'Saving tags failed: {err}': '保存标签失败：{err}',
+  'Could not open the file.': '无法打开文件。',
+  'Could not reveal the file in the file manager.': '无法在文件管理器中显示该文件。',
+  'Exported {n}, failed {m}.': '已导出 {n} 项，失败 {m} 项。',
+  'Exported to {dir}': '已导出到 {dir}',
+  'Export failed.': '导出失败。',
+};
+
 export type I18nKey = keyof typeof messages;
 
 /** Returns a translator bound to the current UI language. */
 export function useT() {
   const lang = useSettingsStore((s) => s.language);
-  return (key: I18nKey, vars?: Record<string, string>) => {
+  return (key: string, vars?: Record<string, string | number>) => {
     const entry = messages[key];
-    let text = entry ? entry[lang] : String(key);
+    let text = entry
+      ? entry[lang]
+      : lang === 'zh'
+        ? (zhPhrases[key] ?? key)
+        : key;
     if (vars) {
       for (const [name, value] of Object.entries(vars)) {
-        text = text.replace(new RegExp(`\\{${name}\\}`, 'g'), value);
+        text = text.replace(
+          new RegExp(`\\{${name}\\}`, 'g'),
+          () => String(value),
+        );
       }
     }
     return text;

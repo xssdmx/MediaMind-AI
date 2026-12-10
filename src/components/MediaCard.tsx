@@ -3,6 +3,7 @@ import { Play, Heart, ExternalLink, Clock, Info, Check } from 'lucide-react';
 import { MediaAsset } from '../types';
 import { fileUrl, getAssetPath, thumbUrl } from '../api';
 import { useFavoritesStore } from '../stores';
+import { useT } from '../i18n';
 import clsx from 'clsx';
 
 interface MediaCardProps {
@@ -26,6 +27,7 @@ const MediaCard: React.FC<MediaCardProps> = ({
   onToggleSelect,
   compact = false,
 }) => {
+  const t = useT();
   const favorite = useFavoritesStore((s) => (asset.id ? s.ids.includes(asset.id) : false));
   const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
   const [originalPath, setOriginalPath] = React.useState('');
@@ -118,7 +120,7 @@ const MediaCard: React.FC<MediaCardProps> = ({
           e.stopPropagation();
           onInfo?.();
         }}
-        title="Properties"
+        title={t('Properties')}
         className="absolute bottom-2 right-2 z-10 p-1.5 rounded-full bg-black/50 backdrop-blur-sm text-white/80 hover:text-white hover:bg-black/70 opacity-0 group-hover:opacity-100 transition-all"
       >
         <Info className="w-4 h-4" />
@@ -149,7 +151,7 @@ const MediaCard: React.FC<MediaCardProps> = ({
             e.stopPropagation();
             onToggleSelect(e.shiftKey);
           }}
-          title="Select"
+          title={t('Select')}
           className={clsx(
             'absolute top-2 left-2 z-10 w-5 h-5 rounded border flex items-center justify-center transition-all',
             selected
@@ -168,7 +170,7 @@ const MediaCard: React.FC<MediaCardProps> = ({
           onToggleSelect ? 'left-9' : 'left-2',
         )}
       >
-        {asset.media_type === 'video' ? 'Video' : 'Photo'}
+        {asset.media_type === 'video' ? t('Video') : t('Photo')}
       </div>
 
       {/* Bottom info bar */}
@@ -180,7 +182,7 @@ const MediaCard: React.FC<MediaCardProps> = ({
               ? formatDate(asset.captured_at)
               : asset.modified_at
                 ? formatDate(asset.modified_at)
-                : 'Unknown date'}
+                : t('Unknown date')}
           </p>
         </div>
       )}
@@ -189,7 +191,7 @@ const MediaCard: React.FC<MediaCardProps> = ({
       {asset.status === 'offline' && (
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-black/70 text-white text-xs px-3 py-1.5 rounded-lg backdrop-blur-sm flex items-center gap-1.5">
           <ExternalLink className="w-3.5 h-3.5" />
-          Offline
+          {t('Offline')}
         </div>
       )}
     </div>

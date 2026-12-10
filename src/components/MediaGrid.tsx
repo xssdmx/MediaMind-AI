@@ -1,6 +1,7 @@
 import React from 'react';
 import { MediaAsset } from '../types';
 import MediaCard from './MediaCard';
+import { useT } from '../i18n';
 import { MediaGridSkeleton as _MediaGridSkeleton } from './Skeletons';
 
 interface MediaGridProps {
@@ -24,8 +25,10 @@ const MediaGrid: React.FC<MediaGridProps> = ({
   onAssetInfo,
   selectedIds,
   onToggleSelect,
-  emptyMessage = 'No media found. Try adding a source from the sidebar.',
+  emptyMessage,
 }) => {
+  const t = useT();
+  const emptyText = emptyMessage ?? t('No media found. Try adding a source from the sidebar.');
   if (loading) {
     return <_MediaGridSkeleton />;
   }
@@ -48,7 +51,7 @@ const MediaGrid: React.FC<MediaGridProps> = ({
             />
           </svg>
         </div>
-        <p className="text-surface-500 text-sm max-w-md">{emptyMessage}</p>
+        <p className="text-surface-500 text-sm max-w-md">{emptyText}</p>
       </div>
     );
   }
