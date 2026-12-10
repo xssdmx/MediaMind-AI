@@ -57,12 +57,18 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # `target/<profile>/examples` folder when Developer Mode enables symlinks.
 #
 # `directml` — pyke.io only ships DirectML-backed binaries for Windows
-# (dist.tsv has no `x86_64-pc-windows-msvc + none` row). Enabling the
-# feature here makes ort-sys's build.rs pick the correct tarball and
-# emit the DirectML/D3D12/DXGI linker flags it needs. On Linux/macOS
-# `resolve_dist` still picks the CPU-only tarball because no dist row
-# lists those platforms with `directml`.
-ort = { version = "=2.0.0-rc.14", optional = true, features = ["directml"] }
+# (dist.tsv has no `x86_64-pc-windows-msvc + none` row). On Windows, enabling
+# the feature makes ort-sys pick the correct tarball and emit the
+# DirectML/D3D12/DXGI linker flags it needs.
+#
+# IMPORTANT: `directml` must be Windows-only (see [target.'cfg(windows)'] below).
+# Enabling it on macOS/Linux makes ort-sys's `resolve_dist` fail to match any
+# dist — no non-Windows build provides `directml` — so ort-sys emits no link
+# flags and the final link dies with an `undefined symbol` sentinel
+# ("...no builds available that satisfy the requested feature set 'directml'")
+# plus undefined `OrtGetApiBase`. Without it, macOS resolves the CoreML tarball
+# and Linux the CPU tarball, both of which link cleanly.
+ort = { version = "=2.0.0-rc.14", optional = true }
 ndarray = { version = "0.17", optional = true }
 tokenizers = { version = "0.20", optional = true }
 
@@ -80,6 +86,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 once_cell = "1"
 percent-encoding = "2"
+
+# DirectML is a Windows-only ONNX Runtime execution provider. Request its
+# prebuilt binary and the D3D12/DXGI/DirectML link flags only on Windows;
+# everywhere else `ort` keeps the default (no directml) so a CPU/CoreML
+# prebuilt is selected and linked.
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.14", features = ["directml"] }
 
 [features]
 default = ["custom-protocol"]
