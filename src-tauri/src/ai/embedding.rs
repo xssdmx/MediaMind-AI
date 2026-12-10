@@ -299,6 +299,13 @@ mod imp {
             .token_to_id("<|endoftext|>")
             .map(|id| id as i64)
             .unwrap_or(49407);
+        if pad_id != 49407 {
+            tracing::warn!(
+                "tokenizer.json does not look like CLIP (EOS id {}, expected 49407); \
+                 text embeddings will not align with the image tower",
+                pad_id
+            );
+        }
         while ids.len() < TEXT_MAX_LEN {
             ids.push(pad_id);
             mask.push(0);

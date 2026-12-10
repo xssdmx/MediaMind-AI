@@ -122,6 +122,7 @@ impl HybridSearchEngine {
 
         // Step 3: Score each candidate
         let mut results: Vec<SearchResult> = Vec::new();
+        let mut best_semantic = 0.0f64;
 
         for asset in &candidates {
             let asset_id = asset.id.unwrap_or(0);
@@ -156,6 +157,7 @@ impl HybridSearchEngine {
                 },
                 None => (0.0, None),
             };
+            best_semantic = best_semantic.max(semantic_score);
 
             // Resolve the matched frame's timestamp (videos only). Subtitle
             // hits provide a timestamp even when no frame vector matched.
@@ -220,7 +222,7 @@ impl HybridSearchEngine {
         let floor = if text_embedding.is_some() {
             results
                 .first()
-                .map(|best| (best.score * 0.65).max(0.22))
+                .map(|best| (best.score * 0.65).max(0.17))
                 .unwrap_or(0.0)
         } else {
             0.1
@@ -229,6 +231,15 @@ impl HybridSearchEngine {
 
         // Limit results
         results.truncate(query.limit as usize);
+
+        tracing::info!(
+            "search '{}': semantic_available={} best_semantic={:.3} candidates={} kept={}",
+            query.text,
+            text_embedding.is_some(),
+            best_semantic,
+            candidates.len(),
+            results.len()
+        );
 
         Ok(results)
     }
@@ -391,7 +402,15 @@ impl HybridSearchEngine {
             if !generator.can_generate_text_embeddings() {
                 return None;
             }
-            generator.generate_text_embedding(text).ok()
+            match generator.generate_text_embedding(text) {
+                Ok(vector) => Some(vector),
+                Err(e) => {
+                    tracing::warn!(
+                        "Semantic query embedding unavailable, using keyword search only: {e}"
+                    );
+                    None
+                }
+            }
         }
         #[cfg(not(feature = "ai"))]
         {
