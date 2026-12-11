@@ -32,6 +32,7 @@ struct Args {
     top_k: i64,
     seed_count: usize,
     explain: Option<String>,
+    rank: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -43,6 +44,7 @@ fn parse_args() -> Result<Args, String> {
         top_k: 20,
         seed_count: 60,
         explain: None,
+        rank: None,
     };
 
     let mut it = std::env::args().skip(1);
@@ -56,6 +58,7 @@ fn parse_args() -> Result<Args, String> {
             "--out" => args.dataset = PathBuf::from(value("--out")?),
             "--generate" => args.generate = true,
             "--explain" => args.explain = Some(value("--explain")?),
+            "--rank" => args.rank = Some(PathBuf::from(value("--rank")?)),
             "--limit" => {
                 args.limit = value("--limit")?
                     .parse()
@@ -75,7 +78,8 @@ fn parse_args() -> Result<Args, String> {
                 println!(
                     "usage: eval [--db PATH] [--dataset PATH] [--limit N] [--top-k N]\n\
                      \x20      eval --generate [--out PATH] [--seed-count N]\n\
-                     \x20      eval --explain TEXT"
+                     \x20      eval --explain TEXT\n\
+                     \x20      eval --rank QUERIES.txt"
                 );
                 std::process::exit(0);
             }
@@ -313,6 +317,79 @@ fn explain(
     Ok(())
 }
 
+/// Human ranking review: read one query per line and print the engine's top-10
+/// with filenames, so the user can judge quality without an annotated gold set.
+fn rank_queries(
+    db_path: &std::path::Path,
+    engine: &HybridSearchEngine,
+    queries_file: &std::path::Path,
+) -> Result<(), String> {
+    let raw = std::fs::read_to_string(queries_file)
+        .map_err(|e| format!("read {}: {e}", queries_file.display()))?;
+    let queries: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(ToString::to_string)
+        .collect();
+    if queries.is_empty() {
+        return Err(format!("{} has no queries", queries_file.display()));
+    }
+
+    let conn = rusqlite::Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+
+    for (i, q) in queries.iter().enumerate() {
+        if i > 0 {
+            println!();
+        }
+        println!("### {q}");
+
+        let mut query = SearchQuery::new(q.clone());
+        query.limit = 10;
+        let results = engine
+            .search(&query)
+            .map_err(|e| format!("search {q:?}: {e}"))?;
+        if results.is_empty() {
+            println!("  (no results)");
+            continue;
+        }
+
+        let ids: Vec<i64> = results.iter().map(|r| r.asset_id).collect();
+        let mut names = std::collections::HashMap::new();
+        {
+            let placeholders: Vec<&str> = std::iter::repeat("?").take(ids.len()).collect();
+            let sql = format!(
+                "SELECT id, filename FROM media_asset WHERE id IN ({})",
+                placeholders.join(",")
+            );
+            let mut stmt = conn
+                .prepare(&sql)
+                .map_err(|e| format!("filename lookup: {e}"))?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(|e| format!("filename lookup: {e}"))?;
+            for row in rows {
+                let (id, name) = row.map_err(|e| format!("row: {e}"))?;
+                names.insert(id, name);
+            }
+        }
+
+        for (rank, r) in results.iter().enumerate() {
+            let name = names.get(&r.asset_id).map(String::as_str).unwrap_or("?");
+            println!(
+                "  {:>2}. {:.3} {:<10} {name}",
+                rank + 1,
+                r.score,
+                format!("{:?}", r.match_type)
+            );
+        }
+    }
+
+    Ok(())
+}
+
 fn main() {
     let args = match parse_args() {
         Ok(a) => a,
@@ -342,6 +419,15 @@ fn main() {
     if let Some(text) = args.explain.clone() {
         let engine = HybridSearchEngine::new(db, Arc::new(ModelManager::new(&default_model_dir())));
         if let Err(e) = explain(&db_path, &engine, &text) {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+        return;
+    }
+
+    if let Some(path) = args.rank.clone() {
+        let engine = HybridSearchEngine::new(db, Arc::new(ModelManager::new(&default_model_dir())));
+        if let Err(e) = rank_queries(&db_path, &engine, &path) {
             eprintln!("error: {e}");
             std::process::exit(2);
         }

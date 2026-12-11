@@ -1,0 +1,23 @@
+# Hand-authored Chinese search queries for ranking review.
+# One query per line; lines starting with `#` are comments.
+# Review the top-10 with:
+#   .\target\debug\eval.exe --rank fixtures/search-queries.zh.txt
+# These are semantic/intent queries, NOT derived from filenames, so they
+# exercise CLIP ranking instead of exact-match recall.
+
+海边日落
+孩子在草地上奔跑
+美食
+风景照
+夜景
+全家福
+证件照
+截图
+PDF 文档
+手写笔记
+会议白板
+报错弹窗
+去年的视频
+产品介绍页
+猫咪
+雨天街景
