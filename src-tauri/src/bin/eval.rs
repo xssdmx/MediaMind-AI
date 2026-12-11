@@ -420,9 +420,12 @@ fn diagnose(db_path: &std::path::Path) -> Result<(), String> {
         println!("runtime_error: {e}");
     }
 
+    let conn = rusqlite::Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+
     #[cfg(feature = "ai")]
     {
         use mediamind_ai_lib::ai::embedding::EmbeddingGenerator;
+        use mediamind_ai_lib::db::repository::{cosine_similarity, deserialize_vector};
         use std::sync::Arc;
 
         let manager = Arc::new(ModelManager::new(&model_dir));
@@ -435,15 +438,68 @@ fn diagnose(db_path: &std::path::Path) -> Result<(), String> {
             "can_generate_image_embeddings: {}",
             generator.can_generate_image_embeddings()
         );
-        match generator.generate_text_embedding("海边日落") {
-            Ok(v) => println!("probe_text_embedding: ok, dim {}", v.len()),
+
+        let probe = "海边日落";
+        match generator.generate_text_embedding(probe) {
+            Ok(v) => {
+                let norm = v.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt();
+                println!(
+                    "probe_text_embedding: ok, dim {} l2_norm {:.4}",
+                    v.len(),
+                    norm
+                );
+
+                // Raw cross-modal similarity, before any floor or blending.
+                // If the stored vectors came from a different export than the
+                // text encoder, these collapse towards zero and every query
+                // looks empty even though the pipeline reports healthy.
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT e.asset_id, e.vector, a.filename \
+                         FROM media_embedding e JOIN media_asset a ON a.id = e.asset_id",
+                    )
+                    .map_err(|e| format!("cosine prepare: {e}"))?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, Vec<u8>>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    })
+                    .map_err(|e| format!("cosine query: {e}"))?;
+
+                let mut scored: Vec<(f64, i64, String)> = Vec::new();
+                for row in rows.flatten() {
+                    let (id, bytes, name) = row;
+                    let vector = deserialize_vector(&bytes);
+                    if vector.len() == v.len() {
+                        scored.push((cosine_similarity(&v, &vector), id, name));
+                    }
+                }
+                scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                let mean = if scored.is_empty() {
+                    0.0
+                } else {
+                    scored.iter().map(|s| s.0).sum::<f64>() / scored.len() as f64
+                };
+                println!(
+                    "cosine_comparable: {}  best: {:.4}  mean: {:.4}  worst: {:.4}",
+                    scored.len(),
+                    scored.first().map(|s| s.0).unwrap_or(0.0),
+                    mean,
+                    scored.last().map(|s| s.0).unwrap_or(0.0)
+                );
+                println!("cosine_top5 for {probe:?}:");
+                for (score, id, name) in scored.iter().take(5) {
+                    println!("  {score:.4} #{id} {name}");
+                }
+            }
             Err(e) => println!("probe_text_embedding: ERROR {e}"),
         }
     }
     #[cfg(not(feature = "ai"))]
     println!("can_generate_text_embeddings: false (ai feature disabled)");
-
-    let conn = rusqlite::Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
     let count = |sql: &str| -> String {
         conn.query_row(sql, [], |r| r.get::<_, i64>(0))
             .map(|n| n.to_string())
