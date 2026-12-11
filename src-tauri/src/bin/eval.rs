@@ -33,6 +33,7 @@ struct Args {
     seed_count: usize,
     explain: Option<String>,
     rank: Option<PathBuf>,
+    diag: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -45,6 +46,7 @@ fn parse_args() -> Result<Args, String> {
         seed_count: 60,
         explain: None,
         rank: None,
+        diag: false,
     };
 
     let mut it = std::env::args().skip(1);
@@ -59,6 +61,7 @@ fn parse_args() -> Result<Args, String> {
             "--generate" => args.generate = true,
             "--explain" => args.explain = Some(value("--explain")?),
             "--rank" => args.rank = Some(PathBuf::from(value("--rank")?)),
+            "--diag" => args.diag = true,
             "--limit" => {
                 args.limit = value("--limit")?
                     .parse()
@@ -79,7 +82,8 @@ fn parse_args() -> Result<Args, String> {
                     "usage: eval [--db PATH] [--dataset PATH] [--limit N] [--top-k N]\n\
                      \x20      eval --generate [--out PATH] [--seed-count N]\n\
                      \x20      eval --explain TEXT\n\
-                     \x20      eval --rank QUERIES.txt"
+                     \x20      eval --rank QUERIES.txt\n\
+                     \x20      eval --diag"
                 );
                 std::process::exit(0);
             }
@@ -390,6 +394,105 @@ fn rank_queries(
     Ok(())
 }
 
+/// Diagnose why semantic search is or is not running: build feature, model
+/// files, runtime state, a probe embedding, and the row counts that semantic
+/// scoring actually reads.
+fn diagnose(db_path: &std::path::Path) -> Result<(), String> {
+    println!("compiled_with_ai: {}", cfg!(feature = "ai"));
+
+    let model_dir = mediamind_ai_lib::ai::model::default_model_dir();
+    println!("model_dir: {}", model_dir.display());
+    for name in [
+        "clip_vit_b32_image.onnx",
+        "clip_vit_b32_text.onnx",
+        "tokenizer.json",
+    ] {
+        let path = model_dir.join(name);
+        match std::fs::metadata(&path) {
+            Ok(m) => println!("  {name}: {} bytes", m.len()),
+            Err(_) => println!("  {name}: MISSING"),
+        }
+    }
+
+    let (state, error) = mediamind_ai_lib::ai::runtime::current_state(&model_dir);
+    println!("runtime_state: {}", state.as_str());
+    if let Some(e) = error {
+        println!("runtime_error: {e}");
+    }
+
+    #[cfg(feature = "ai")]
+    {
+        use mediamind_ai_lib::ai::embedding::EmbeddingGenerator;
+        use std::sync::Arc;
+
+        let manager = Arc::new(ModelManager::new(&model_dir));
+        let generator = EmbeddingGenerator::new(manager);
+        println!(
+            "can_generate_text_embeddings: {}",
+            generator.can_generate_text_embeddings()
+        );
+        println!(
+            "can_generate_image_embeddings: {}",
+            generator.can_generate_image_embeddings()
+        );
+        match generator.generate_text_embedding("海边日落") {
+            Ok(v) => println!("probe_text_embedding: ok, dim {}", v.len()),
+            Err(e) => println!("probe_text_embedding: ERROR {e}"),
+        }
+    }
+    #[cfg(not(feature = "ai"))]
+    println!("can_generate_text_embeddings: false (ai feature disabled)");
+
+    let conn = rusqlite::Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    let count = |sql: &str| -> String {
+        conn.query_row(sql, [], |r| r.get::<_, i64>(0))
+            .map(|n| n.to_string())
+            .unwrap_or_else(|e| format!("error: {e}"))
+    };
+    println!(
+        "assets_active: {}",
+        count("SELECT COUNT(*) FROM media_asset WHERE status = 'active'")
+    );
+    println!(
+        "embeddings_total: {}",
+        count("SELECT COUNT(*) FROM media_embedding")
+    );
+    println!(
+        "embeddings_distinct_assets: {}",
+        count("SELECT COUNT(DISTINCT asset_id) FROM media_embedding")
+    );
+    println!(
+        "embeddings_distinct_models: {}",
+        count("SELECT COUNT(DISTINCT model_id) FROM media_embedding")
+    );
+    println!(
+        "embeddings_with_frame: {}",
+        count("SELECT COUNT(*) FROM media_embedding WHERE frame_id IS NOT NULL")
+    );
+    // A length mismatch between stored vectors and the current text encoder
+    // silently drops every comparison, so surface it directly.
+    println!(
+        "sample_vector_bytes: {}",
+        count("SELECT LENGTH(vector) FROM media_embedding LIMIT 1")
+    );
+    let model_ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT model_id FROM media_embedding")
+            .map_err(|e| format!("model_id query: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| format!("model_id rows: {e}"))?;
+        rows.filter_map(Result::ok).collect()
+    };
+    println!("embedding_model_ids: {model_ids:?}");
+    println!(
+        "tasks_by_status: {}",
+        count("SELECT COUNT(*) FROM media_task WHERE status IN ('pending', 'running', 'paused')")
+    );
+
+    Ok(())
+}
+
 fn main() {
     let args = match parse_args() {
         Ok(a) => a,
@@ -415,6 +518,14 @@ fn main() {
             std::process::exit(2);
         }
     };
+
+    if args.diag {
+        if let Err(e) = diagnose(&db_path) {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+        return;
+    }
 
     if let Some(text) = args.explain.clone() {
         let engine = HybridSearchEngine::new(db, Arc::new(ModelManager::new(&default_model_dir())));
