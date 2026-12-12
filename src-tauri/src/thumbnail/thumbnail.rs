@@ -865,9 +865,15 @@ mod tests {
 
     #[test]
     fn dedup_keeps_first_and_removes_near_duplicates() {
-        // Identical hashes are distance 0 => duplicates.
+        // Identical hashes are distance 0 => duplicates. Hashes are 64-bit
+        // perceptual hashes in hex, so the second frame's hash must differ by
+        // more than `threshold` bits to be kept.
         let frames = [(), (), ()];
-        let hashes = vec!["a".to_string(), "a".to_string(), "b".to_string()];
+        let hashes = vec![
+            "0000000000000000".to_string(),
+            "0000000000000000".to_string(),
+            "ffffffffffffffff".to_string(),
+        ];
         let kept = dedup_consecutive_by_hash(&frames, &hashes, 5);
         assert_eq!(kept, vec![0, 2]);
     }
