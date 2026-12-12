@@ -5,7 +5,8 @@
 /// v1: initial schema
 /// v2: add ai_model table + media_asset.ai_model_id binding for model upgrades
 /// v3: video/movie metadata: frame indexes, movie meta, transcript FTS
-pub const SCHEMA_VERSION: i32 = 3;
+/// v4: media_source.enabled for excluding sources from browse/search
+pub const SCHEMA_VERSION: i32 = 4;
 
 /// Initialize the database with all required tables and indexes
 pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -25,7 +26,8 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             source_type TEXT DEFAULT 'local',
             status TEXT DEFAULT 'online',
             created_at INTEGER NOT NULL,
-            last_scan_at INTEGER
+            last_scan_at INTEGER,
+            enabled INTEGER DEFAULT 1
         );
         "#,
     )?;
@@ -294,6 +296,15 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         "INSERT OR IGNORE INTO schema_migration (version, applied_at) VALUES (?1, ?2)",
         rusqlite::params![SCHEMA_VERSION, now],
     )?;
+
+    // Migration v4: add enabled column to existing media_source tables.
+    let has_enabled = conn
+        .prepare("PRAGMA table_info(media_source)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .any(|name| matches!(name, Ok(n) if n == "enabled"));
+    if !has_enabled {
+        conn.execute_batch("ALTER TABLE media_source ADD COLUMN enabled INTEGER DEFAULT 1")?;
+    }
 
     Ok(())
 }

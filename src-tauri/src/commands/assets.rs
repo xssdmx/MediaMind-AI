@@ -205,6 +205,7 @@ pub async fn get_timeline(
             FROM media_asset
             WHERE status = 'active'
               AND (?1 IS NULL OR source_id = ?1)
+              AND (?1 IS NOT NULL OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))
             ORDER BY CASE WHEN date = 'Unknown' THEN 1 ELSE 0 END, date DESC
             LIMIT ?2 OFFSET ?3
         )
@@ -212,6 +213,7 @@ pub async fn get_timeline(
         FROM media_asset a
         WHERE a.status = 'active'
           AND (?1 IS NULL OR a.source_id = ?1)
+          AND (?1 IS NOT NULL OR a.source_id IN (SELECT id FROM media_source WHERE enabled = 1))
           AND COALESCE(
               strftime('%Y-%m-%d', datetime(COALESCE(a.captured_at, a.modified_at), 'unixepoch')),
               'Unknown'

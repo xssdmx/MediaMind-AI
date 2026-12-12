@@ -87,6 +87,10 @@ export async function scanSource(sourceId: string) {
   return invoke('scan_source', { sourceId });
 }
 
+export async function toggleSourceEnabled(sourceId: string, enabled: boolean) {
+  return invoke('toggle_source_enabled', { sourceId, enabled });
+}
+
 export async function checkPath(path: string): Promise<boolean> {
   return invoke('check_path', { path });
 }

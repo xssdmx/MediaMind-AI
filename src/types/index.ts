@@ -9,6 +9,7 @@ export interface MediaSource {
   status: string;
   created_at: number;
   last_scan_at: number | null;
+  enabled: boolean;
 }
 
 export interface MediaSourceInfo {

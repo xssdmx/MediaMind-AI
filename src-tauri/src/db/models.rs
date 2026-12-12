@@ -15,6 +15,13 @@ pub struct MediaSource {
     pub status: String,
     pub created_at: i64,
     pub last_scan_at: Option<i64>,
+    /// When false the source is hidden from browse, search, and timeline.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl MediaSource {
@@ -29,6 +36,7 @@ impl MediaSource {
             status: "online".to_string(),
             created_at: now,
             last_scan_at: None,
+            enabled: true,
         }
     }
 }

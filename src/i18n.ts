@@ -34,6 +34,8 @@ const messages: Record<string, { zh: string; en: string }> = {
   'sidebar.startingScan': { zh: '正在开始扫描…', en: 'Starting scan…' },
   'sidebar.scanFailed': { zh: '扫描失败', en: 'Scan failed' },
   'sidebar.scanTitle': { zh: '扫描 / 重新扫描此来源', en: 'Scan / rescan this source' },
+  'sidebar.sourceEnabled': { zh: '已启用 — 点击禁用此来源', en: 'Enabled — click to disable' },
+  'sidebar.sourceDisabled': { zh: '已禁用 — 点击启用此来源', en: 'Disabled — click to enable' },
   'sidebar.removeTitle': { zh: '移除来源', en: 'Remove source' },
   'sidebar.removeConfirm': {
     zh: '从媒体库移除来源「{name}」？\n\n磁盘上的文件不会被删除。',

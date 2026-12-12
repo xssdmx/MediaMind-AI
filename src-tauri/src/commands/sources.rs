@@ -46,6 +46,7 @@ pub async fn add_source(
         status: "online".to_string(),
         created_at: chrono::Utc::now().timestamp(),
         last_scan_at: None,
+        enabled: true,
     };
 
     let db = state.db.read().await;
@@ -90,6 +91,23 @@ pub async fn remove_source(
     crate::db::repository::MediaAssetRepository::new(&db).delete_by_source(&source_id)?;
     let repo = MediaSourceRepository::new(&db);
     repo.delete(&source_id)
+}
+
+/// Toggle whether a source is included in browse/search/timeline.
+#[tauri::command]
+pub async fn toggle_source_enabled(
+    state: State<'_, Arc<AppState>>,
+    source_id: String,
+    enabled: bool,
+) -> Result<(), MediaMindError> {
+    let db = state.db.read().await;
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE media_source SET enabled = ?1 WHERE id = ?2",
+            rusqlite::params![enabled as i64, source_id],
+        )?;
+        Ok(())
+    })
 }
 
 /// Start scanning a source directory

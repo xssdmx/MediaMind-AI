@@ -332,6 +332,9 @@ impl HybridSearchEngine {
         if let Some(ref sid) = query.source_id {
             sql.push_str(" AND source_id = ?");
             params.push(Box::new(sid.clone()));
+        } else {
+            // No explicit source: skip disabled sources.
+            sql.push_str(" AND source_id IN (SELECT id FROM media_source WHERE enabled = 1)");
         }
 
         if let Some(start) = query.start_date {
@@ -614,6 +617,24 @@ impl HybridSearchEngine {
         }
         if let Some(source_id) = &query.source_id {
             if &asset.source_id != source_id {
+                return false;
+            }
+        } else {
+            // Skip disabled sources when no explicit source is selected.
+            let enabled = self
+                .db
+                .with_conn(|conn| {
+                    Ok(conn
+                        .query_row(
+                            "SELECT COALESCE(enabled, 1) FROM media_source WHERE id = ?1",
+                            rusqlite::params![asset.source_id],
+                            |row| row.get::<_, i64>(0),
+                        )
+                        .map(|v| v != 0)
+                        .unwrap_or(true))
+                })
+                .unwrap_or(true);
+            if !enabled {
                 return false;
             }
         }

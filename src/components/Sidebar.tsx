@@ -15,7 +15,7 @@ import {
   ListChecks,
 } from 'lucide-react';
 import { useSourcesStore, useUIStore, useAssetsStore } from '../stores';
-import { removeSource, listSources, getStats, scanSource } from '../api';
+import { removeSource, listSources, getStats, scanSource, toggleSourceEnabled } from '../api';
 import { useT } from '../i18n';
 import clsx from 'clsx';
 
@@ -120,6 +120,16 @@ const Sidebar: React.FC = () => {
       setScanningId(null);
       setScanMsg(`${t('sidebar.scanFailed')}: ${String(err)}`);
     }
+  };
+
+  const handleToggleSource = async (e: React.MouseEvent, sourceId: string, enabled: boolean) => {
+    e.stopPropagation();
+    await toggleSourceEnabled(sourceId, enabled);
+    const [sourcesData, statsData] = await Promise.all([listSources(), getStats()]);
+    setSources(sourcesData);
+    setStats(statsData);
+    // Refresh the asset grid with the new enabled filter applied.
+    useAssetsStore.getState().reset();
   };
 
   if (sidebarCollapsed) {
@@ -253,6 +263,14 @@ const Sidebar: React.FC = () => {
                 )}
                 title={`${t('nav.allMedia')}: ${source.source.display_name || getSourceName(source.source.root_path)}`}
               >
+                <input
+                  type="checkbox"
+                  checked={source.source.enabled !== false}
+                  onChange={(e) => handleToggleSource(e as any, source.source.id, e.target.checked)}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-3.5 h-3.5 accent-primary-500 cursor-pointer flex-shrink-0"
+                  title={source.source.enabled !== false ? t('sidebar.sourceEnabled') : t('sidebar.sourceDisabled')}
+                />
                 <HardDrive
                   className={clsx(
                     'w-4 h-4',
@@ -261,7 +279,7 @@ const Sidebar: React.FC = () => {
                       : 'text-surface-500',
                   )}
                 />
-                <div className="flex-1 min-w-0">
+                <div className={clsx('flex-1 min-w-0', source.source.enabled === false && 'opacity-40')}>
                   <p className="text-sm text-surface-300 truncate">
                     {source.source.display_name || getSourceName(source.source.root_path)}
                   </p>

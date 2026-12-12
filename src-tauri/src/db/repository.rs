@@ -19,11 +19,12 @@ impl<'a> MediaSourceRepository<'a> {
     pub fn insert(&self, source: &MediaSource) -> Result<(), MediaMindError> {
         self.db.with_conn(|conn| {
             conn.execute(
-                r#"INSERT INTO media_source (id, root_path, volume_id, display_name, source_type, status, created_at, last_scan_at)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+                r#"INSERT INTO media_source (id, root_path, volume_id, display_name, source_type, status, created_at, last_scan_at, enabled)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
                 rusqlite::params![
                     source.id, source.root_path, source.volume_id, source.display_name,
-                    source.source_type, source.status, source.created_at, source.last_scan_at
+                    source.source_type, source.status, source.created_at, source.last_scan_at,
+                    source.enabled as i64
                 ],
             )?;
             Ok(())
@@ -34,7 +35,7 @@ impl<'a> MediaSourceRepository<'a> {
         self.db.with_conn(|conn| {
             conn.execute(
                 r#"UPDATE media_source SET root_path=?2, volume_id=?3, display_name=?4,
-                   source_type=?5, status=?6, last_scan_at=?7 WHERE id=?1"#,
+                   source_type=?5, status=?6, last_scan_at=?7, enabled=?8 WHERE id=?1"#,
                 rusqlite::params![
                     source.id,
                     source.root_path,
@@ -42,7 +43,8 @@ impl<'a> MediaSourceRepository<'a> {
                     source.display_name,
                     source.source_type,
                     source.status,
-                    source.last_scan_at
+                    source.last_scan_at,
+                    source.enabled as i64
                 ],
             )?;
             Ok(())
@@ -96,6 +98,7 @@ impl<'a> MediaSourceRepository<'a> {
                             status: row.get(5)?,
                             created_at: row.get(6)?,
                             last_scan_at: row.get(7)?,
+                            enabled: row.get::<_, Option<i64>>(8)?.map(|v| v != 0).unwrap_or(true),
                         },
                         asset_count: row.get(8)?,
                         photo_count: row.get(9)?,
@@ -139,6 +142,7 @@ impl<'a> MediaSourceRepository<'a> {
             status: row.get(5)?,
             created_at: row.get(6)?,
             last_scan_at: row.get(7)?,
+            enabled: row.get::<_, Option<i64>>(8)?.map(|v| v != 0).unwrap_or(true),
         })
     }
 }
@@ -470,6 +474,9 @@ impl<'a> MediaAssetRepository<'a> {
             if let Some(sid) = source_id {
                 sql.push_str(" AND source_id = ?");
                 params.push(Box::new(sid.to_string()));
+            } else {
+                // No explicit source selected: skip disabled sources.
+                sql.push_str(" AND source_id IN (SELECT id FROM media_source WHERE enabled = 1)");
             }
             if let Some(mt) = media_type {
                 sql.push_str(" AND media_type = ?");
@@ -517,6 +524,9 @@ impl<'a> MediaAssetRepository<'a> {
             if let Some(sid) = source_id {
                 sql.push_str(" AND source_id = ?");
                 params.push(Box::new(sid.to_string()));
+            } else {
+                // No explicit source selected: skip disabled sources.
+                sql.push_str(" AND source_id IN (SELECT id FROM media_source WHERE enabled = 1)");
             }
             if let Some(mt) = media_type {
                 sql.push_str(" AND media_type = ?");
@@ -609,6 +619,8 @@ impl<'a> MediaAssetRepository<'a> {
                 String::from("SELECT relative_path FROM media_asset WHERE status = 'active'");
             if source_id.is_some() {
                 sql.push_str(" AND source_id = ?");
+            } else {
+                sql.push_str(" AND source_id IN (SELECT id FROM media_source WHERE enabled = 1)");
             }
             let mut stmt = conn.prepare(&sql)?;
             let mut counts: std::collections::HashMap<String, i64> =

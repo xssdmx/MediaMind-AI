@@ -150,6 +150,7 @@ pub fn run() {
             commands::sources::list_sources,
             commands::sources::remove_source,
             commands::sources::scan_source,
+            commands::sources::toggle_source_enabled,
             commands::sources::check_path,
             commands::sources::list_directory,
             // Asset management
