@@ -789,7 +789,7 @@ const SearchHandler: React.FC<{ onSearch: (text: string) => Promise<void> }> = (
 };
 
 // Timeline page
-const TIMELINE_PAGE = 500;
+const TIMELINE_PAGE = 10; // days per page
 
 const TimelinePage: React.FC = () => {
   const t = useT();
@@ -799,21 +799,8 @@ const TimelinePage: React.FC = () => {
   const [hasMore, setHasMore] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const { openAssetDetail } = useUIStore();
+  // Offset is in *days*, not assets — the backend paginates by date group.
   const offsetRef = useRef(0);
-
-  const mergeGroups = (prev: any[], next: any[]) => {
-    const map = new Map(prev.map((g) => [g.date, { ...g, asset_ids: [...g.asset_ids] }]));
-    for (const g of next) {
-      const cur = map.get(g.date);
-      if (cur) {
-        cur.asset_ids.push(...g.asset_ids);
-        cur.count += g.count;
-      } else {
-        map.set(g.date, { ...g, asset_ids: [...g.asset_ids] });
-      }
-    }
-    return Array.from(map.values());
-  };
 
   useEffect(() => {
     (async () => {
@@ -821,9 +808,8 @@ const TimelinePage: React.FC = () => {
       try {
         const groups = await getTimeline(undefined, TIMELINE_PAGE, 0);
         setTimeline(groups);
-        const fetched = groups.reduce((n: number, g: any) => n + g.count, 0);
-        offsetRef.current = fetched;
-        setHasMore(fetched >= TIMELINE_PAGE);
+        offsetRef.current = groups.length;
+        setHasMore(groups.length >= TIMELINE_PAGE);
       } finally {
         setLoading(false);
       }
@@ -835,25 +821,10 @@ const TimelinePage: React.FC = () => {
     setLoadingMore(true);
     try {
       const groups = await getTimeline(undefined, TIMELINE_PAGE, offsetRef.current);
-      const fetched = groups.reduce((n: number, g: any) => n + g.count, 0);
-      offsetRef.current += fetched;
-
-      // Auto-expand groups that received new assets so the freshly loaded
-      // content is actually visible instead of being hidden behind the
-      // collapsed "+N more" button.
-      const newDates = groups.map((g: any) => g.date as string);
-      setExpanded((prev) => {
-        const next = { ...prev };
-        for (const d of newDates) next[d] = true;
-        return next;
-      });
-
-      setTimeline((prev) => mergeGroups(prev, groups));
-      setHasMore(fetched >= TIMELINE_PAGE);
-
-      if (fetched === 0) {
-        setHasMore(false);
-      }
+      offsetRef.current += groups.length;
+      // Each page contains complete date groups — just append them.
+      setTimeline((prev) => [...prev, ...groups]);
+      setHasMore(groups.length >= TIMELINE_PAGE);
     } catch (err) {
       console.error('Failed to load more timeline items:', err);
     } finally {

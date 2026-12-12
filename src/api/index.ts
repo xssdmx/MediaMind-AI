@@ -172,6 +172,7 @@ export async function setFavorites(assetIds: number[], favorite: boolean): Promi
   return invoke('set_favorites', { assetIds, favorite });
 }
 
+/** Timeline groups, paginated by date. `limit`/`offset` are in days. */
 export async function getTimeline(
   sourceId?: string,
   limit?: number,
@@ -179,7 +180,7 @@ export async function getTimeline(
 ): Promise<TimelineGroup[]> {
   return invoke('get_timeline', {
     sourceId: sourceId ?? null,
-    limit: limit ?? 1000,
+    limit: limit ?? 10,
     offset: offset ?? 0,
   });
 }

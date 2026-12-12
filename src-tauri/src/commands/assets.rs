@@ -193,32 +193,42 @@ pub async fn get_timeline(
 ) -> Result<Vec<TimelineGroup>, MediaMindError> {
     let db = state.db.read().await;
 
-    let mut sql = String::from(
-        r#"SELECT a.id, COALESCE(a.captured_at, a.modified_at) as asset_time
-           FROM media_asset a
-           WHERE a.status = 'active'"#,
-    );
-
-    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-
-    if let Some(ref sid) = source_id {
-        sql.push_str(" AND a.source_id = ?");
-        params.push(Box::new(sid.clone()));
-    }
-
-    sql.push_str(" ORDER BY asset_time DESC LIMIT ? OFFSET ?");
-    params.push(Box::new(limit.unwrap_or(1000)));
-    params.push(Box::new(offset.unwrap_or(0)));
-
-    let params_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    // Paginate by *date*, not by asset: each page returns complete date
+    // groups so the frontend can show every asset in a group without
+    // needing a second fetch. `limit`/`offset` are in days.
+    let sql = r#"
+        WITH date_page AS (
+            SELECT DISTINCT COALESCE(
+                strftime('%Y-%m-%d', datetime(COALESCE(captured_at, modified_at), 'unixepoch')),
+                'Unknown'
+            ) as date
+            FROM media_asset
+            WHERE status = 'active'
+              AND (?1 IS NULL OR source_id = ?1)
+            ORDER BY date DESC
+            LIMIT ?2 OFFSET ?3
+        )
+        SELECT a.id, COALESCE(a.captured_at, a.modified_at) as asset_time
+        FROM media_asset a
+        WHERE a.status = 'active'
+          AND (?1 IS NULL OR a.source_id = ?1)
+          AND COALESCE(
+              strftime('%Y-%m-%d', datetime(COALESCE(a.captured_at, a.modified_at), 'unixepoch')),
+              'Unknown'
+          ) IN (SELECT date FROM date_page)
+        ORDER BY asset_time DESC
+    "#;
 
     let conn = db.conn().lock();
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare(sql)?;
 
     let rows: Vec<(i64, Option<i64>)> = stmt
-        .query_map(rusqlite::params_from_iter(params_refs.iter()), |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
-        })?
+        .query_map(
+            rusqlite::params![source_id, limit.unwrap_or(10), offset.unwrap_or(0)],
+            |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+            },
+        )?
         .collect::<Result<Vec<_>, _>>()?;
 
     // Group by date
