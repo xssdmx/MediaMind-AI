@@ -626,9 +626,12 @@ const AllMediaPage: React.FC = () => {
 // Search page
 const SearchPage: React.FC = () => {
   const t = useT();
+  const navigate = useNavigate();
   const { query, results, loading, usedSemantic, setLoading, setResults, setUsedSemantic } =
     useSearchStore();
   const { openAssetDetail } = useUIStore();
+  const setFilter = useAssetsStore((s) => s.setFilter);
+  const stats = useUIStore((s) => s.stats);
 
   const handleSearch = async (text: string) => {
     if (!text.trim()) {
@@ -655,6 +658,13 @@ const SearchPage: React.FC = () => {
     }
   };
 
+  // Quick browse: jump to the library with a type filter pre-applied.
+  const browseAll = (mediaType: string | null) => {
+    setFilter({ mediaType, folder: null });
+    useSearchStore.getState().clearResults();
+    navigate('/');
+  };
+
   return (
     <div className="p-6">
       <div className="max-w-4xl mx-auto">
@@ -662,9 +672,65 @@ const SearchPage: React.FC = () => {
           <h1 className="text-3xl font-bold text-white mb-2">{t('AI Search')}</h1>
           <p className="text-surface-500">{t('search.heroHint')}</p>
         </div>
-        <div className="max-w-3xl mx-auto mb-8">
+        <div className="max-w-3xl mx-auto mb-6">
           <SearchBar variant="hero" />
         </div>
+
+        {/* Quick browse categories — shown when no search is active. */}
+        {!query && (
+          <div className="mb-8">
+            <p className="text-surface-500 text-xs text-center mb-3">{t('Or browse your library')}</p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                onClick={() => browseAll(null)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-surface-800 hover:bg-surface-700 rounded-xl border border-surface-700 transition-colors"
+              >
+                <span className="text-sm text-surface-200">{t('All media')}</span>
+                {stats && <span className="text-xs text-surface-500">{stats.asset_count}</span>}
+              </button>
+              <button
+                onClick={() => browseAll('photo')}
+                className="flex items-center gap-2 px-4 py-2.5 bg-surface-800 hover:bg-surface-700 rounded-xl border border-surface-700 transition-colors"
+              >
+                <span className="text-sm text-surface-200">{t('Photos')}</span>
+                {stats && <span className="text-xs text-surface-500">{stats.photo_count}</span>}
+              </button>
+              <button
+                onClick={() => browseAll('video')}
+                className="flex items-center gap-2 px-4 py-2.5 bg-surface-800 hover:bg-surface-700 rounded-xl border border-surface-700 transition-colors"
+              >
+                <span className="text-sm text-surface-200">{t('Videos')}</span>
+                {stats && <span className="text-xs text-surface-500">{stats.video_count}</span>}
+              </button>
+            </div>
+
+            {/* Suggested searches */}
+            <div className="mt-6">
+              <p className="text-surface-500 text-xs text-center mb-3">{t('Try searching for')}</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {[
+                  t('search.suggest1'),
+                  t('search.suggest2'),
+                  t('search.suggest3'),
+                  t('search.suggest4'),
+                  t('search.suggest5'),
+                  t('search.suggest6'),
+                ].map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    onClick={() => {
+                      useSearchStore.getState().setQuery(suggestion);
+                      handleSearch(suggestion);
+                    }}
+                    className="px-3 py-1.5 bg-surface-800/60 hover:bg-surface-700 text-surface-300 text-xs rounded-full border border-surface-700 transition-colors"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
 
         {query && (
           <div className="mb-4">

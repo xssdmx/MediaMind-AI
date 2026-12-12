@@ -253,6 +253,15 @@ const zhPhrases: Record<string, string> = {
   'videos of my child': '孩子的视频',
   'travel memories': '旅行回忆',
   'dog running in snow': '雪地里奔跑的狗',
+  'Or browse your library': '或浏览你的媒体库',
+  'All media': '全部媒体',
+  'Try searching for': '试试搜索',
+  'search.suggest1': '海边日落',
+  'search.suggest2': '人物照片',
+  'search.suggest3': '2024 年的视频',
+  'search.suggest4': '风景',
+  'search.suggest5': '宠物',
+  'search.suggest6': '美食',
 
   // ---- Timeline ----
   'Timeline': '时间线',
