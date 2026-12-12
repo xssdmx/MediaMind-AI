@@ -90,6 +90,14 @@ impl MediaScanner {
             .map(|a| (a.relative_path.clone(), a))
             .collect();
 
+        // Phase 2b: Drop rows that the filters below would no longer discover
+        // (hidden folders, macOS packages, IDE resource trees). Files indexed
+        // before those filters existed would otherwise keep failing to decode
+        // forever and clutter the failure list.
+        if let Err(e) = self.purge_ignored_assets(source_id) {
+            tracing::warn!("Could not purge non-media assets: {}", e);
+        }
+
         // Phase 3: Process files in batches. A file is skipped only when both
         // its size and modification time match the database. Changed files get
         // refreshed metadata and their derived data (thumbnail, AI vectors)
@@ -281,26 +289,25 @@ impl MediaScanner {
 
             let path = entry.path();
 
-            // Skip hidden files
-            if self.config.skip_hidden {
-                if let Some(name) = path.file_name() {
-                    if name.to_string_lossy().starts_with('.') {
-                        continue;
-                    }
-                }
+            // Relative path is the logical identity of the file and the only
+            // thing path filters should look at: a source the user pointed
+            // *directly* at e.g. a photos library still gets scanned.
+            let relative_path = match path.strip_prefix(&root_path_buf) {
+                Ok(rel) => rel.to_string_lossy().to_string(),
+                Err(_) => continue,
+            };
+
+            // Hidden files *and* hidden directories. macOS keeps AppleDouble
+            // sidecars (`._IMG_0001.JPG`) that carry a media extension but are
+            // not images, and app caches/photos libraries live under dot-dirs.
+            if self.config.skip_hidden && has_hidden_component(Path::new(&relative_path)) {
+                continue;
             }
 
-            // Skip system directories
-            if self.config.skip_system_dirs {
-                let path_str = path.to_string_lossy();
-                if path_str.contains("/.Trash/")
-                    || path_str.contains("/$RECYCLE.BIN/")
-                    || path_str.contains("/System Volume Information/")
-                    || path_str.contains("/node_modules/")
-                    || path_str.contains(".git/")
-                {
-                    continue;
-                }
+            // OS metadata, app bundles and IDE resource trees: no user media
+            // ever lives there, but they are full of JPEG/WebP icons.
+            if self.config.skip_system_dirs && is_system_path(Path::new(&relative_path)) {
+                continue;
             }
 
             // Check if it's a media file
@@ -328,12 +335,6 @@ impl MediaScanner {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
-
-            // Compute relative path
-            let relative_path = match path.strip_prefix(&root_path_buf) {
-                Ok(rel) => rel.to_string_lossy().to_string(),
-                Err(_) => continue,
-            };
 
             results.push((
                 relative_path,
@@ -388,6 +389,38 @@ impl MediaScanner {
         Ok(())
     }
 
+    /// Delete assets whose relative path is no longer considered media.
+    ///
+    /// Runs at the start of every scan so a library indexed before these
+    /// filters existed cleans itself up instead of keeping thousands of
+    /// permanently failing rows (app icons, `.photoslibrary` derivatives, …).
+    fn purge_ignored_assets(&self, source_id: &str) -> Result<usize, MediaMindError> {
+        let asset_repo = MediaAssetRepository::new(&self.db);
+        let junk: Vec<i64> = asset_repo
+            .list_all(source_id)?
+            .into_iter()
+            .filter(|asset| is_ignored_path(&asset.relative_path))
+            .filter_map(|asset| asset.id)
+            .collect();
+
+        if junk.is_empty() {
+            return Ok(0);
+        }
+
+        // Tasks first: `media_task.asset_id` is ON DELETE SET NULL, so leaving
+        // rows behind would show asset-less failures in the Task Center.
+        if let Err(e) = TaskRepository::new(&self.db).delete_all_for_assets(&junk) {
+            tracing::warn!("Could not delete tasks for removed assets: {}", e);
+        }
+        let removed = asset_repo.delete_by_ids(&junk)?;
+        tracing::info!(
+            "Removed {} non-media asset(s) (hidden/system paths) from source {}",
+            removed,
+            source_id
+        );
+        Ok(removed)
+    }
+
     /// Quick check if a file exists
     pub fn file_exists(&self, source_root: &str, relative_path: &str) -> bool {
         let full_path = Path::new(source_root).join(relative_path);
@@ -399,6 +432,120 @@ impl MediaScanner {
 /// stored in the database. Both must match for the file to be skipped.
 fn file_changed(asset: &MediaAsset, file_size: i64, modified_at: i64) -> bool {
     asset.file_size != Some(file_size) || asset.modified_at != Some(modified_at)
+}
+
+/// Directory names that never hold the user's photos or videos.
+const IGNORED_DIR_NAMES: &[&str] = &[
+    "node_modules",
+    "$recycle.bin",
+    "system volume information",
+    "lost+found",
+];
+
+/// macOS package bundles and asset catalogs.
+///
+/// A Photos library alone contains tens of thousands of derivative/preview
+/// JPEGs, and `.app` bundles are full of PNG/WebP icons. Descending into them
+/// produced a wave of "failed to open image" tasks.
+const IGNORED_DIR_SUFFIXES: &[&str] = &[
+    ".photoslibrary",
+    ".photolibrary",
+    ".migratedphotolibrary",
+    ".aplibrary",
+    ".lrlibrary",
+    ".lrdata",
+    ".imovielibrary",
+    ".tvlibrary",
+    ".fcpbundle",
+    ".app",
+    ".appex",
+    ".bundle",
+    ".framework",
+    ".xcassets",
+];
+
+/// True when any component of `path` is hidden (starts with `.`).
+///
+/// Applies to files and directories alike, so everything under `.git`,
+/// `.Trash`, `.android`, `.thumbnails` … is skipped. macOS also writes
+/// AppleDouble files (`._IMG_0001.JPG`) that look like images by extension.
+fn has_hidden_component(path: &Path) -> bool {
+    path.components()
+        .any(|c| c.as_os_str().as_encoded_bytes().first() == Some(&b'.'))
+}
+
+/// True for OS metadata, application resources and IDE build trees.
+///
+/// Matched per path component against the *relative* path, so a source the
+/// user pointed directly at such a folder is still scanned normally.
+fn is_system_path(path: &Path) -> bool {
+    let mut prev: Option<String> = None;
+    for component in path.components() {
+        let name = component.as_os_str().to_string_lossy().to_lowercase();
+        if name.is_empty() {
+            continue;
+        }
+        if IGNORED_DIR_NAMES.contains(&name.as_str()) {
+            return true;
+        }
+        if IGNORED_DIR_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        {
+            return true;
+        }
+        // Android/IDE resource trees: `res/mipmap-hdpi/ic_launcher_foreground.webp`.
+        if prev.as_deref() == Some("res")
+            && (name.starts_with("drawable") || name.starts_with("mipmap"))
+        {
+            return true;
+        }
+        prev = Some(name);
+    }
+    false
+}
+
+/// True when a relative path should never become a library asset.
+///
+/// Shared with the task engine so rows queued before these filters existed are
+/// dropped quietly instead of failing on every decode.
+pub fn is_ignored_path(relative_path: &str) -> bool {
+    let path = Path::new(relative_path);
+    has_hidden_component(path) || is_system_path(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_macos_and_os_junk_paths() {
+        assert!(has_hidden_component(Path::new(".DS_Store")));
+        assert!(has_hidden_component(Path::new("._IMG_0001.JPG")));
+        assert!(has_hidden_component(Path::new(".Trash/IMG_0001.JPG")));
+        assert!(is_system_path(Path::new(
+            "Photos Library.photoslibrary/resources/derivatives/1/IMG.JPG"
+        )));
+        assert!(is_system_path(Path::new(
+            "Xcode.app/Contents/Resources/icon.png"
+        )));
+        assert!(is_system_path(Path::new(
+            "proj/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.webp"
+        )));
+        assert!(is_system_path(Path::new("proj/res/drawable/btn.png")));
+        assert!(is_system_path(Path::new("node_modules/pkg/logo.png")));
+        assert!(is_system_path(Path::new("$RECYCLE.BIN/S-1/photo.jpg")));
+    }
+
+    #[test]
+    fn keeps_real_media_paths() {
+        assert!(!has_hidden_component(Path::new("2024/IMG_0001.JPG")));
+        assert!(!is_system_path(Path::new("2024/IMG_0001.JPG")));
+        assert!(!is_system_path(Path::new("旅行/海边日落.jpg")));
+        // A folder literally named `res` is only junk inside a resource tree.
+        assert!(!is_system_path(Path::new("photos/res/beach.jpg")));
+        assert!(!is_system_path(Path::new("movies/holiday.mp4")));
+    }
 }
 
 /// Format file size to human-readable string

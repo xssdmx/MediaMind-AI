@@ -732,6 +732,20 @@ impl<'a> MediaAssetRepository<'a> {
         })
     }
 
+    /// Delete several assets in one statement. Derived rows (frames,
+    /// embeddings, collection items) are removed by the schema's cascades.
+    pub fn delete_by_ids(&self, ids: &[i64]) -> Result<usize, MediaMindError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.db.with_conn(|conn| {
+            let placeholders = vec!["?"; ids.len()].join(",");
+            let sql = format!("DELETE FROM media_asset WHERE id IN ({})", placeholders);
+            let affected = conn.execute(&sql, rusqlite::params_from_iter(ids.iter()))?;
+            Ok(affected)
+        })
+    }
+
     pub fn mark_offline(&self, source_id: &str) -> Result<(), MediaMindError> {
         self.db.with_conn(|conn| {
             conn.execute(
@@ -1276,6 +1290,26 @@ impl<'a> TaskRepository<'a> {
                 total += stmt.execute(rusqlite::params![id])?;
             }
             Ok(total)
+        })
+    }
+
+    /// Delete every task row for the given assets, whatever the status.
+    ///
+    /// Used when the assets themselves are removed (non-media files pruned by
+    /// a scan): `media_task.asset_id` is ON DELETE SET NULL, so leaving rows
+    /// behind would show asset-less failures in the Task Center.
+    pub fn delete_all_for_assets(&self, asset_ids: &[i64]) -> Result<usize, MediaMindError> {
+        if asset_ids.is_empty() {
+            return Ok(0);
+        }
+        self.db.with_conn(|conn| {
+            let placeholders = vec!["?"; asset_ids.len()].join(",");
+            let sql = format!(
+                "DELETE FROM media_task WHERE asset_id IN ({})",
+                placeholders
+            );
+            let affected = conn.execute(&sql, rusqlite::params_from_iter(asset_ids.iter()))?;
+            Ok(affected)
         })
     }
 

@@ -465,6 +465,20 @@ impl TaskEngine {
                     tracing::info!("Dropped task {} for offline asset {}", task_id, asset_id);
                     return Ok(());
                 }
+                Ok(Some(asset))
+                    if crate::scanner::scanner::is_ignored_path(&asset.relative_path) =>
+                {
+                    // Hidden/system file indexed before the scanner filters
+                    // existed (app icons, `.photoslibrary` derivatives, …).
+                    // Failing it would only add noise to the failure list.
+                    let _ = task_repo.delete(task_id);
+                    tracing::info!(
+                        "Dropped task {} for non-media path {}",
+                        task_id,
+                        asset.relative_path
+                    );
+                    return Ok(());
+                }
                 _ => {}
             }
         }
