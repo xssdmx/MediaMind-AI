@@ -1,7 +1,7 @@
 import React from 'react';
 import { useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Play, Pause, ListChecks } from 'lucide-react';
+import { Play, Pause, ListChecks, HardDrive, Loader2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useIndexingStore } from '../stores';
 import { useT } from '../i18n';
@@ -34,6 +34,42 @@ const IndexingStatus: React.FC = () => {
     progress: number;
   } | null>(null);
   const latestProgressTs = useRef<number>(0);
+
+  // Scan state: persists until the scan completes, not just a transient toast.
+  const [scanning, setScanning] = React.useState(false);
+  const [scanInfo, setScanInfo] = React.useState<{
+    phase: string;
+    processed: number;
+    total: number;
+    currentFile: string | null;
+  } | null>(null);
+
+  // Listen for scan lifecycle events so the top bar reflects scanning too.
+  useEffect(() => {
+    const unStarted = listen<string>('scan-started', () => {
+      setScanning(true);
+      setScanInfo(null);
+    });
+    const unProgress = listen<any>('scan-progress', (e) => {
+      const p = e.payload;
+      setScanning(true);
+      setScanInfo({
+        phase: p.phase ?? 'scanning',
+        processed: p.processed ?? 0,
+        total: p.total_files ?? 0,
+        currentFile: p.current_file ?? null,
+      });
+    });
+    const unCompleted = listen<any>('scan-completed', () => {
+      setScanning(false);
+      setScanInfo(null);
+    });
+    return () => {
+      unStarted.then((f) => f());
+      unProgress.then((f) => f());
+      unCompleted.then((f) => f());
+    };
+  }, []);
 
   // React to `task-event` broadcasts from the engine. We show whichever stage
   // last emitted a Progress event, and clear on Completed.
@@ -143,8 +179,11 @@ const IndexingStatus: React.FC = () => {
     }
   };
 
-  // If the library is completely empty there's nothing to show in this bar.
-  if (!isRunning && progress && progress.total_assets === 0) {
+  // Show the bar when indexing OR scanning is active, or when the library has
+  // assets (so the user can start indexing). Hide only when completely idle
+  // with an empty library.
+  const hasWork = isRunning || scanning || (progress && progress.total_assets > 0);
+  if (!hasWork) {
     return null;
   }
 
@@ -171,6 +210,29 @@ const IndexingStatus: React.FC = () => {
           </>
         )}
       </button>
+
+      {/* Scan status: shown while a source is being scanned/refreshed. */}
+      {scanning && (
+        <div className="flex items-center gap-2 text-xs shrink-0">
+          <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
+          <HardDrive className="w-3.5 h-3.5 text-blue-400" />
+          <span className="text-blue-300">
+            {scanInfo
+              ? scanInfo.phase === 'discovering'
+                ? t('Discovering files…')
+                : t('Scanning: {done}/{total}', {
+                    done: scanInfo.processed,
+                    total: scanInfo.total,
+                  })
+              : t('Scanning source…')}
+          </span>
+          {scanInfo?.currentFile && (
+            <span className="text-surface-500 truncate max-w-[200px]" title={scanInfo.currentFile}>
+              {scanInfo.currentFile}
+            </span>
+          )}
+        </div>
+      )}
 
       {progress && (
         <div className="flex-1 flex items-center gap-3">
