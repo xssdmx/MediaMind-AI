@@ -40,6 +40,9 @@
       "icons/icon.ico"
     ],
     "category": "Utility",
+    "macOS": {
+      "minimumSystemVersion": "13.4"
+    },
     "shortDescription": "Local-first AI Media Search & Management",
     "longDescription": "MediaMind AI helps you find anything in your photos and videos using natural language. Your media stays on your device - no cloud uploads needed."
   }

@@ -1,0 +1,15 @@
+# ort 2.0.0-rc.14 only ships a CoreML build for macOS, and that build was
+# compiled against the macOS 13.4 SDK. rustc defaults aarch64-apple-darwin to
+# a deployment target of 11.0, so clang lowers the library's availability
+# checks to `___isPlatformVersionAtLeast`, which macOS 11's libSystem does not
+# provide:
+#
+#   Undefined symbols for architecture arm64:
+#     "___isPlatformVersionAtLeast", referenced from:
+#         onnxruntime::coreml::util::CoreMLVersion() in libort_sys-*.rlib
+#
+# Linking with the same minimum version the prebuilt binaries were built for
+# fixes it. Keep this in sync with `bundle.macOS.minimumSystemVersion` in
+# tauri.conf.json so the app does not claim to support older systems.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.4"
