@@ -2100,7 +2100,7 @@ const SettingsPage: React.FC = () => {
     if (preset === 'balanced') {
       patchVideo({
         mode: 'fast',
-        max_frames: 240,
+        max_frames: 100,
         min_interval_ms: 2000,
         frame_width: 320,
         dedup_threshold: 5,
@@ -2111,8 +2111,8 @@ const SettingsPage: React.FC = () => {
     } else if (preset === 'precise') {
       patchVideo({
         mode: 'scene',
-        max_frames: 480,
-        min_interval_ms: 1000,
+        max_frames: 100,
+        min_interval_ms: 2000,
         frame_width: 480,
         dedup_threshold: 4,
         scene_threshold: 0.25,
@@ -2122,7 +2122,7 @@ const SettingsPage: React.FC = () => {
     } else {
       patchVideo({
         mode: 'fast',
-        max_frames: 120,
+        max_frames: 60,
         min_interval_ms: 5000,
         frame_width: 240,
         dedup_threshold: 8,
@@ -2398,7 +2398,7 @@ const SettingsPage: React.FC = () => {
                   <input
                     type="number"
                     min={10}
-                    max={600}
+                    max={100}
                     value={videoSettings.max_frames}
                     onChange={(e) => patchVideo({ max_frames: Number(e.target.value) })}
                     className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
@@ -2409,7 +2409,7 @@ const SettingsPage: React.FC = () => {
                   <span className="text-surface-400 text-xs">{t('Minimum interval (seconds)')}</span>
                   <input
                     type="number"
-                    min={0.5}
+                    min={2}
                     max={60}
                     step={0.5}
                     value={videoSettings.min_interval_ms / 1000}
