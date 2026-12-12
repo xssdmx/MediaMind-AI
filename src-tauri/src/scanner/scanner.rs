@@ -102,8 +102,15 @@ impl MediaScanner {
         // its size and modification time match the database. Changed files get
         // refreshed metadata and their derived data (thumbnail, AI vectors)
         // invalidated so the next indexing pass regenerates them.
+        //
+        // Rows land in small batches: a folder of multi-GB videos takes minutes
+        // to hash over USB, and writing nothing until the very end (or losing
+        // everything on an interrupted scan) makes it look like no files were
+        // found at all.
         let mut batch = Vec::new();
-        let batch_size = 500;
+        let batch_size = 50;
+        let flush_interval = std::time::Duration::from_secs(5);
+        let mut last_flush = Instant::now();
         let mut processed = 0i64;
         let mut new_count = 0i64;
         let mut updated_count = 0i64;
@@ -179,8 +186,9 @@ impl MediaScanner {
                     new_count += 1;
                     progress.new_files = new_count;
 
-                    if batch.len() >= batch_size {
+                    if batch.len() >= batch_size || last_flush.elapsed() >= flush_interval {
                         self.flush_batch(&mut batch)?;
+                        last_flush = Instant::now();
                     }
                 }
             }

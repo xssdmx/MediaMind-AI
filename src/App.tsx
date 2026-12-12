@@ -100,7 +100,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // must not overwrite it with an unfiltered page here (that made a rescan
   // look like it cleared the active source filter).
   useEffect(() => {
-    const unlisten = listen('scan-completed', async () => {
+    const refreshCounts = async () => {
       try {
         const [sourcesData, statsData] = await Promise.all([listSources(), getStats()]);
         setSources(sourcesData);
@@ -108,9 +108,19 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       } catch (err) {
         console.error('Failed to refresh after scan:', err);
       }
+    };
+    const unlisten = listen('scan-completed', refreshCounts);
+    // Counts also move while a long scan flushes rows in batches.
+    let lastRefresh = 0;
+    const unlistenProgress = listen('scan-progress', () => {
+      const now = Date.now();
+      if (now - lastRefresh < 3000) return;
+      lastRefresh = now;
+      refreshCounts();
     });
     return () => {
       unlisten.then((f) => f());
+      unlistenProgress.then((f) => f());
     };
   }, [setSources, setStats]);
 
@@ -183,30 +193,25 @@ const AllMediaPage: React.FC = () => {
     ? results.map((r) => r.asset!).filter(Boolean)
     : assets;
 
-  const loadFirstPage = useCallback(async () => {
-    setLoading(true);
-    try {
-      const mediaType = filter.mediaType ?? undefined;
-      const sourceId = filter.sourceId ?? undefined;
-      const folder = filter.folder ?? undefined;
-      const [data, count] = await Promise.all([
-        getAssets({
-          sourceId,
-          mediaType,
-          folder,
-          sortBy: filter.sortBy as AssetSortBy,
-          sortOrder: filter.sortOrder,
-          limit: PAGE_SIZE,
-          offset: 0,
-        }),
-        getAssetCount(sourceId, mediaType, folder),
-      ]);
-      setAssets(data);
-      setTotal(count);
-      setHasMore(data.length < count);
-    } finally {
-      setLoading(false);
-    }
+  const fetchFirstPage = useCallback(async () => {
+    const mediaType = filter.mediaType ?? undefined;
+    const sourceId = filter.sourceId ?? undefined;
+    const folder = filter.folder ?? undefined;
+    const [data, count] = await Promise.all([
+      getAssets({
+        sourceId,
+        mediaType,
+        folder,
+        sortBy: filter.sortBy as AssetSortBy,
+        sortOrder: filter.sortOrder,
+        limit: PAGE_SIZE,
+        offset: 0,
+      }),
+      getAssetCount(sourceId, mediaType, folder),
+    ]);
+    setAssets(data);
+    setTotal(count);
+    setHasMore(data.length < count);
   }, [
     filter.mediaType,
     filter.sourceId,
@@ -214,8 +219,16 @@ const AllMediaPage: React.FC = () => {
     filter.sortBy,
     filter.sortOrder,
     setAssets,
-    setLoading,
   ]);
+
+  const loadFirstPage = useCallback(async () => {
+    setLoading(true);
+    try {
+      await fetchFirstPage();
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchFirstPage, setLoading]);
 
   useEffect(() => {
     loadFirstPage();
@@ -231,6 +244,25 @@ const AllMediaPage: React.FC = () => {
       unlisten.then((f) => f());
     };
   }, [loadFirstPage]);
+
+  // Long scans (multi-GB videos, slow drives) flush rows in batches, so refresh
+  // quietly as they land instead of leaving the grid empty until the very end.
+  useEffect(() => {
+    let lastRefresh = 0;
+    const unlisten = listen('scan-progress', async () => {
+      const now = Date.now();
+      if (now - lastRefresh < 3000) return;
+      lastRefresh = now;
+      try {
+        await fetchFirstPage();
+      } catch {
+        // Transient read errors during a scan are not fatal for the grid.
+      }
+    });
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, [fetchFirstPage]);
 
   // Refresh the folder list whenever the source scope changes.
   useEffect(() => {
