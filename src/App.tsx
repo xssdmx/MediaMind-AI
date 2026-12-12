@@ -53,6 +53,8 @@ import {
   cancelIndexing,
   getTaskCenter,
   retryFailedTasks,
+  dismissFailedTask,
+  retryFailedTask,
   listRecentTasks,
   listFailedTasks,
   pickDirectory,
@@ -1737,22 +1739,38 @@ const TaskCenterPage: React.FC = () => {
             {failed.length > 0 ? ` (${failed.length})` : ''}
           </h2>
           {failed.length > 0 && (
-            <button
-              onClick={() =>
-                run(async () => {
-                  const n = await retryFailedTasks();
-                  setNote(
-                    n > 0
-                      ? t('Re-queued {n} failed tasks', { n })
-                      : t('No failed tasks to retry'),
-                  );
-                })
-              }
-              disabled={busy}
-              className="bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50 px-3 py-1 rounded-md text-xs"
-            >
-              {t('Retry failed')}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() =>
+                  run(async () => {
+                    const n = await retryFailedTasks();
+                    setNote(
+                      n > 0
+                        ? t('Re-queued {n} failed tasks', { n })
+                        : t('No failed tasks to retry'),
+                    );
+                  })
+                }
+                disabled={busy}
+                className="bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50 px-3 py-1 rounded-md text-xs"
+              >
+                {t('Retry all')}
+              </button>
+              <button
+                onClick={() =>
+                  run(async () => {
+                    for (const task of failed) {
+                      await dismissFailedTask(task.id);
+                    }
+                    setNote(t('Dismissed all failed tasks'));
+                  })
+                }
+                disabled={busy}
+                className="bg-surface-800 text-surface-400 hover:bg-surface-700 disabled:opacity-50 px-3 py-1 rounded-md text-xs"
+              >
+                {t('Dismiss all')}
+              </button>
+            </div>
           )}
         </div>
         {failed.length === 0 ? (
@@ -1765,7 +1783,7 @@ const TaskCenterPage: React.FC = () => {
                 className="bg-red-500/5 border border-red-500/20 rounded-lg px-3 py-2"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-surface-200 truncate">
+                  <span className="text-xs text-surface-200 truncate flex-1">
                     <span className="text-red-300">
                       {t(STAGE_LABELS[task.task_type] ?? task.task_type)}
                     </span>
@@ -1775,9 +1793,35 @@ const TaskCenterPage: React.FC = () => {
                         ? t('asset #{id}', { id: task.asset_id })
                         : '—')}
                   </span>
-                  <span className="text-[11px] text-surface-500 shrink-0">
-                    {new Date(task.updated_at * 1000).toLocaleTimeString()}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() =>
+                        run(async () => {
+                          await retryFailedTask(task.id);
+                        })
+                      }
+                      disabled={busy}
+                      className="text-[11px] px-2 py-0.5 rounded bg-surface-700 text-surface-300 hover:bg-surface-600 disabled:opacity-50"
+                      title={t('Retry this task')}
+                    >
+                      {t('Retry')}
+                    </button>
+                    <button
+                      onClick={() =>
+                        run(async () => {
+                          await dismissFailedTask(task.id);
+                        })
+                      }
+                      disabled={busy}
+                      className="text-[11px] px-2 py-0.5 rounded bg-surface-800 text-surface-500 hover:bg-surface-700 hover:text-surface-300 disabled:opacity-50"
+                      title={t('Dismiss — remove from the failure list')}
+                    >
+                      {t('Dismiss')}
+                    </button>
+                    <span className="text-[11px] text-surface-500 ml-1">
+                      {new Date(task.updated_at * 1000).toLocaleTimeString()}
+                    </span>
+                  </div>
                 </div>
                 <p className="text-[11px] text-red-300/80 mt-1 break-words">
                   {task.error_message ?? t('(no error message recorded)')}
