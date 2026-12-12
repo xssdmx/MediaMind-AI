@@ -288,6 +288,13 @@ const zhPhrases: Record<string, string> = {
     '删除合集“{name}”？媒体文件不会被删除。',
   'This collection is empty. Open any asset and add it to this collection.':
     '这个合集是空的。打开任意素材并将其加入此合集。',
+  'This collection is empty. Click "+ Add assets" to add media.':
+    '这个合集是空的。点击"+ 添加素材"来添加媒体。',
+  '+ Add assets': '+ 添加素材',
+  'Add assets to collection': '添加素材到合集',
+  'Filter by filename…': '按文件名筛选…',
+  'Added': '已添加',
+  'No assets found': '没有找到素材',
 
   // ---- Duplicates ----
   'Duplicates': '重复项',

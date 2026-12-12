@@ -25,6 +25,7 @@ import {
   createCollection,
   getCollection,
   getCollectionItems,
+  addToCollection,
   removeFromCollection,
   renameCollection,
   deleteCollection,
@@ -1066,6 +1067,14 @@ const CollectionDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState('');
+  // Asset picker state
+  const [showPicker, setShowPicker] = useState(false);
+  const [pickerAssets, setPickerAssets] = useState<MediaAsset[]>([]);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerOffset, setPickerOffset] = useState(0);
+  const [pickerHasMore, setPickerHasMore] = useState(true);
+  const PICKER_PAGE = 60;
 
   const load = useCallback(async () => {
     if (!collectionId) return;
@@ -1108,6 +1117,44 @@ const CollectionDetailPage: React.FC = () => {
     navigate('/collections');
   };
 
+  // Load a page of assets for the picker, excluding ones already in the collection.
+  const loadPickerPage = async (offset: number, append: boolean) => {
+    setPickerLoading(true);
+    try {
+      const data = await getAssets({
+        sortBy: 'imported' as AssetSortBy,
+        sortOrder: 'desc',
+        limit: PICKER_PAGE,
+        offset,
+      });
+      setPickerAssets((prev) => (append ? [...prev, ...data] : data));
+      setPickerOffset(offset + data.length);
+      setPickerHasMore(data.length >= PICKER_PAGE);
+    } finally {
+      setPickerLoading(false);
+    }
+  };
+
+  const openPicker = () => {
+    setShowPicker(true);
+    setPickerSearch('');
+    setPickerOffset(0);
+    loadPickerPage(0, false);
+  };
+
+  // Client-side filename filter for the picker.
+  const filteredPickerAssets = pickerSearch
+    ? pickerAssets.filter((a) => a.filename.toLowerCase().includes(pickerSearch.toLowerCase()))
+    : pickerAssets;
+
+  const handleAddAsset = async (asset: MediaAsset) => {
+    if (!collectionId || !asset.id) return;
+    await addToCollection(collectionId, asset.id);
+    setAssets((prev) => [...prev, asset]);
+  };
+
+  const existingIds = new Set(assets.map((a) => a.id));
+
   return (
     <div className="p-6">
       <button
@@ -1144,17 +1191,25 @@ const CollectionDetailPage: React.FC = () => {
             </button>
           </div>
         )}
-        <button
-          onClick={handleDelete}
-          className="text-red-400 hover:text-red-300 text-sm"
-        >
-          {t('Delete collection')}
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={openPicker}
+            className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+          >
+            {t('+ Add assets')}
+          </button>
+          <button
+            onClick={handleDelete}
+            className="text-red-400 hover:text-red-300 text-sm"
+          >
+            {t('Delete collection')}
+          </button>
+        </div>
       </div>
 
       {assets.length === 0 && !loading ? (
         <div className="text-center py-16 text-surface-500">
-          {t('This collection is empty. Open any asset and add it to this collection.')}
+          {t('This collection is empty. Click "+ Add assets" to add media.')}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
@@ -1176,6 +1231,84 @@ const CollectionDetailPage: React.FC = () => {
         </div>
       )}
       {loading && <div className="text-surface-500 text-sm">{t('Loading...')}</div>}
+
+      {/* Asset picker modal */}
+      {showPicker && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-6">
+          <div className="bg-surface-900 border border-surface-700 rounded-xl w-full max-w-4xl max-h-[80vh] flex flex-col">
+            <div className="flex items-center justify-between p-4 border-b border-surface-700">
+              <h2 className="text-lg font-semibold text-white">{t('Add assets to collection')}</h2>
+              <button
+                onClick={() => setShowPicker(false)}
+                className="text-surface-400 hover:text-white text-xl leading-none"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-4 border-b border-surface-700">
+              <input
+                type="text"
+                value={pickerSearch}
+                onChange={(e) => setPickerSearch(e.target.value)}
+                placeholder={t('Filter by filename…')}
+                className="w-full bg-surface-800 border border-surface-700 rounded-lg px-4 py-2 text-white outline-none"
+                autoFocus
+              />
+            </div>
+            <div className="flex-1 overflow-auto p-4">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
+                {filteredPickerAssets.map((asset) => {
+                  const inCollection = existingIds.has(asset.id);
+                  return (
+                    <div key={asset.id} className="relative group">
+                      <div className="aspect-square bg-surface-800 rounded-lg overflow-hidden">
+                        {asset.thumbnail_path ? (
+                          <img
+                            src={fileUrl(asset.thumbnail_path)}
+                            alt={asset.filename}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-surface-600 text-xs">
+                            {t('No preview')}
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-xs text-surface-400 truncate mt-1">{asset.filename}</p>
+                      <button
+                        onClick={() => !inCollection && handleAddAsset(asset)}
+                        disabled={inCollection}
+                        className={`mt-1 w-full text-xs py-1 rounded ${
+                          inCollection
+                            ? 'bg-surface-700 text-surface-500 cursor-default'
+                            : 'bg-primary-600 hover:bg-primary-500 text-white'
+                        }`}
+                      >
+                        {inCollection ? t('Added') : t('Add')}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              {filteredPickerAssets.length === 0 && !pickerLoading && (
+                <div className="text-center py-8 text-surface-500">{t('No assets found')}</div>
+              )}
+              {pickerHasMore && !pickerSearch && (
+                <div className="text-center mt-4">
+                  <button
+                    onClick={() => loadPickerPage(pickerOffset, true)}
+                    disabled={pickerLoading}
+                    className="text-primary-400 hover:text-primary-300 text-sm disabled:text-surface-500"
+                  >
+                    {pickerLoading ? t('Loading...') : t('Load more')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
