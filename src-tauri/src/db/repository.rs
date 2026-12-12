@@ -1427,6 +1427,32 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
+    /// Dismiss a single failed task (delete the row so it no longer blocks retries).
+    pub fn dismiss_failed_task(&self, task_id: i64) -> Result<bool, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let affected = conn.execute(
+                "DELETE FROM media_task WHERE id = ?1 AND status = 'failed'",
+                rusqlite::params![task_id],
+            )?;
+            Ok(affected > 0)
+        })
+    }
+
+    /// Retry a single failed task (reset it to pending).
+    pub fn retry_failed_task(&self, task_id: i64) -> Result<bool, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_conn(|conn| {
+            let affected = conn.execute(
+                "UPDATE media_task
+                    SET status = 'pending', retry_count = retry_count + 1,
+                        error_message = NULL, updated_at = ?1
+                  WHERE id = ?2 AND status = 'failed'",
+                rusqlite::params![now, task_id],
+            )?;
+            Ok(affected > 0)
+        })
+    }
+
     /// The single task currently marked `running`, if any. Cheaper than
     /// subscribing to the broadcast channel; useful when a fresh client wants
     /// to know what's in flight right now.

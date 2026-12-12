@@ -103,6 +103,27 @@ pub async fn retry_failed_tasks(state: State<'_, Arc<AppState>>) -> Result<i64, 
     TaskRepository::new(&db).retry_all_failed()
 }
 
+/// Dismiss a single failed task so it no longer appears in the failure list
+/// or blocks bulk retries.
+#[tauri::command]
+pub async fn dismiss_failed_task(
+    state: State<'_, Arc<AppState>>,
+    task_id: i64,
+) -> Result<bool, MediaMindError> {
+    let db = state.db.read().await;
+    TaskRepository::new(&db).dismiss_failed_task(task_id)
+}
+
+/// Retry a single failed task.
+#[tauri::command]
+pub async fn retry_failed_task(
+    state: State<'_, Arc<AppState>>,
+    task_id: i64,
+) -> Result<bool, MediaMindError> {
+    let db = state.db.read().await;
+    TaskRepository::new(&db).retry_failed_task(task_id)
+}
+
 /// Get current indexing progress
 #[tauri::command]
 pub async fn get_index_progress(

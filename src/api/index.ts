@@ -250,6 +250,16 @@ export async function listFailedTasks(limit?: number): Promise<FailedTask[]> {
   return invoke('list_failed_tasks', { limit: limit ?? null });
 }
 
+/** Dismiss a single failed task (remove it from the failure list). */
+export async function dismissFailedTask(taskId: number): Promise<boolean> {
+  return invoke('dismiss_failed_task', { taskId });
+}
+
+/** Retry a single failed task. */
+export async function retryFailedTask(taskId: number): Promise<boolean> {
+  return invoke('retry_failed_task', { taskId });
+}
+
 /** Buffered backend log lines (oldest first) for the Task Center terminal. */
 export async function getLogs(limit?: number, level?: string): Promise<LogEntry[]> {
   return invoke('get_logs', { limit: limit ?? null, level: level ?? null });

@@ -184,6 +184,8 @@ pub fn run() {
             commands::tasks::queue_indexing_range,
             commands::tasks::queue_single_asset,
             commands::tasks::retry_failed_tasks,
+            commands::tasks::dismiss_failed_task,
+            commands::tasks::retry_failed_task,
             commands::tasks::get_index_progress,
             commands::tasks::is_indexing,
             commands::tasks::get_task_center,
