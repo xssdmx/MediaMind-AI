@@ -769,11 +769,12 @@ impl<'a> MediaAssetRepository<'a> {
     /// Find duplicate files by hash
     pub fn find_duplicates(&self) -> Result<Vec<Vec<MediaAsset>>, MediaMindError> {
         self.db.with_conn(|conn| {
+            // Select the hash itself — `SELECT m1.*` would return the id in
+            // column 0 and the lookup below would never match any group.
             let mut stmt = conn.prepare(
-                r#"SELECT m1.* FROM media_asset m1
-                   INNER JOIN media_asset m2 ON m1.file_hash = m2.file_hash AND m1.id < m2.id
-                   WHERE m1.file_hash IS NOT NULL AND m1.status = 'active'
-                   GROUP BY m1.file_hash
+                r#"SELECT file_hash FROM media_asset
+                   WHERE file_hash IS NOT NULL AND file_hash != '' AND status = 'active'
+                   GROUP BY file_hash
                    HAVING COUNT(*) > 1"#,
             )?;
             let groups: Vec<String> = stmt
