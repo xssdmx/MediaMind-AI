@@ -1366,6 +1366,33 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
+    /// Failed tasks with their asset filename, most-recent-first.
+    ///
+    /// Used by the Task Center's failure list: after an indexing run the user
+    /// needs to see *which file* failed and *why*, not just a count.
+    pub fn list_failed(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<(MediaTask, Option<String>)>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT t.id, t.asset_id, t.source_id, t.task_type, t.status,
+                        t.retry_count, t.max_retries, t.error_message, t.progress,
+                        t.payload, t.created_at, t.updated_at, a.filename
+                   FROM media_task t
+                   LEFT JOIN media_asset a ON a.id = t.asset_id
+                  WHERE t.status = 'failed'
+                  ORDER BY t.id DESC LIMIT ?1",
+            )?;
+            let rows = stmt
+                .query_map(rusqlite::params![limit], |row| {
+                    Ok((Self::read_task(row)?, row.get::<_, Option<String>>(12)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
     /// The single task currently marked `running`, if any. Cheaper than
     /// subscribing to the broadcast channel; useful when a fresh client wants
     /// to know what's in flight right now.

@@ -17,6 +17,7 @@ pub mod db;
 pub mod error;
 pub mod ffmpeg;
 pub mod fs;
+pub mod logging;
 pub mod metadata;
 pub mod process;
 pub mod scanner;
@@ -31,6 +32,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::{Emitter, Manager};
+use tracing_subscriber::prelude::*;
 use tracing_subscriber::EnvFilter;
 /// Shared application state
 pub struct AppState {
@@ -78,11 +80,15 @@ fn default_config_path() -> PathBuf {
 /// Tauri application entry point
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Initialize tracing
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+    // Initialize tracing. The registry keeps the usual stderr output (useful
+    // with `RUST_LOG` and during development) and adds a ring-buffer layer
+    // that streams the same events into the Task Center terminal, so a
+    // packaged build can still show why something failed.
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer())
+        .with(logging::AppLogLayer::new())
         .try_init();
 
     // Get paths
@@ -114,6 +120,9 @@ pub fn run() {
                 let window = app.get_webview_window("main").unwrap();
                 window.open_devtools();
             }
+
+            // Stream log lines to the Task Center terminal.
+            logging::attach(app.handle().clone());
 
             // Forward background task events (including per-frame video
             // progress) to the webview. Without this the engine's broadcast
@@ -180,6 +189,10 @@ pub fn run() {
             commands::tasks::get_task_center,
             commands::tasks::set_task_type_paused,
             commands::tasks::list_recent_tasks,
+            commands::tasks::list_failed_tasks,
+            // Diagnostics
+            logging::get_logs,
+            logging::clear_logs,
             // Video indexing
             commands::video::get_video_settings,
             commands::video::set_video_settings,

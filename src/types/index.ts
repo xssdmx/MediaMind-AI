@@ -117,6 +117,7 @@ export interface TaskCenter {
   paused_types: string[];
   stages: TaskStageStat[];
   current: CurrentTask | null;
+  failed_total: number;
 }
 
 export interface TaskRow {
@@ -128,6 +129,25 @@ export interface TaskRow {
   error_message: string | null;
   retry_count: number;
   updated_at: number;
+}
+
+export interface FailedTask {
+  id: number;
+  asset_id: number | null;
+  filename: string | null;
+  task_type: string;
+  error_message: string | null;
+  retry_count: number;
+  updated_at: number;
+}
+
+/** One line in the in-app terminal (mirrors the backend `app-log` event). */
+export interface LogEntry {
+  seq: number;
+  ts: string;
+  level: string;
+  target: string;
+  message: string;
 }
 
 export interface AssetTaskState {

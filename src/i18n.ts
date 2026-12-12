@@ -559,6 +559,20 @@ const zhPhrases: Record<string, string> = {
   'Exported {n}, failed {m}.': '已导出 {n} 项，失败 {m} 项。',
   'Exported to {dir}': '已导出到 {dir}',
   'Export failed.': '导出失败。',
+  'Task log': '任务日志',
+  'Engine and ffmpeg output — use this to diagnose failures.':
+    '索引引擎与 ffmpeg 输出——用于排查失败原因。',
+  '{n} warnings/errors': '{n} 条警告/错误',
+  'Info': '信息',
+  'Warn': '警告',
+  'Auto-scroll': '自动滚动',
+  'Expand': '展开',
+  'Collapse': '收起',
+  'No log output yet. Start indexing to see progress and errors here.':
+    '暂无日志输出。开始索引后，这里会显示进度和错误。',
+  'Failed items': '失败项',
+  'No failed items.': '没有失败项。',
+  '(no error message recorded)': '（未记录错误信息）',
 };
 
 export type I18nKey = keyof typeof messages;

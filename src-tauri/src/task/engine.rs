@@ -346,8 +346,22 @@ impl TaskEngine {
                     continue;
                 }
 
-                if !force && task_repo.active_exists(asset_id, tt)? {
-                    continue;
+                // A single unreadable/corrupt row must not abort the whole
+                // queue: log it and move on to the next candidate.
+                if !force {
+                    match task_repo.active_exists(asset_id, tt) {
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(e) => {
+                            tracing::warn!(
+                                "Could not check queue state for asset {} / {}: {} — skipping",
+                                asset_id,
+                                tt,
+                                e
+                            );
+                            continue;
+                        }
+                    }
                 }
                 if force {
                     let _ = task_repo.delete_by_asset_and_type(asset_id, tt);

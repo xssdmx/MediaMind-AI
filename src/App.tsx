@@ -7,6 +7,7 @@ import MediaCard from './components/MediaCard';
 import AssetDetail from './components/AssetDetail';
 import AddSourceModal from './components/AddSourceModal';
 import IndexingStatus from './components/IndexingStatus';
+import LogTerminal from './components/LogTerminal';
 import { useT } from './i18n';
 import { useSourcesStore, useAssetsStore, useUIStore, useSearchStore, useFavoritesStore, useSettingsStore } from './stores';
 import {
@@ -53,6 +54,7 @@ import {
   getTaskCenter,
   retryFailedTasks,
   listRecentTasks,
+  listFailedTasks,
   pickDirectory,
   exportAssets,
   getVideoSettings,
@@ -61,7 +63,7 @@ import {
   cleanupOrphans,
   AssetSortBy,
 } from './api';
-import { MediaAsset, TaskCenter, TaskRow, VideoIndexSettings, StoragePaths, CleanupReport } from './types';
+import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 
@@ -1357,6 +1359,7 @@ const TaskCenterPage: React.FC = () => {
   const t = useT();
   const [data, setData] = useState<TaskCenter | null>(null);
   const [recent, setRecent] = useState<TaskRow[]>([]);
+  const [failed, setFailed] = useState<FailedTask[]>([]);
   const [busy, setBusy] = useState(false);
   const [ffmpegOk, setFfmpegOk] = useState<boolean | null>(null);
   const [modelReady, setModelReady] = useState<boolean | null>(null);
@@ -1364,9 +1367,14 @@ const TaskCenterPage: React.FC = () => {
 
   const load = async () => {
     try {
-      const [tc, rows] = await Promise.all([getTaskCenter(), listRecentTasks(30)]);
+      const [tc, rows, fails] = await Promise.all([
+        getTaskCenter(),
+        listRecentTasks(30),
+        listFailedTasks(100),
+      ]);
       setData(tc);
       setRecent(rows);
+      setFailed(fails);
     } catch {
       /* ignore transient errors */
     }
@@ -1599,6 +1607,70 @@ const TaskCenterPage: React.FC = () => {
             </div>
           );
         })}
+      </div>
+
+      {/* Live backend terminal — makes failures diagnosable in packaged builds. */}
+      <div className="mt-6">
+        <LogTerminal />
+      </div>
+
+      {/* Failed items: which file failed, and why. */}
+      <div className="mt-6">
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-white font-semibold text-sm">
+            {t('Failed items')}
+            {failed.length > 0 ? ` (${failed.length})` : ''}
+          </h2>
+          {failed.length > 0 && (
+            <button
+              onClick={() =>
+                run(async () => {
+                  const n = await retryFailedTasks();
+                  setNote(
+                    n > 0
+                      ? t('Re-queued {n} failed tasks', { n })
+                      : t('No failed tasks to retry'),
+                  );
+                })
+              }
+              disabled={busy}
+              className="bg-surface-800 text-surface-300 hover:bg-surface-700 disabled:opacity-50 px-3 py-1 rounded-md text-xs"
+            >
+              {t('Retry failed')}
+            </button>
+          )}
+        </div>
+        {failed.length === 0 ? (
+          <p className="text-sm text-surface-500">{t('No failed items.')}</p>
+        ) : (
+          <div className="space-y-1.5">
+            {failed.map((task) => (
+              <div
+                key={task.id}
+                className="bg-red-500/5 border border-red-500/20 rounded-lg px-3 py-2"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-surface-200 truncate">
+                    <span className="text-red-300">
+                      {t(STAGE_LABELS[task.task_type] ?? task.task_type)}
+                    </span>
+                    {' · '}
+                    {task.filename ??
+                      (task.asset_id
+                        ? t('asset #{id}', { id: task.asset_id })
+                        : '—')}
+                  </span>
+                  <span className="text-[11px] text-surface-500 shrink-0">
+                    {new Date(task.updated_at * 1000).toLocaleTimeString()}
+                  </span>
+                </div>
+                <p className="text-[11px] text-red-300/80 mt-1 break-words">
+                  {task.error_message ?? t('(no error message recorded)')}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Recent tasks with failure reasons */}

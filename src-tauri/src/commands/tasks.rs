@@ -146,6 +146,9 @@ pub struct TaskCenter {
     /// Center's "Current activity" panel shows so the user can see exactly
     /// which file is being processed right now.
     pub current: Option<CurrentTask>,
+    /// Failed rows across every stage. Kept separate from `stages` so the UI
+    /// can badge the failure list without summing client-side.
+    pub failed_total: i64,
 }
 
 /// Pause or resume a single task type without stopping the whole queue.
@@ -255,6 +258,7 @@ pub async fn get_task_center(
     Ok(TaskCenter {
         is_running,
         paused_types,
+        failed_total: stages.iter().map(|s| s.failed).sum(),
         stages,
         current,
     })
@@ -274,6 +278,44 @@ pub struct TaskRow {
     pub error_message: Option<String>,
     pub retry_count: i64,
     pub updated_at: i64,
+}
+
+/// A failed task with the file name attached, as shown in the Task Center's
+/// "Failed items" list. `error_message` is the reason that was persisted when
+/// the task failed (missing ffmpeg, unwritable cache, unreadable file, …).
+#[derive(Debug, Serialize)]
+pub struct FailedTaskRow {
+    pub id: i64,
+    pub asset_id: Option<i64>,
+    pub filename: Option<String>,
+    pub task_type: String,
+    pub error_message: Option<String>,
+    pub retry_count: i64,
+    pub updated_at: i64,
+}
+
+/// Failed tasks, newest first. This is the list the user asked for after a
+/// run: every file that could not be indexed, with the reason.
+#[tauri::command]
+pub async fn list_failed_tasks(
+    state: State<'_, Arc<AppState>>,
+    limit: Option<i64>,
+) -> Result<Vec<FailedTaskRow>, MediaMindError> {
+    let db = state.db.read().await;
+    let limit = limit.unwrap_or(100).min(500);
+    let rows = TaskRepository::new(&db).list_failed(limit)?;
+    Ok(rows
+        .into_iter()
+        .map(|(task, filename)| FailedTaskRow {
+            id: task.id.unwrap_or(0),
+            asset_id: task.asset_id,
+            filename,
+            task_type: task.task_type,
+            error_message: task.error_message,
+            retry_count: task.retry_count,
+            updated_at: task.updated_at,
+        })
+        .collect())
 }
 
 /// Recent tasks ordered by most-recent-first. The limit is capped at 200 so

@@ -83,8 +83,9 @@ impl ThumbnailGenerator {
         source_path: &Path,
         asset_id: i64,
     ) -> Result<Vec<(ThumbnailSize, PathBuf)>, MediaMindError> {
-        // Ensure output directory exists
-        std::fs::create_dir_all(&self.config.output_dir)?;
+        // Ensure the cache directory exists *and* accepts writes before doing
+        // any decoding work.
+        self.ensure_output_dir()?;
 
         let img = image::open(source_path)
             .map_err(|e| MediaMindError::Image(format!("Failed to open image: {}", e)))?;
@@ -148,63 +149,47 @@ impl ThumbnailGenerator {
 
     /// Generate a video poster at all three tiers.
     ///
-    /// A single frame is extracted with ffmpeg at the large tier, then
-    /// downscaled to medium/small with the `image` crate so we only invoke
-    /// ffmpeg once per video. Returns the medium-tier path (stored in the DB).
+    /// A single frame is decoded once at the large tier, then downscaled to
+    /// medium/small with the `image` crate so we only invoke ffmpeg once per
+    /// video. Returns the medium-tier path (stored in the DB).
+    ///
+    /// The frame is captured through ffmpeg's *stdout* (`image2pipe`) instead
+    /// of letting the image2 muxer open a path. That was the source of the
+    /// recurring macOS failure
+    ///
+    /// ```text
+    /// Error opening output file …/thumbnails/109_1280.jpg.
+    /// Error opening output files: Invalid argument
+    /// ```
+    ///
+    /// where ffmpeg cannot open the destination (sandboxed/read-only
+    /// `Application Support`, stale file, quota) and returns EINVAL. Decoding
+    /// into memory takes the destination away from ffmpeg entirely, so a bad
+    /// cache directory can no longer abort the thumbnail stage.
     pub fn generate_video_thumbnails(
         &self,
         video_path: &Path,
         asset_id: i64,
         timestamp_secs: Option<f64>,
     ) -> Result<PathBuf, MediaMindError> {
-        std::fs::create_dir_all(&self.config.output_dir)?;
+        self.ensure_output_dir()?;
 
+        let timestamp = timestamp_secs.unwrap_or(0.0);
+        let frame = self.decode_video_frame(video_path, timestamp)?;
+
+        // Write the large tier first; the DB only ever points at the medium
+        // tier, so a failure here cannot leave a dangling thumbnail path.
         let large_path = self
             .config
             .output_dir
             .join(format!("{}_1280.jpg", asset_id));
-        let timestamp = timestamp_secs.unwrap_or(0.0);
+        save_jpeg(&frame, &large_path, self.config.jpeg_quality)?;
 
-        let result = crate::process::command("ffmpeg")
-            .args([
-                "-y",
-                "-ss",
-                &timestamp.to_string(),
-                "-i",
-                video_path.to_string_lossy().as_ref(),
-                "-vframes",
-                "1",
-                "-vf",
-                "scale=1280:-2",
-                "-q:v",
-                "2",
-                large_path.to_string_lossy().as_ref(),
-            ])
-            .output();
-
-        match result {
-            Ok(output) if output.status.success() && large_path.exists() => {}
-            Ok(output) => {
-                return Err(MediaMindError::Thumbnail(format!(
-                    "ffmpeg failed: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                )))
-            }
-            Err(e) => {
-                return Err(MediaMindError::Thumbnail(format!(
-                    "Failed to run ffmpeg: {} (is ffmpeg installed?)",
-                    e
-                )))
-            }
-        }
-
-        // Downscale the extracted poster into the smaller tiers.
-        let img = image::open(&large_path)
-            .map_err(|e| MediaMindError::Image(format!("Failed to open poster: {}", e)))?;
-        let (w, h) = img.dimensions();
+        // Downscale the decoded poster into the smaller tiers.
+        let (w, h) = frame.dimensions();
         for px in [THUMB_MEDIUM, THUMB_SMALL] {
             let dims = calculate_thumbnail_dims(w, h, px);
-            let resized = img.resize(dims.0, dims.1, image::imageops::FilterType::Lanczos3);
+            let resized = frame.resize(dims.0, dims.1, image::imageops::FilterType::Lanczos3);
             let path = self
                 .config
                 .output_dir
@@ -213,6 +198,158 @@ impl ThumbnailGenerator {
         }
 
         Ok(self.config.output_dir.join(format!("{}_480.jpg", asset_id)))
+    }
+
+    /// Make sure the cache directory exists *and* is writable.
+    ///
+    /// `create_dir_all` succeeding is not proof of writability: on macOS a
+    /// sandboxed or permission-restricted `Application Support` can exist
+    /// while every write fails. Probing with a real file turns that into one
+    /// actionable message instead of a per-asset ffmpeg error storm.
+    pub fn ensure_output_dir(&self) -> Result<(), MediaMindError> {
+        let dir = &self.config.output_dir;
+        std::fs::create_dir_all(dir).map_err(|e| {
+            MediaMindError::Thumbnail(format!(
+                "Cannot create thumbnail directory {}: {}",
+                dir.display(),
+                e
+            ))
+        })?;
+
+        let probe = dir.join(format!(
+            ".mm-write-probe-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        match std::fs::File::create(&probe) {
+            Ok(file) => {
+                drop(file);
+                let _ = std::fs::remove_file(&probe);
+                Ok(())
+            }
+            Err(e) => Err(MediaMindError::Thumbnail(format!(
+                "Thumbnail cache {} is not writable: {}. Fix the folder permissions or move the cache to another location in Settings → Storage.",
+                dir.display(),
+                e
+            ))),
+        }
+    }
+
+    /// Decode one video frame into memory.
+    ///
+    /// Tries the requested timestamp, then `t = 0` (keyframe seeking can
+    /// legitimately return nothing for truncated files), then a last-resort
+    /// uniquely named temp file. Errors carry the tail of ffmpeg's stderr so
+    /// the task panel says *why* instead of just "thumbnail failed".
+    fn decode_video_frame(
+        &self,
+        video_path: &Path,
+        timestamp: f64,
+    ) -> Result<image::DynamicImage, MediaMindError> {
+        let video_arg = video_path.to_string_lossy().to_string();
+        let mut last_error = String::from("no frame was decoded");
+
+        for ts in [timestamp, 0.0] {
+            let output = crate::process::command("ffmpeg")
+                .args([
+                    "-hide_banner",
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    &ts.to_string(),
+                    "-i",
+                    video_arg.as_str(),
+                    "-frames:v",
+                    "1",
+                    // Force 8-bit 4:2:0: 10-bit HDR sources otherwise make
+                    // the mjpeg encoder fail, which used to look like a
+                    // mysterious "Invalid argument".
+                    "-vf",
+                    "scale=1280:-2,format=yuv420p",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "-q:v",
+                    "2",
+                    "pipe:1",
+                ])
+                .output();
+
+            match output {
+                Ok(out) if out.status.success() && !out.stdout.is_empty() => {
+                    match image::load_from_memory(&out.stdout) {
+                        Ok(img) => return Ok(img),
+                        Err(e) => last_error = format!("decoded frame is unreadable: {}", e),
+                    }
+                }
+                Ok(out) => last_error = stderr_tail(&out.stderr),
+                Err(e) => {
+                    last_error = format!("failed to launch ffmpeg: {} (is ffmpeg installed?)", e)
+                }
+            }
+        }
+
+        // Last resort: a fresh file name sidesteps whatever made the original
+        // destination unopenable.
+        let tmp = self.config.output_dir.join(format!(
+            ".mm-poster-{}-{}.jpg",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let output = crate::process::command("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-y",
+                "-ss",
+                "0",
+                "-i",
+                video_arg.as_str(),
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                "-f",
+                "image2",
+                "-vf",
+                "scale=1280:-2,format=yuv420p",
+                "-q:v",
+                "2",
+                tmp.to_string_lossy().as_ref(),
+            ])
+            .output();
+
+        let result = match output {
+            Ok(out) if out.status.success() => match image::open(&tmp) {
+                Ok(img) => Ok(img),
+                Err(e) => {
+                    last_error = format!("ffmpeg wrote an unreadable file: {}", e);
+                    Err(())
+                }
+            },
+            Ok(out) => {
+                last_error = stderr_tail(&out.stderr);
+                Err(())
+            }
+            Err(e) => {
+                last_error = format!("failed to launch ffmpeg: {}", e);
+                Err(())
+            }
+        };
+        let _ = std::fs::remove_file(&tmp);
+
+        match result {
+            Ok(img) => Ok(img),
+            Err(()) => Err(MediaMindError::Thumbnail(format!(
+                "Could not decode a frame from {}: {}",
+                video_path.display(),
+                last_error
+            ))),
+        }
     }
 
     /// Extract key frames from a video for semantic indexing.
@@ -232,7 +369,7 @@ impl ThumbnailGenerator {
         min_interval_ms: i64,
         frame_width: u32,
     ) -> Result<Vec<KeyframeInfo>, MediaMindError> {
-        std::fs::create_dir_all(&self.config.output_dir)?;
+        self.ensure_output_dir()?;
 
         let timestamps =
             select_keyframe_timestamps(duration_ms.unwrap_or(0), max_frames, min_interval_ms);
@@ -259,6 +396,8 @@ impl ThumbnailGenerator {
                 let filter = format!("fps={:.6},{}", fps, scale);
                 let output = crate::process::command("ffmpeg")
                     .args([
+                        "-hide_banner",
+                        "-nostdin",
                         "-y",
                         "-i",
                         video_arg.as_str(),
@@ -272,8 +411,8 @@ impl ThumbnailGenerator {
                     ])
                     .output();
 
-                if let Ok(out) = output {
-                    if out.status.success() {
+                match output {
+                    Ok(out) if out.status.success() => {
                         for (idx, ts_ms) in timestamps.iter().enumerate() {
                             let frame_path = self
                                 .config
@@ -290,12 +429,23 @@ impl ThumbnailGenerator {
                             return Ok(keyframes);
                         }
                     }
+                    // Fall through to the per-timestamp path, but say why so
+                    // the task terminal is not silent about it.
+                    Ok(out) => tracing::warn!(
+                        "Keyframe batch extraction failed for {}: {}",
+                        video_path.display(),
+                        stderr_tail(&out.stderr)
+                    ),
+                    Err(e) => {
+                        tracing::warn!("Could not run ffmpeg for {}: {}", video_path.display(), e)
+                    }
                 }
             }
         }
 
         // Fallback: seek per timestamp. Used for clips with unknown duration
         // or when the single-pass decode fails.
+        let mut reported_failure = false;
         for (idx, ts_ms) in timestamps.iter().enumerate() {
             let frame_path = self
                 .config
@@ -305,6 +455,8 @@ impl ThumbnailGenerator {
             let timestamp_secs = (*ts_ms as f64) / 1000.0;
             let result = crate::process::command("ffmpeg")
                 .args([
+                    "-hide_banner",
+                    "-nostdin",
                     "-y",
                     "-ss",
                     &timestamp_secs.to_string(),
@@ -320,12 +472,31 @@ impl ThumbnailGenerator {
                 ])
                 .output();
 
-            if let Ok(output) = result {
-                if output.status.success() && frame_path.exists() {
+            match result {
+                Ok(output) if output.status.success() && frame_path.exists() => {
                     keyframes.push(KeyframeInfo {
                         timestamp_ms: *ts_ms,
                         thumbnail_path: Some(frame_path),
                     });
+                }
+                Ok(output) => {
+                    // Report once per video: hundreds of identical lines
+                    // would drown the terminal.
+                    if !reported_failure {
+                        reported_failure = true;
+                        tracing::warn!(
+                            "Keyframe extraction failed for {} at {}ms: {}",
+                            video_path.display(),
+                            ts_ms,
+                            stderr_tail(&output.stderr)
+                        );
+                    }
+                }
+                Err(e) => {
+                    if !reported_failure {
+                        reported_failure = true;
+                        tracing::warn!("Could not run ffmpeg for {}: {}", video_path.display(), e);
+                    }
                 }
             }
         }
@@ -348,7 +519,7 @@ impl ThumbnailGenerator {
         duration_ms: i64,
     ) -> Result<Vec<KeyframeInfo>, MediaMindError> {
         let max_frames = max_frames.clamp(1, 600);
-        std::fs::create_dir_all(&self.config.output_dir)?;
+        self.ensure_output_dir()?;
 
         let temp_dir = self.config.output_dir.join(format!("scenes_{}", asset_id));
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -364,6 +535,8 @@ impl ThumbnailGenerator {
         );
         let output = crate::process::command("ffmpeg")
             .args([
+                "-hide_banner",
+                "-nostdin",
                 "-y",
                 "-i",
                 video_arg.as_str(),
@@ -379,7 +552,17 @@ impl ThumbnailGenerator {
 
         let output = match output {
             Ok(o) if o.status.success() => o,
-            _ => {
+            Ok(o) => {
+                tracing::warn!(
+                    "Scene detection failed for {}: {}",
+                    video_path.display(),
+                    stderr_tail(&o.stderr)
+                );
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                return Ok(Vec::new());
+            }
+            Err(e) => {
+                tracing::warn!("Could not run ffmpeg for {}: {}", video_path.display(), e);
                 let _ = std::fs::remove_dir_all(&temp_dir);
                 return Ok(Vec::new());
             }
@@ -462,7 +645,9 @@ pub struct KeyframeInfo {
 /// Encode a `DynamicImage` to a JPEG file at the given quality.
 fn save_jpeg(img: &image::DynamicImage, path: &Path, quality: u8) -> Result<(), MediaMindError> {
     use image::codecs::jpeg::JpegEncoder;
-    let file = std::fs::File::create(path)?;
+    let file = std::fs::File::create(path).map_err(|e| {
+        MediaMindError::Thumbnail(format!("Cannot write thumbnail {}: {}", path.display(), e))
+    })?;
     let mut encoder = JpegEncoder::new_with_quality(file, quality);
     let rgb = img.to_rgb8();
     encoder
@@ -472,8 +657,34 @@ fn save_jpeg(img: &image::DynamicImage, path: &Path, quality: u8) -> Result<(), 
             rgb.height(),
             image::ExtendedColorType::Rgb8,
         )
-        .map_err(|e| MediaMindError::Thumbnail(format!("Failed to encode jpeg: {}", e)))?;
+        .map_err(|e| {
+            MediaMindError::Thumbnail(format!(
+                "Failed to encode jpeg for {}: {}",
+                path.display(),
+                e
+            ))
+        })?;
     Ok(())
+}
+
+/// Last few lines of ffmpeg's stderr, compacted for task error rows.
+fn stderr_tail(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return "ffmpeg failed without a message".to_string();
+    }
+    let tail = lines[lines.len().saturating_sub(5)..].join(" | ");
+    if tail.chars().count() > 700 {
+        let cut: String = tail.chars().take(700).collect();
+        format!("{}…", cut)
+    } else {
+        tail
+    }
 }
 
 /// Calculate thumbnail dimensions maintaining aspect ratio

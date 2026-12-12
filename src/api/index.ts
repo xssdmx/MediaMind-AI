@@ -12,6 +12,8 @@ import {
   IndexProgress,
   TaskCenter,
   TaskRow,
+  FailedTask,
+  LogEntry,
   DbStats,
   ModelInfo,
   ModelCatalog,
@@ -241,6 +243,20 @@ export async function retryFailedTasks(): Promise<number> {
 
 export async function listRecentTasks(limit?: number): Promise<TaskRow[]> {
   return invoke('list_recent_tasks', { limit: limit ?? null });
+}
+
+/** Failed tasks with the file name and the persisted reason. */
+export async function listFailedTasks(limit?: number): Promise<FailedTask[]> {
+  return invoke('list_failed_tasks', { limit: limit ?? null });
+}
+
+/** Buffered backend log lines (oldest first) for the Task Center terminal. */
+export async function getLogs(limit?: number, level?: string): Promise<LogEntry[]> {
+  return invoke('get_logs', { limit: limit ?? null, level: level ?? null });
+}
+
+export async function clearLogs(): Promise<void> {
+  return invoke('clear_logs');
 }
 
 export async function stopIndexing() {
