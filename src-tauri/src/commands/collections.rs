@@ -93,6 +93,21 @@ pub async fn add_to_collection(
     repo.add_item(&collection_id, asset_id)
 }
 
+/// Add several assets to a collection in one call.
+#[tauri::command]
+pub async fn add_assets_to_collection(
+    state: State<'_, Arc<AppState>>,
+    collection_id: String,
+    asset_ids: Vec<i64>,
+) -> Result<i64, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = CollectionRepository::new(&db);
+    for asset_id in &asset_ids {
+        repo.add_item(&collection_id, *asset_id)?;
+    }
+    Ok(asset_ids.len() as i64)
+}
+
 /// Remove asset from collection
 #[tauri::command]
 pub async fn remove_from_collection(

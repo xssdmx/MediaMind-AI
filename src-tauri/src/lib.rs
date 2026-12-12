@@ -208,6 +208,7 @@ pub fn run() {
             commands::collections::rename_collection,
             commands::collections::get_collection,
             commands::collections::add_to_collection,
+            commands::collections::add_assets_to_collection,
             commands::collections::remove_from_collection,
             commands::collections::get_collection_items,
             commands::collections::export_assets,

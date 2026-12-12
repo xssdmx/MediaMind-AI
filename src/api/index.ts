@@ -345,6 +345,13 @@ export async function addToCollection(collectionId: string, assetId: number) {
   return invoke('add_to_collection', { collectionId, assetId });
 }
 
+export async function addAssetsToCollection(
+  collectionId: string,
+  assetIds: number[],
+): Promise<number> {
+  return invoke('add_assets_to_collection', { collectionId, assetIds });
+}
+
 export async function removeFromCollection(collectionId: string, assetId: number) {
   return invoke('remove_from_collection', { collectionId, assetId });
 }
