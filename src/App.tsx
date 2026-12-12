@@ -835,8 +835,25 @@ const TimelinePage: React.FC = () => {
       const groups = await getTimeline(undefined, TIMELINE_PAGE, offsetRef.current);
       const fetched = groups.reduce((n: number, g: any) => n + g.count, 0);
       offsetRef.current += fetched;
+
+      // Auto-expand groups that received new assets so the freshly loaded
+      // content is actually visible instead of being hidden behind the
+      // collapsed "+N more" button.
+      const newDates = groups.map((g: any) => g.date as string);
+      setExpanded((prev) => {
+        const next = { ...prev };
+        for (const d of newDates) next[d] = true;
+        return next;
+      });
+
       setTimeline((prev) => mergeGroups(prev, groups));
       setHasMore(fetched >= TIMELINE_PAGE);
+
+      if (fetched === 0) {
+        setHasMore(false);
+      }
+    } catch (err) {
+      console.error('Failed to load more timeline items:', err);
     } finally {
       setLoadingMore(false);
     }
