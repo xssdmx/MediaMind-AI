@@ -518,7 +518,7 @@ impl ThumbnailGenerator {
         frame_width: u32,
         duration_ms: i64,
     ) -> Result<Vec<KeyframeInfo>, MediaMindError> {
-        let max_frames = max_frames.clamp(1, 600);
+        let max_frames = max_frames.clamp(1, 100);
         self.ensure_output_dir()?;
 
         let temp_dir = self.config.output_dir.join(format!("scenes_{}", asset_id));
@@ -748,7 +748,7 @@ pub fn select_keyframe_timestamps(
     max_frames: usize,
     min_interval_ms: i64,
 ) -> Vec<i64> {
-    const HARD_CAP: usize = 600;
+    const HARD_CAP: usize = 100;
     const FALLBACK_STEP_MS: i64 = 5_000;
 
     if max_frames == 0 {
@@ -762,7 +762,7 @@ pub fn select_keyframe_timestamps(
         return (0..n as i64).map(|i| i * FALLBACK_STEP_MS).collect();
     }
 
-    let min_interval = min_interval_ms.max(500);
+    let min_interval = min_interval_ms.max(2_000);
     let by_interval = ((duration_ms as f64) / (min_interval as f64)).ceil() as usize;
     let n = by_interval.clamp(1, max_frames);
     if n == 1 {

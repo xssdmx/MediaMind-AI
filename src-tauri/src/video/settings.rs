@@ -51,7 +51,7 @@ impl Default for VideoIndexSettings {
     fn default() -> Self {
         Self {
             mode: VideoIndexMode::Fast,
-            max_frames: 240,
+            max_frames: 100,
             min_interval_ms: 2_000,
             frame_width: 320,
             dedup_threshold: 5,
@@ -66,8 +66,8 @@ impl VideoIndexSettings {
     /// Clamp values into safe ranges so a hand-edited config can never make the
     /// indexer allocate or decode without bound.
     pub fn sanitized(mut self) -> Self {
-        self.max_frames = self.max_frames.clamp(10, 600);
-        self.min_interval_ms = self.min_interval_ms.clamp(500, 60_000);
+        self.max_frames = self.max_frames.clamp(10, 100);
+        self.min_interval_ms = self.min_interval_ms.clamp(2_000, 60_000);
         self.frame_width = self.frame_width.clamp(160, 1280);
         self.dedup_threshold = self.dedup_threshold.clamp(0, 32);
         self.scene_threshold = self.scene_threshold.clamp(0.05, 0.95);
