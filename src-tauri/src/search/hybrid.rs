@@ -149,6 +149,8 @@ impl HybridSearchEngine {
         // Step 3: Score each candidate
         let mut results: Vec<SearchResult> = Vec::new();
         let mut best_semantic = 0.0f64;
+        let mut best_semantic_photo = 0.0f64;
+        let mut best_semantic_video = 0.0f64;
 
         for asset in &candidates {
             let asset_id = asset.id.unwrap_or(0);
@@ -196,6 +198,11 @@ impl HybridSearchEngine {
                 None => (0.0, None),
             };
             best_semantic = best_semantic.max(semantic_score);
+            if asset.media_type == "video" {
+                best_semantic_video = best_semantic_video.max(semantic_score);
+            } else {
+                best_semantic_photo = best_semantic_photo.max(semantic_score);
+            }
 
             // Resolve the matched frame's timestamp (videos only). Subtitle
             // hits provide a timestamp even when no frame vector matched.
@@ -261,17 +268,26 @@ impl HybridSearchEngine {
         // CLIP cosine for unrelated content sits around 0.2; keep a floor plus
         // a relative band around the best hit. Keyword-only mode keeps genuine
         // text/subtitle hits.
-        let floor = if pure_filter_query {
-            0.0
+        //
+        // Photos and videos are scored on different scales: a photo has a
+        // single embedding, while a video's score is the average of its best
+        // frames. Using one global floor lets a high-scoring photo suppress
+        // every video, so each type gets its own noise floor.
+        if pure_filter_query {
+            // No noise floor for pure-filter queries (e.g. "2026").
         } else if text_embedding.is_some() {
-            // Relative to the best *visual* match, not the best overall
-            // result: a strong filename hit would otherwise raise the floor
-            // above every semantic result.
-            (best_semantic * 0.8).max(0.18)
+            let photo_floor = (best_semantic_photo * 0.8).max(0.18);
+            let video_floor = (best_semantic_video * 0.8).max(0.18);
+            results.retain(|r| {
+                let f = match r.asset.as_ref().map(|a| a.media_type.as_str()) {
+                    Some("video") => video_floor,
+                    _ => photo_floor,
+                };
+                r.score >= f
+            });
         } else {
-            0.1
-        };
-        results.retain(|r| r.score >= floor);
+            results.retain(|r| r.score >= 0.1);
+        }
 
         // Limit results
         results.truncate(query.limit as usize);
