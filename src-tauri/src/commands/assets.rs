@@ -205,7 +205,7 @@ pub async fn get_timeline(
             FROM media_asset
             WHERE status = 'active'
               AND (?1 IS NULL OR source_id = ?1)
-            ORDER BY date DESC
+            ORDER BY CASE WHEN date = 'Unknown' THEN 1 ELSE 0 END, date DESC
             LIMIT ?2 OFFSET ?3
         )
         SELECT a.id, COALESCE(a.captured_at, a.modified_at) as asset_time
@@ -245,14 +245,26 @@ pub async fn get_timeline(
         groups.entry(date_str).or_default().push(asset_id);
     }
 
-    Ok(groups
+    // BTreeMap iterates in ascending key order; reverse to show newest
+    // dates first, and push the "Unknown" bucket to the end.
+    let mut result: Vec<TimelineGroup> = groups
         .into_iter()
         .map(|(date, asset_ids)| TimelineGroup {
             date,
             count: asset_ids.len() as i64,
             asset_ids,
         })
-        .collect())
+        .collect();
+    result.sort_by(|a, b| {
+        match (a.date.as_str(), b.date.as_str()) {
+            ("Unknown", "Unknown") => std::cmp::Ordering::Equal,
+            ("Unknown", _) => std::cmp::Ordering::Greater,
+            (_, "Unknown") => std::cmp::Ordering::Less,
+            _ => b.date.cmp(&a.date),
+        }
+    });
+
+    Ok(result)
 }
 
 /// Get assets by IDs
