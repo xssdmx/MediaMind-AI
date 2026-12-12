@@ -297,6 +297,12 @@ const zhPhrases: Record<string, string> = {
   'Filter by filename…': '按文件名筛选…',
   'Added': '已添加',
   'No assets found': '没有找到素材',
+  'Add to collection': '加入合集',
+  'All sources': '全部来源',
+  '{n} loaded': '已加载 {n} 项',
+  'New collection name': '新合集名称',
+  'No collections yet. Create one below.': '还没有合集，在下方新建一个。',
+  'Added {n} item(s) to “{name}”': '已将 {n} 项加入“{name}”',
 
   // ---- Duplicates ----
   'Duplicates': '重复项',

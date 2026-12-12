@@ -7,6 +7,7 @@ import MediaCard from './components/MediaCard';
 import AssetDetail from './components/AssetDetail';
 import AddSourceModal from './components/AddSourceModal';
 import IndexingStatus from './components/IndexingStatus';
+import CollectionPicker from './components/CollectionPicker';
 import LogTerminal from './components/LogTerminal';
 import { useT } from './i18n';
 import { useSourcesStore, useAssetsStore, useUIStore, useSearchStore, useFavoritesStore, useSettingsStore } from './stores';
@@ -69,6 +70,7 @@ import {
 import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
+import clsx from 'clsx';
 
 // Layout component shared across pages
 const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -190,6 +192,8 @@ const AllMediaPage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchMsg, setBatchMsg] = useState('');
+  // Asset ids waiting for a collection choice; null means the picker is closed.
+  const [collectionTargets, setCollectionTargets] = useState<number[] | null>(null);
   const lastSelectIdx = useRef<number | null>(null);
   const isSearching = query.trim().length > 0;
   const displayedAssets: MediaAsset[] = isSearching
@@ -546,6 +550,7 @@ const AllMediaPage: React.FC = () => {
                 onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
                 selectedIds={selectedIds}
                 onToggleSelect={toggleSelect}
+                onAssetAddToCollection={(a) => a.id && setCollectionTargets([a.id])}
               />
             </div>
           ))}
@@ -562,6 +567,7 @@ const AllMediaPage: React.FC = () => {
           }}
           selectedIds={selectedIds}
           onToggleSelect={toggleSelect}
+          onAssetAddToCollection={(a) => a.id && setCollectionTargets([a.id])}
           emptyMessage={isSearching ? t('No media matches your search.') : undefined}
         />
       )}
@@ -593,6 +599,13 @@ const AllMediaPage: React.FC = () => {
           </button>
           <button
             disabled={batchBusy}
+            onClick={() => setCollectionTargets(selectedIds)}
+            className="text-xs px-2.5 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 disabled:opacity-50 text-surface-200"
+          >
+            {t('Add to collection')}
+          </button>
+          <button
+            disabled={batchBusy}
             onClick={handleBatchExport}
             className="text-xs px-2.5 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-500 disabled:opacity-50 text-white"
           >
@@ -621,6 +634,16 @@ const AllMediaPage: React.FC = () => {
             {loadingMore ? t('Loading...') : t('Load more')}
           </button>
         </div>
+      )}
+
+      {collectionTargets && (
+        <CollectionPicker
+          assetIds={collectionTargets}
+          onClose={() => setCollectionTargets(null)}
+          onAdded={(name, count) => {
+            setBatchMsg(t('Added {n} item(s) to “{name}”', { n: count, name }));
+          }}
+        />
       )}
     </div>
   );
@@ -1074,6 +1097,9 @@ const CollectionDetailPage: React.FC = () => {
   const [pickerLoading, setPickerLoading] = useState(false);
   const [pickerOffset, setPickerOffset] = useState(0);
   const [pickerHasMore, setPickerHasMore] = useState(true);
+  const [pickerMediaType, setPickerMediaType] = useState<string | null>(null);
+  const [pickerSourceId, setPickerSourceId] = useState<string | null>(null);
+  const sources = useSourcesStore((s) => s.sources);
   const PICKER_PAGE = 60;
 
   const load = useCallback(async () => {
@@ -1117,11 +1143,18 @@ const CollectionDetailPage: React.FC = () => {
     navigate('/collections');
   };
 
-  // Load a page of assets for the picker, excluding ones already in the collection.
-  const loadPickerPage = async (offset: number, append: boolean) => {
+  // Load a page of assets for the picker using the active type/source filters.
+  const loadPickerPage = async (
+    offset: number,
+    append: boolean,
+    mediaType: string | null = pickerMediaType,
+    sourceId: string | null = pickerSourceId,
+  ) => {
     setPickerLoading(true);
     try {
       const data = await getAssets({
+        sourceId: sourceId ?? undefined,
+        mediaType: mediaType ?? undefined,
         sortBy: 'imported' as AssetSortBy,
         sortOrder: 'desc',
         limit: PICKER_PAGE,
@@ -1138,8 +1171,22 @@ const CollectionDetailPage: React.FC = () => {
   const openPicker = () => {
     setShowPicker(true);
     setPickerSearch('');
+    setPickerMediaType(null);
+    setPickerSourceId(null);
     setPickerOffset(0);
-    loadPickerPage(0, false);
+    loadPickerPage(0, false, null, null);
+  };
+
+  const changePickerMediaType = (mediaType: string | null) => {
+    setPickerMediaType(mediaType);
+    setPickerOffset(0);
+    loadPickerPage(0, false, mediaType, pickerSourceId);
+  };
+
+  const changePickerSource = (sourceId: string | null) => {
+    setPickerSourceId(sourceId);
+    setPickerOffset(0);
+    loadPickerPage(0, false, pickerMediaType, sourceId);
   };
 
   // Client-side filename filter for the picker.
@@ -1245,7 +1292,7 @@ const CollectionDetailPage: React.FC = () => {
                 ×
               </button>
             </div>
-            <div className="p-4 border-b border-surface-700">
+            <div className="p-4 border-b border-surface-700 space-y-2">
               <input
                 type="text"
                 value={pickerSearch}
@@ -1254,6 +1301,43 @@ const CollectionDetailPage: React.FC = () => {
                 className="w-full bg-surface-800 border border-surface-700 rounded-lg px-4 py-2 text-white outline-none"
                 autoFocus
               />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex gap-1">
+                  {[
+                    { label: t('All'), value: null },
+                    { label: t('Photos'), value: 'photo' },
+                    { label: t('Videos'), value: 'video' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      onClick={() => changePickerMediaType(opt.value)}
+                      className={clsx(
+                        'text-xs px-2.5 py-1 rounded-md transition-colors',
+                        pickerMediaType === opt.value
+                          ? 'bg-primary-600 text-white'
+                          : 'bg-surface-800 text-surface-300 hover:bg-surface-700',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <select
+                  value={pickerSourceId ?? ''}
+                  onChange={(e) => changePickerSource(e.target.value || null)}
+                  className="text-xs bg-surface-800 border border-surface-700 rounded-md px-2 py-1 text-surface-200 outline-none"
+                >
+                  <option value="">{t('All sources')}</option>
+                  {sources.map((s) => (
+                    <option key={s.source.id} value={s.source.id}>
+                      {s.source.display_name || s.source.root_path}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-xs text-surface-500 ml-auto">
+                  {t('{n} loaded', { n: filteredPickerAssets.length })}
+                </span>
+              </div>
             </div>
             <div className="flex-1 overflow-auto p-4">
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">

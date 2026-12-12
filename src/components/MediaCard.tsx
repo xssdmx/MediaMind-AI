@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Heart, ExternalLink, Clock, Info, Check } from 'lucide-react';
+import { Play, Heart, ExternalLink, Clock, Info, Check, Plus } from 'lucide-react';
 import { MediaAsset } from '../types';
 import { fileUrl, getAssetPath, thumbUrl } from '../api';
 import { useFavoritesStore } from '../stores';
@@ -16,6 +16,8 @@ interface MediaCardProps {
   selected?: boolean;
   /** Toggle selection; receives shift state for range selection. */
   onToggleSelect?: (shiftKey: boolean) => void;
+  /** Add this asset to a collection (opens the collection picker). */
+  onAddToCollection?: () => void;
   compact?: boolean;
 }
 
@@ -25,6 +27,7 @@ const MediaCard: React.FC<MediaCardProps> = ({
   onInfo,
   selected = false,
   onToggleSelect,
+  onAddToCollection,
   compact = false,
 }) => {
   const t = useT();
@@ -125,6 +128,20 @@ const MediaCard: React.FC<MediaCardProps> = ({
       >
         <Info className="w-4 h-4" />
       </button>
+
+      {/* Add to collection */}
+      {onAddToCollection && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onAddToCollection();
+          }}
+          title={t('Add to collection')}
+          className="absolute top-2 right-10 p-1.5 rounded-full bg-black/40 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all hover:bg-black/60 text-white"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+      )}
 
       {/* Favorite button */}
       <button

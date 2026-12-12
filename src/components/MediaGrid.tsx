@@ -15,6 +15,8 @@ interface MediaGridProps {
   selectedIds?: number[];
   /** Toggle selection; shift enables range selection in the parent. */
   onToggleSelect?: (asset: MediaAsset, shiftKey: boolean) => void;
+  /** Add a single asset to a collection from the card hover action. */
+  onAssetAddToCollection?: (asset: MediaAsset) => void;
   emptyMessage?: string;
 }
 
@@ -25,6 +27,7 @@ const MediaGrid: React.FC<MediaGridProps> = ({
   onAssetInfo,
   selectedIds,
   onToggleSelect,
+  onAssetAddToCollection,
   emptyMessage,
 }) => {
   const t = useT();
@@ -69,6 +72,9 @@ const MediaGrid: React.FC<MediaGridProps> = ({
               onToggleSelect && asset.id
                 ? (shiftKey) => onToggleSelect(asset, shiftKey)
                 : undefined
+            }
+            onAddToCollection={
+              onAssetAddToCollection ? () => onAssetAddToCollection(asset) : undefined
             }
           />
         </div>

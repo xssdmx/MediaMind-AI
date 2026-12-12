@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock, RefreshCw, Plus } from 'lucide-react';
+import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock, RefreshCw, Plus, Layers } from 'lucide-react';
 import { MediaAsset, MediaSourceInfo, MovieMeta, AssetIndexStatus } from '../types';
 import {
   getAssetPath,
@@ -17,6 +17,7 @@ import {
 } from '../api';
 import { useUIStore, useFavoritesStore, useSettingsStore } from '../stores';
 import { useT } from '../i18n';
+import CollectionPicker from './CollectionPicker';
 
 const STAGE_LABEL: Record<string, string> = {
   thumbnail: 'Thumbnail',
@@ -89,6 +90,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   const [tagInput, setTagInput] = React.useState('');
   const [tagsBusy, setTagsBusy] = React.useState(false);
   const [indexStatus, setIndexStatus] = React.useState<AssetIndexStatus | null>(null);
+  const [showCollectionPicker, setShowCollectionPicker] = React.useState(false);
 
   React.useEffect(() => {
     if (!isVideo || !asset.id) {
@@ -389,6 +391,14 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             <Download className="w-5 h-5" />
           </button>
           <button
+            onClick={() => setShowCollectionPicker(true)}
+            disabled={!asset.id}
+            className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors disabled:opacity-40"
+            title={t('Add to collection')}
+          >
+            <Layers className="w-5 h-5" />
+          </button>
+          <button
             onClick={handleReindex}
             disabled={reindexBusy}
             className="p-2.5 rounded-lg bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700 transition-colors disabled:opacity-40"
@@ -677,6 +687,17 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           </div>
         </div>
       </div>
+
+      {showCollectionPicker && asset.id && (
+        <CollectionPicker
+          assetIds={[asset.id]}
+          onClose={() => setShowCollectionPicker(false)}
+          onAdded={(name, count) => {
+            setActionMsg(t('Added {n} item(s) to “{name}”', { n: count, name }));
+            setTimeout(() => setActionMsg(null), 3000);
+          }}
+        />
+      )}
     </div>
   );
 };
