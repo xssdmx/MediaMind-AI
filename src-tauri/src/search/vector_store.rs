@@ -140,7 +140,9 @@ mod tests {
         let repo = MediaAssetRepository::new(&db);
         let a = MediaAsset::new("s1", "a.jpg", "a.jpg", MediaType::Photo);
         let b = MediaAsset::new("s1", "b.jpg", "b.jpg", MediaType::Photo);
-        (db, repo.insert(&a).unwrap(), repo.insert(&b).unwrap())
+        let a_id = repo.insert(&a).unwrap();
+        let b_id = repo.insert(&b).unwrap();
+        (db, a_id, b_id)
     }
 
     #[test]
