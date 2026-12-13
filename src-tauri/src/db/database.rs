@@ -203,4 +203,45 @@ mod tests {
         assert_eq!(got.embedding_dim, 512);
         assert_eq!(repo.list().unwrap().len(), 1);
     }
+
+    #[test]
+    fn claim_next_filters_by_asset_source_enabled() {
+        let db = memory_db();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO media_source (id, root_path, created_at, enabled) VALUES ('src1', '/tmp', 0, 1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO media_source (id, root_path, created_at, enabled) VALUES ('src2', '/tmp', 0, 0)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO media_asset (source_id, relative_path, filename, media_type) VALUES ('src1', 'a.jpg', 'a.jpg', 'photo')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO media_asset (source_id, relative_path, filename, media_type) VALUES ('src2', 'b.jpg', 'b.jpg', 'photo')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO media_task (asset_id, source_id, task_type, status, created_at, updated_at) VALUES (1, 'src1', 'thumbnail', 'pending', 0, 0)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO media_task (asset_id, source_id, task_type, status, created_at, updated_at) VALUES (2, 'src2', 'thumbnail', 'pending', 0, 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let repo = TaskRepository::new(&db);
+        // Only the enabled-source task should be claimable.
+        let claimed = repo.claim_next(None, &[]).unwrap();
+        assert!(claimed.is_some());
+        assert_eq!(claimed.unwrap().asset_id, Some(1));
+        // Second claim should return None (disabled source task is skipped).
+        assert!(repo.claim_next(None, &[]).unwrap().is_none());
+    }
 }

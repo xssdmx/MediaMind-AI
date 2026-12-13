@@ -1482,6 +1482,18 @@ impl<'a> TaskRepository<'a> {
                                      WHERE s.enabled = 0)",
                 [],
             );
+            // Tasks stuck in `pending` with retry_count >= max_retries can
+            // never be claimed (claim_next skips them). They were produced by
+            // older "retry" code that incremented retry_count past the limit.
+            // Move them back to `failed` so they surface in the failure list
+            // instead of silently rotting in the queue.
+            let _ = conn.execute(
+                "UPDATE media_task \
+                    SET status = 'failed', error_message = COALESCE(error_message, 'Retry limit reached'), \
+                        updated_at = ?1 \
+                  WHERE status = 'pending' AND retry_count >= max_retries",
+                rusqlite::params![now],
+            );
             Ok(affected as i64)
         })
     }
@@ -1516,14 +1528,20 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
-    /// Reset every `failed` row back to `pending` with an incremented retry
-    /// count. Used by the Task Center's "retry all failed" action.
+    /// Reset every `failed` row back to `pending`. Used by the Task Center's
+    /// "retry all failed" action.
+    ///
+    /// `retry_count` is reset to 0 rather than incremented: this is an explicit
+    /// user action, not an automatic retry loop, so the task gets a fresh
+    /// `max_retries` budget. Incrementing here would permanently strand tasks
+    /// in `pending` once `retry_count >= max_retries`, because `claim_next`
+    /// refuses to pick them up.
     pub fn retry_all_failed(&self) -> Result<i64, MediaMindError> {
         let now = chrono::Utc::now().timestamp();
         self.db.with_conn(|conn| {
             let affected = conn.execute(
                 "UPDATE media_task
-                    SET status = 'pending', retry_count = retry_count + 1,
+                    SET status = 'pending', retry_count = 0,
                         error_message = NULL, updated_at = ?1
                   WHERE status = 'failed'",
                 rusqlite::params![now],
@@ -1593,12 +1611,15 @@ impl<'a> TaskRepository<'a> {
     }
 
     /// Retry a single failed task (reset it to pending).
+    ///
+    /// See `retry_all_failed` for why `retry_count` is reset rather than
+    /// incremented.
     pub fn retry_failed_task(&self, task_id: i64) -> Result<bool, MediaMindError> {
         let now = chrono::Utc::now().timestamp();
         self.db.with_conn(|conn| {
             let affected = conn.execute(
                 "UPDATE media_task
-                    SET status = 'pending', retry_count = retry_count + 1,
+                    SET status = 'pending', retry_count = 0,
                         error_message = NULL, updated_at = ?1
                   WHERE id = ?2 AND status = 'failed'",
                 rusqlite::params![now, task_id],
