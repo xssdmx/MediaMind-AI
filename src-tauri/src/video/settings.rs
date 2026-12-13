@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn defaults_are_within_clamped_ranges() {
         let s = VideoIndexSettings::default().sanitized();
-        assert_eq!(s.max_frames, 240);
+        assert_eq!(s.max_frames, 100);
         assert_eq!(s.mode.as_str(), "fast");
     }
 
@@ -134,8 +134,8 @@ mod tests {
             ..Default::default()
         }
         .sanitized();
-        assert_eq!(s.max_frames, 600);
-        assert_eq!(s.min_interval_ms, 500);
+        assert_eq!(s.max_frames, 100);
+        assert_eq!(s.min_interval_ms, 2_000);
         assert_eq!(s.frame_width, 160);
         assert_eq!(s.dedup_threshold, 32);
         assert!((s.scene_threshold - 0.95).abs() < f32::EPSILON);

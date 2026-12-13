@@ -738,9 +738,9 @@ fn apply_orientation(img: image::DynamicImage, orientation: u8) -> image::Dynami
 /// Pick timestamps (in milliseconds) across a video.
 ///
 /// The count is driven by `min_interval_ms` (never denser), capped by
-/// `max_frames` (never more), so a 60-minute movie with a 2s minimum and a
-/// 240-frame cap lands at one frame every 30 seconds instead of every 4
-/// minutes. Always starts at `t=0`.
+/// `max_frames` (never more, and never above 100), so a 60-minute movie with a
+/// 2s minimum lands at one frame every 36 seconds instead of every 4 minutes.
+/// Always starts at `t=0`.
 ///
 /// This is pure (no ffmpeg) so it can be unit-tested without media binaries.
 pub fn select_keyframe_timestamps(
@@ -837,7 +837,7 @@ mod tests {
     fn scheduler_hard_caps_frame_count() {
         assert_eq!(
             select_keyframe_timestamps(3_600_000, 1000, 1_000).len(),
-            600
+            100
         );
     }
 
