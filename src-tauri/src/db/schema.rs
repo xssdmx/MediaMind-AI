@@ -54,6 +54,7 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             thumbnail_path TEXT,
             status TEXT DEFAULT 'active',
             ai_indexed INTEGER DEFAULT 0,
+            face_indexed INTEGER DEFAULT 0,
             FOREIGN KEY(source_id) REFERENCES media_source(id) ON DELETE CASCADE,
             UNIQUE(source_id, relative_path)
         );
@@ -348,6 +349,16 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         .any(|name| matches!(name, Ok(n) if n == "enabled"));
     if !has_enabled {
         conn.execute_batch("ALTER TABLE media_source ADD COLUMN enabled INTEGER DEFAULT 1")?;
+    }
+
+    // Migration v5: track which assets have already been scanned for faces.
+    // Without this an asset with zero faces would be re-analysed forever.
+    let has_face_indexed = conn
+        .prepare("PRAGMA table_info(media_asset)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .any(|name| matches!(name, Ok(n) if n == "face_indexed"));
+    if !has_face_indexed {
+        conn.execute_batch("ALTER TABLE media_asset ADD COLUMN face_indexed INTEGER DEFAULT 0")?;
     }
 
     Ok(())
