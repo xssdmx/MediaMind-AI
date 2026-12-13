@@ -518,6 +518,7 @@ impl<'a> MediaAssetRepository<'a> {
         source_id: Option<&str>,
         media_type: Option<&str>,
         folder: Option<&str>,
+        has_face: Option<bool>,
         sort_by: &str,
         sort_order: &str,
         limit: i64,
@@ -543,6 +544,15 @@ impl<'a> MediaAssetRepository<'a> {
                 sql.push_str(" AND substr(relative_path, 1, ?) = ?");
                 params.push(Box::new(prefix.chars().count() as i64));
                 params.push(Box::new(prefix));
+            }
+            match has_face {
+                Some(true) => sql.push_str(
+                    " AND EXISTS (SELECT 1 FROM media_face f WHERE f.asset_id = media_asset.id AND f.ignored = 0)",
+                ),
+                Some(false) => sql.push_str(
+                    " AND NOT EXISTS (SELECT 1 FROM media_face f WHERE f.asset_id = media_asset.id AND f.ignored = 0)",
+                ),
+                None => {}
             }
 
             let dir = if sort_order.eq_ignore_ascii_case("asc") {
@@ -587,6 +597,7 @@ impl<'a> MediaAssetRepository<'a> {
         source_id: Option<&str>,
         media_type: Option<&str>,
         folder: Option<&str>,
+        has_face: Option<bool>,
     ) -> Result<i64, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut sql = String::from("SELECT COUNT(*) FROM media_asset WHERE status = 'active'");
@@ -604,6 +615,15 @@ impl<'a> MediaAssetRepository<'a> {
                 sql.push_str(" AND substr(relative_path, 1, ?) = ?");
                 params.push(Box::new(prefix.chars().count() as i64));
                 params.push(Box::new(prefix));
+            }
+            match has_face {
+                Some(true) => sql.push_str(
+                    " AND EXISTS (SELECT 1 FROM media_face f WHERE f.asset_id = media_asset.id AND f.ignored = 0)",
+                ),
+                Some(false) => sql.push_str(
+                    " AND NOT EXISTS (SELECT 1 FROM media_face f WHERE f.asset_id = media_asset.id AND f.ignored = 0)",
+                ),
+                None => {}
             }
             let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|b| b.as_ref()).collect();
             let count: i64 =
@@ -2154,6 +2174,22 @@ impl<'a> FaceRepository<'a> {
                 rusqlite::params![asset_id],
             )?;
             Ok(())
+        })
+    }
+
+    pub fn get(&self, face_id: i64) -> Result<Option<MediaFace>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT f.id, f.asset_id, f.frame_id, mf.timestamp_ms, f.x, f.y, f.w, f.h,
+                        f.det_score, f.person_id, f.ignored, f.model_id, f.created_at
+                 FROM media_face f
+                 LEFT JOIN media_frame mf ON mf.id = f.frame_id
+                 WHERE f.id = ?1",
+            )?;
+            let face = stmt
+                .query_row(rusqlite::params![face_id], Self::read_face)
+                .ok();
+            Ok(face)
         })
     }
 

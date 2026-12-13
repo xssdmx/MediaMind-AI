@@ -19,6 +19,7 @@ pub async fn get_assets(
     source_id: Option<String>,
     media_type: Option<String>,
     folder: Option<String>,
+    has_face: Option<bool>,
     sort_by: Option<String>,
     sort_order: Option<String>,
     limit: Option<i64>,
@@ -30,6 +31,7 @@ pub async fn get_assets(
         source_id.as_deref(),
         media_type.as_deref(),
         folder.as_deref(),
+        has_face,
         sort_by.as_deref().unwrap_or("captured"),
         sort_order.as_deref().unwrap_or("desc"),
         limit.unwrap_or(100),
@@ -79,6 +81,7 @@ pub async fn get_asset_count(
     source_id: Option<String>,
     media_type: Option<String>,
     folder: Option<String>,
+    has_face: Option<bool>,
 ) -> Result<i64, MediaMindError> {
     let db = state.db.read().await;
     let repo = MediaAssetRepository::new(&db);
@@ -86,6 +89,7 @@ pub async fn get_asset_count(
         source_id.as_deref(),
         media_type.as_deref(),
         folder.as_deref(),
+        has_face,
     )
 }
 
