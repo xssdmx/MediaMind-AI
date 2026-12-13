@@ -1,11 +1,19 @@
 //! Density-based clustering (DBSCAN) over face embeddings.
 //!
 //! Faces are grouped purely by visual similarity within the local library —
-//! no external identity database is involved. The implementation is a plain
-//! O(n²) DBSCAN: each point's neighbourhood is computed at most once, so no
-//! distance matrix is ever materialised and memory stays O(n).
+//! no external identity database is involved.
+//!
+//! Performance: face counts in the tens of thousands make a naive O(n²) DBSCAN
+//! (recomputing cosine norms on every pair) take minutes on a single thread.
+//! Two optimisations bring it down to seconds:
+//!   1. Vectors are L2-normalised up front, so cosine distance collapses to
+//!      `1 - dot(a, b)` — no per-pair norm recomputation.
+//!   2. The all-pairs neighbour search is parallelised with rayon across the
+//!      available cores; only the cluster-expansion bookkeeping stays serial.
 
 use std::collections::VecDeque;
+
+use rayon::prelude::*;
 
 /// Clustering parameters. `eps` is a cosine-distance threshold: two faces are
 /// neighbours when `1 - cos(a, b) <= eps`.
@@ -30,39 +38,54 @@ impl Default for ClusterConfig {
 const UNVISITED: usize = usize::MAX;
 const NOISE: usize = usize::MAX - 1;
 
-fn cosine_distance(a: &[f32], b: &[f32]) -> f32 {
-    if a.len() != b.len() || a.is_empty() {
-        return 2.0;
-    }
+/// Cosine distance for *already L2-normalised* vectors: `1 - dot(a, b)`.
+/// Vectors are normalised once in `dbscan`, so the hot path skips the norm.
+#[inline]
+fn cosine_distance_normalised(a: &[f32], b: &[f32]) -> f32 {
     let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
-    let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
-    let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm_a == 0.0 || norm_b == 0.0 {
-        return 2.0;
-    }
-    (1.0 - dot / (norm_a * norm_b)).clamp(0.0, 2.0)
+    (1.0 - dot).clamp(0.0, 2.0)
 }
 
-fn region_query(vectors: &[Vec<f32>], point: usize, eps: f32) -> Vec<usize> {
-    let mut neighbours = Vec::new();
-    let target = &vectors[point];
-    for (index, candidate) in vectors.iter().enumerate() {
-        if cosine_distance(target, candidate) <= eps {
-            neighbours.push(index);
+fn l2_normalize(v: &mut [f32]) {
+    let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        for x in v.iter_mut() {
+            *x /= norm;
         }
     }
-    neighbours
 }
 
 /// Cluster normalized face embeddings. `ids[i]` is the database id of
 /// `vectors[i]`. Frames belong to the returned clusters; noise is dropped.
-pub fn dbscan(ids: &[i64], vectors: &[Vec<f32>], config: ClusterConfig) -> Vec<Vec<i64>> {
+///
+/// The input vectors are normalised in place.
+pub fn dbscan(ids: &[i64], vectors: &mut [Vec<f32>], config: ClusterConfig) -> Vec<Vec<i64>> {
     assert_eq!(ids.len(), vectors.len(), "ids and vectors must align");
     let n = vectors.len();
     if n < config.min_samples {
         return Vec::new();
     }
 
+    // 1. Normalise every vector once so cosine distance = 1 - dot.
+    vectors.iter_mut().for_each(|v| l2_normalize(v));
+
+    // 2. Precompute neighbour lists in parallel. With eps ≈ 0.4 each face has
+    //    few neighbours, so the total memory is O(n) rather than O(n²).
+    let neighbours: Vec<Vec<usize>> = (0..n)
+        .into_par_iter()
+        .map(|point| {
+            let target = &vectors[point];
+            let mut nb = Vec::new();
+            for (index, candidate) in vectors.iter().enumerate() {
+                if cosine_distance_normalised(target, candidate) <= config.eps {
+                    nb.push(index);
+                }
+            }
+            nb
+        })
+        .collect();
+
+    // 3. Standard DBSCAN expansion over the precomputed neighbour graph.
     let mut labels = vec![UNVISITED; n];
     let mut clusters: Vec<Vec<usize>> = Vec::new();
 
@@ -70,8 +93,8 @@ pub fn dbscan(ids: &[i64], vectors: &[Vec<f32>], config: ClusterConfig) -> Vec<V
         if labels[point] != UNVISITED {
             continue;
         }
-        let neighbours = region_query(vectors, point, config.eps);
-        if neighbours.len() < config.min_samples {
+        let point_neighbours = &neighbours[point];
+        if point_neighbours.len() < config.min_samples {
             labels[point] = NOISE;
             continue;
         }
@@ -80,7 +103,11 @@ pub fn dbscan(ids: &[i64], vectors: &[Vec<f32>], config: ClusterConfig) -> Vec<V
         clusters.push(Vec::new());
         labels[point] = cluster_id;
 
-        let mut seeds: VecDeque<usize> = neighbours.into_iter().filter(|&p| p != point).collect();
+        let mut seeds: VecDeque<usize> = point_neighbours
+            .iter()
+            .copied()
+            .filter(|&p| p != point)
+            .collect();
         while let Some(candidate) = seeds.pop_front() {
             if labels[candidate] == NOISE {
                 labels[candidate] = cluster_id;
@@ -90,9 +117,9 @@ pub fn dbscan(ids: &[i64], vectors: &[Vec<f32>], config: ClusterConfig) -> Vec<V
             }
             labels[candidate] = cluster_id;
 
-            let candidate_neighbours = region_query(vectors, candidate, config.eps);
+            let candidate_neighbours = &neighbours[candidate];
             if candidate_neighbours.len() >= config.min_samples {
-                for neighbour in candidate_neighbours {
+                for &neighbour in candidate_neighbours {
                     if labels[neighbour] == UNVISITED || labels[neighbour] == NOISE {
                         seeds.push_back(neighbour);
                     }
@@ -116,10 +143,7 @@ mod tests {
     use super::*;
 
     fn unit(mut v: Vec<f32>) -> Vec<f32> {
-        let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-        for x in &mut v {
-            *x /= norm;
-        }
+        l2_normalize(&mut v);
         v
     }
 
@@ -132,8 +156,8 @@ mod tests {
         let noise = unit(vec![0.0, 0.0, 0.7, 0.7]);
 
         let ids = vec![1, 2, 3, 4, 5];
-        let vectors = vec![a, b, c, d, noise];
-        let mut clusters = dbscan(&ids, &vectors, ClusterConfig::default());
+        let mut vectors = vec![a, b, c, d, noise];
+        let mut clusters = dbscan(&ids, &mut vectors, ClusterConfig::default());
         clusters.sort();
 
         assert_eq!(clusters.len(), 2);
@@ -144,7 +168,7 @@ mod tests {
     #[test]
     fn singleton_is_noise() {
         let ids = vec![1];
-        let vectors = vec![unit(vec![1.0, 0.0])];
-        assert!(dbscan(&ids, &vectors, ClusterConfig::default()).is_empty());
+        let mut vectors = vec![unit(vec![1.0, 0.0])];
+        assert!(dbscan(&ids, &mut vectors, ClusterConfig::default()).is_empty());
     }
 }

@@ -306,11 +306,11 @@ pub async fn recluster_faces(
     let db = state.db.read().await;
     let rows = FaceRepository::new(&db).list_embeddings()?;
     let ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
-    let vectors: Vec<Vec<f32>> = rows.into_iter().map(|(_, vector)| vector).collect();
+    let mut vectors: Vec<Vec<f32>> = rows.into_iter().map(|(_, vector)| vector).collect();
     let settings = face_settings::load(&db);
     let clusters = dbscan(
         &ids,
-        &vectors,
+        &mut vectors,
         ClusterConfig {
             eps: settings.eps,
             min_samples: settings.min_samples,

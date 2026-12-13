@@ -1046,8 +1046,23 @@ impl TaskEngine {
         }
 
         let leftover_ids: Vec<i64> = leftovers.iter().map(|(id, _)| *id).collect();
-        let leftover_vectors: Vec<Vec<f32>> = leftovers.into_iter().map(|(_, v)| v).collect();
-        let clusters = crate::ai::cluster::dbscan(&leftover_ids, &leftover_vectors, cluster_config);
+        let mut leftover_vectors: Vec<Vec<f32>> = leftovers.into_iter().map(|(_, v)| v).collect();
+
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "face_cluster".to_string(),
+            progress: 50.0,
+            current: Some(format!("clustering {} faces…", leftover_ids.len())),
+        });
+
+        // DBSCAN is CPU-bound (all-pairs neighbour search). Run it on the
+        // blocking pool so it does not stall the tokio worker that would
+        // otherwise be available to claim thumbnail/embedding tasks.
+        let cluster_config = cluster_config;
+        let clusters = tokio::task::spawn_blocking(move || {
+            crate::ai::cluster::dbscan(&leftover_ids, &mut leftover_vectors, cluster_config)
+        })
+        .await
+        .unwrap_or_default();
 
         let person_count = PersonRepository::new(db).apply_incremental(&assignments, &clusters)?;
 
