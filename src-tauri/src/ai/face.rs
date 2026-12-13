@@ -57,6 +57,8 @@ pub struct DetectedFace {
 pub struct AnalyzedFace {
     pub face: DetectedFace,
     pub embedding: Option<Vec<f32>>,
+    /// The 112×112 aligned crop, reused as the person cover image.
+    pub aligned: Option<image::RgbImage>,
 }
 
 /// Facade over the detector and the embedder. Cheap to construct; ONNX sessions
@@ -113,7 +115,8 @@ impl FaceAnalyzer {
         #[cfg(feature = "ai")]
         {
             let model_path = self.model_manager.model_path(EMBED_MODEL_ID)?;
-            imp::embed(&model_path, image, face)
+            let aligned = imp::align(image, face)?;
+            imp::embed_aligned(&model_path, &aligned)
         }
         #[cfg(not(feature = "ai"))]
         {
@@ -132,22 +135,33 @@ impl FaceAnalyzer {
 
         #[cfg(feature = "ai")]
         {
+            let det_path = self.model_manager.model_path(DET_MODEL_ID)?;
+            let embed_path = self.model_manager.model_path(EMBED_MODEL_ID)?;
             let mut image = image::open(image_path)
                 .map_err(|e| MediaMindError::Image(format!("Failed to open image: {e}")))?
                 .to_rgb8();
             image = limit_long_side(image, MAX_ANALYZE_SIDE);
 
-            let faces = self.detect(&image)?;
+            let faces = imp::detect(&det_path, &image)?;
             let (img_w, img_h) = image.dimensions();
             let mut out = Vec::with_capacity(faces.len());
             for face in faces {
                 let short_side = (face.w * img_w as f32).min(face.h * img_h as f32);
-                let embedding = if short_side >= MIN_FACE_PX {
-                    Some(self.embed(&image, &face)?)
+                if short_side >= MIN_FACE_PX {
+                    let aligned = imp::align(&image, &face)?;
+                    let embedding = imp::embed_aligned(&embed_path, &aligned)?;
+                    out.push(AnalyzedFace {
+                        face,
+                        embedding: Some(embedding),
+                        aligned: Some(aligned),
+                    });
                 } else {
-                    None
-                };
-                out.push(AnalyzedFace { face, embedding });
+                    out.push(AnalyzedFace {
+                        face,
+                        embedding: None,
+                        aligned: None,
+                    });
+                }
             }
             Ok(out)
         }
@@ -534,7 +548,7 @@ mod imp {
     }
 
     /// Warp the face onto the canonical 112×112 template.
-    fn align(image: &RgbImage, face: &DetectedFace) -> Result<RgbImage, MediaMindError> {
+    pub fn align(image: &RgbImage, face: &DetectedFace) -> Result<RgbImage, MediaMindError> {
         let (w, h) = image.dimensions();
         let mut src = [[0f32; 2]; 5];
         for (i, point) in face.landmarks.iter().enumerate() {
@@ -576,12 +590,10 @@ mod imp {
         Ok(out)
     }
 
-    pub fn embed(
+    pub fn embed_aligned(
         model_path: &Path,
-        image: &RgbImage,
-        face: &DetectedFace,
+        aligned: &RgbImage,
     ) -> Result<Vec<f32>, MediaMindError> {
-        let aligned = align(image, face)?;
         let n = EMBED_INPUT_SIZE;
         let plane = n * n;
         let mut data = vec![0f32; 3 * plane];
