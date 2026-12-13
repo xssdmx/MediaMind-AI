@@ -17,6 +17,7 @@ const messages: Record<string, { zh: string; en: string }> = {
   'nav.timeline': { zh: '时间线', en: 'Timeline' },
   'nav.favorites': { zh: '收藏', en: 'Favorites' },
   'nav.collections': { zh: '合集', en: 'Collections' },
+  'nav.people': { zh: '人物', en: 'People' },
   'nav.duplicates': { zh: '重复项', en: 'Duplicates' },
   'nav.sources': { zh: '来源', en: 'Sources' },
   'nav.tasks': { zh: '任务中心', en: 'Task Center' },
@@ -607,6 +608,32 @@ const zhPhrases: Record<string, string> = {
   'Failed items': '失败项',
   'No failed items.': '没有失败项。',
   '(no error message recorded)': '（未记录错误信息）',
+
+  // Face analysis / people
+  'People': '人物',
+  'Analyzed {faces} faces · {people} people': '已分析 {faces} 张人脸 · {people} 个人物',
+  'Start analysis': '开始分析',
+  'Re-analyze': '重新分析',
+  'Re-cluster': '重新聚类',
+  'Person {n}': '人物 {n}',
+  'Has faces': '含人脸',
+  'Only show assets with detected faces': '仅显示检测到人脸的素材',
+  'Face models are not installed. Download them in Settings › Models.':
+    '人脸模型未安装，请到「设置 › 模型」中下载。',
+  'Face analysis is off. Enable it in Settings to scan your library.':
+    '人脸分析未开启。到「设置」开启后会扫描素材库。',
+  'No faces detected yet.': '还没有检测到人脸。',
+  'Analyzing faces…': '正在分析人脸…',
+  'Clustering faces…': '正在聚类…',
+  'Back to people': '返回人物',
+  '{assets} assets · {faces} faces': '{assets} 个素材 · {faces} 张人脸',
+  'Face analysis': '人脸分析',
+  'Analyze photos and video key frames locally to group faces into people.':
+    '在本地分析照片与视频关键帧，把同一张脸归到同一个人物下。',
+  'Enable face analysis': '启用人脸分析',
+  'Face models are required before analysis can start.':
+    '开始分析前需要先下载人脸模型。',
+  'Queued {n} assets for face analysis.': '已加入 {n} 个素材等待人脸分析。',
 };
 
 export type I18nKey = keyof typeof messages;

@@ -13,6 +13,7 @@ import {
   HardDrive,
   RefreshCw,
   ListChecks,
+  Users,
 } from 'lucide-react';
 import { useSourcesStore, useUIStore, useAssetsStore } from '../stores';
 import { removeSource, listSources, getStats, scanSource, toggleSourceEnabled } from '../api';
@@ -150,6 +151,9 @@ const Sidebar: React.FC = () => {
         <Link to="/collections" className="p-2 rounded-lg hover:bg-surface-800" title={t('nav.collections')}>
           <Layers className="w-5 h-5 text-surface-400" />
         </Link>
+        <Link to="/people" className="p-2 rounded-lg hover:bg-surface-800" title={t('nav.people')}>
+          <Users className="w-5 h-5 text-surface-400" />
+        </Link>
         <div className="flex-1" />
         <Link to="/settings" className="p-2 rounded-lg hover:bg-surface-800" title={t('nav.settings')}>
           <Settings className="w-5 h-5 text-surface-400" />
@@ -218,6 +222,11 @@ const Sidebar: React.FC = () => {
           to="/collections"
           icon={<Layers className="w-4 h-4" />}
           label={t('nav.collections')}
+        />
+        <NavItem
+          to="/people"
+          icon={<Users className="w-4 h-4" />}
+          label={t('nav.people')}
         />
         <NavItem
           to="/duplicates"

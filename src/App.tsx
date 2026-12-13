@@ -65,10 +65,18 @@ import {
   setVideoSettings,
   getStoragePaths,
   cleanupOrphans,
+  startFaceAnalysis,
+  getFaceStats,
+  listPeople,
+  getPerson,
+  getPersonAssets,
+  reclusterFaces,
+  getFaceSettings,
+  saveFaceSettings,
   AssetSortBy,
 } from './api';
-import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport } from './types';
-import { BrowserRouter, Routes, Route, useNavigate, useParams } from 'react-router-dom';
+import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport, FaceStats, PersonSummary, PersonDetail, FaceAnalysisSettings } from './types';
+import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 import clsx from 'clsx';
 
@@ -204,17 +212,19 @@ const AllMediaPage: React.FC = () => {
     const mediaType = filter.mediaType ?? undefined;
     const sourceId = filter.sourceId ?? undefined;
     const folder = filter.folder ?? undefined;
+    const hasFace = filter.hasFace ? true : undefined;
     const [data, count] = await Promise.all([
       getAssets({
         sourceId,
         mediaType,
         folder,
+        hasFace,
         sortBy: filter.sortBy as AssetSortBy,
         sortOrder: filter.sortOrder,
         limit: PAGE_SIZE,
         offset: 0,
       }),
-      getAssetCount(sourceId, mediaType, folder),
+      getAssetCount(sourceId, mediaType, folder, hasFace),
     ]);
     setAssets(data);
     setTotal(count);
@@ -223,6 +233,7 @@ const AllMediaPage: React.FC = () => {
     filter.mediaType,
     filter.sourceId,
     filter.folder,
+    filter.hasFace,
     filter.sortBy,
     filter.sortOrder,
     setAssets,
@@ -289,6 +300,7 @@ const AllMediaPage: React.FC = () => {
         sourceId,
         mediaType,
         folder,
+        hasFace: filter.hasFace ? true : undefined,
         sortBy: filter.sortBy as any,
         sortOrder: filter.sortOrder,
         limit: PAGE_SIZE,
@@ -334,7 +346,7 @@ const AllMediaPage: React.FC = () => {
     setSelectedIds([]);
     setBatchMsg('');
     lastSelectIdx.current = null;
-  }, [filter.mediaType, filter.sourceId, filter.folder, filter.sortBy, filter.sortOrder]);
+  }, [filter.mediaType, filter.sourceId, filter.folder, filter.hasFace, filter.sortBy, filter.sortOrder]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -478,6 +490,19 @@ const AllMediaPage: React.FC = () => {
               {tab.label}
             </button>
           ))}
+
+          <button
+            onClick={() => setFilter({ hasFace: !filter.hasFace })}
+            className={
+              'px-3 py-1.5 rounded-lg text-sm transition-colors ' +
+              (filter.hasFace
+                ? 'bg-primary-600 text-white'
+                : 'bg-surface-800 text-surface-400 hover:text-white')
+            }
+            title={t('Only show assets with detected faces')}
+          >
+            {t('Has faces')}
+          </button>
 
           <div className="flex-1" />
 
@@ -2212,6 +2237,8 @@ const SettingsPage: React.FC = () => {
   };
 
   const [videoSettings, setVideoSettingsState] = useState<VideoIndexSettings | null>(null);
+  const [faceSettings, setFaceSettings] = useState<FaceAnalysisSettings | null>(null);
+  const [faceMsg, setFaceMsg] = useState('');
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState('');
   const [storage, setStorage] = useState<StoragePaths | null>(null);
@@ -2279,6 +2306,7 @@ const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     getVideoSettings().then(setVideoSettingsState).catch(() => {});
+    getFaceSettings().then(setFaceSettings).catch(() => {});
   }, []);
 
   const patchVideo = (patch: Partial<VideoIndexSettings>) =>
@@ -2318,6 +2346,22 @@ const SettingsPage: React.FC = () => {
         keep_frames: false,
         low_priority: true,
       });
+    }
+  };
+
+  const toggleFaceAnalysis = async (enabled: boolean) => {
+    if (!faceSettings) return;
+    const saved = await saveFaceSettings({ ...faceSettings, enabled });
+    setFaceSettings(saved);
+    if (enabled) {
+      const res = await startFaceAnalysis(false).catch(() => null);
+      setFaceMsg(
+        res
+          ? t('Queued {n} assets for face analysis.', { n: res.queued })
+          : '',
+      );
+    } else {
+      setFaceMsg('');
     }
   };
 
@@ -2535,6 +2579,33 @@ const SettingsPage: React.FC = () => {
               <p className="text-surface-300">v0.2.1</p>
             </div>
           </div>
+        </section>
+
+        {/* Face analysis */}
+        <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
+          <h2 className="text-white font-semibold mb-1">{t('Face analysis')}</h2>
+          <p className="text-surface-500 text-xs mb-4">
+            {t('Analyze photos and video key frames locally to group faces into people.')}
+          </p>
+          {!faceSettings ? (
+            <p className="text-surface-500 text-sm">{t('Loading…')}</p>
+          ) : (
+            <div className="space-y-2">
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={faceSettings.enabled}
+                  onChange={(e) => toggleFaceAnalysis(e.target.checked)}
+                  className="w-4 h-4 accent-primary-500"
+                />
+                <span className="text-sm text-surface-200">{t('Enable face analysis')}</span>
+              </label>
+              <p className="text-xs text-surface-500">
+                {t('Face models are required before analysis can start.')}
+              </p>
+              {faceMsg && <p className="text-xs text-primary-400">{faceMsg}</p>}
+            </div>
+          )}
         </section>
 
         {/* Video Indexing */}
@@ -3294,6 +3365,280 @@ async function openAssetExternally(asset: MediaAsset) {
   }
 }
 
+// People (clustered faces) page
+const PEOPLE_PAGE_SIZE = 40;
+
+const PeoplePage: React.FC = () => {
+  const t = useT();
+  const navigate = useNavigate();
+  const [stats, setStats] = useState<FaceStats | null>(null);
+  const [people, setPeople] = useState<PersonSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [limit, setLimit] = useState(PEOPLE_PAGE_SIZE);
+  const [progress, setProgress] = useState<{
+    phase: string;
+    progress: number;
+    current_file: string | null;
+  } | null>(null);
+
+  const refresh = useCallback(async () => {
+    const [nextStats, nextPeople] = await Promise.all([
+      getFaceStats(),
+      listPeople(limit, 0),
+    ]);
+    setStats(nextStats);
+    setPeople(nextPeople);
+  }, [limit]);
+
+  useEffect(() => {
+    refresh()
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [refresh]);
+
+  useEffect(() => {
+    const onProgress = listen<any>('face-progress', (e) => setProgress(e.payload));
+    const onCompleted = listen('face-completed', () => {
+      setProgress(null);
+      refresh().catch(() => {});
+    });
+    return () => {
+      onProgress.then((f) => f());
+      onCompleted.then((f) => f());
+    };
+  }, [refresh]);
+
+  const handleStart = async (force: boolean) => {
+    setBusy(true);
+    try {
+      await startFaceAnalysis(force);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecluster = async () => {
+    setBusy(true);
+    try {
+      await reclusterFaces();
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const analyzing = progress !== null || (stats?.pending ?? 0) > 0;
+
+  return (
+    <div className="p-6">
+      <div className="flex flex-wrap items-center gap-3 mb-5">
+        <h1 className="text-2xl font-semibold text-white">{t('People')}</h1>
+        {stats && (
+          <span className="text-surface-500 text-sm">
+            {t('Analyzed {faces} faces · {people} people', {
+              faces: stats.total_faces,
+              people: stats.person_count,
+            })}
+          </span>
+        )}
+        <div className="flex-1" />
+        <button
+          onClick={() => handleStart(false)}
+          disabled={busy || !stats?.model_available}
+          className="px-3 py-1.5 rounded-lg text-sm bg-primary-600 text-white disabled:bg-surface-800 disabled:text-surface-500"
+        >
+          {t('Start analysis')}
+        </button>
+        <button
+          onClick={() => handleStart(true)}
+          disabled={busy || !stats?.model_available}
+          className="px-3 py-1.5 rounded-lg text-sm bg-surface-800 text-surface-300 hover:text-white disabled:text-surface-500"
+        >
+          {t('Re-analyze')}
+        </button>
+        <button
+          onClick={handleRecluster}
+          disabled={busy || (stats?.total_faces ?? 0) === 0}
+          className="px-3 py-1.5 rounded-lg text-sm bg-surface-800 text-surface-300 hover:text-white disabled:text-surface-500"
+        >
+          {t('Re-cluster')}
+        </button>
+      </div>
+
+      {stats && !stats.model_available && (
+        <div className="mb-4 rounded-lg border border-amber-600/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+          {t('Face models are not installed. Download them in Settings › Models.')}
+        </div>
+      )}
+
+      {stats && !stats.enabled && (
+        <div className="mb-4 rounded-lg border border-surface-700 bg-surface-800/60 px-4 py-3 text-sm text-surface-300">
+          {t('Face analysis is off. Enable it in Settings to scan your library.')}
+        </div>
+      )}
+
+      {(analyzing || progress) && (
+        <div className="mb-5">
+          <div className="flex items-center gap-2 text-xs text-surface-400 mb-1">
+            <span>
+              {progress?.phase === 'face_cluster'
+                ? t('Clustering faces…')
+                : t('Analyzing faces…')}
+            </span>
+            {progress?.current_file && (
+              <span className="truncate max-w-[380px] text-surface-500">
+                {progress.current_file}
+              </span>
+            )}
+          </div>
+          <div className="h-1.5 rounded-full bg-surface-800 overflow-hidden">
+            <div
+              className="h-full bg-primary-500 transition-all"
+              style={{ width: `${Math.min(100, Math.max(2, progress?.progress ?? 2))}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="text-surface-500 text-sm">{t('Loading...')}</div>
+      ) : people.length === 0 ? (
+        <div className="text-center py-16 text-surface-500">
+          {stats?.enabled ? t('No faces detected yet.') : t('Face analysis is off. Enable it in Settings to scan your library.')}
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+            {people.map((person) => (
+              <button
+                key={person.id}
+                onClick={() => navigate(`/people/${person.id}`)}
+                className="group text-left"
+              >
+                <div className="aspect-square rounded-xl overflow-hidden bg-surface-800 border border-surface-700 group-hover:border-primary-500/60 transition-colors">
+                  {person.cover_path ? (
+                    <img
+                      src={fileUrl(person.cover_path)}
+                      alt={person.name ?? `person-${person.id}`}
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-surface-600 text-xs">
+                      {t('No preview')}
+                    </div>
+                  )}
+                </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-sm text-surface-200 truncate">
+                    {person.name || t('Person {n}', { n: person.id })}
+                  </span>
+                  <span className="text-xs text-surface-500">{person.face_count}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+          {people.length >= limit && (
+            <div className="mt-6 text-center">
+              <button
+                onClick={() => setLimit((n) => n + PEOPLE_PAGE_SIZE)}
+                className="text-primary-400 hover:text-primary-300 text-sm"
+              >
+                {t('Load more')}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+const PersonDetailPage: React.FC = () => {
+  const t = useT();
+  const { personId } = useParams();
+  const id = Number(personId);
+  const { openAssetDetail } = useUIStore();
+  const [person, setPerson] = useState<PersonDetail | null>(null);
+  const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    Promise.all([getPerson(id), getPersonAssets(id, PEOPLE_PAGE_SIZE, 0)])
+      .then(([detail, list]) => {
+        if (cancelled) return;
+        setPerson(detail);
+        setAssets(list);
+        setOffset(list.length);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  const loadMore = async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await getPersonAssets(id, PEOPLE_PAGE_SIZE, offset);
+      setAssets((prev) => [...prev, ...next]);
+      setOffset((n) => n + next.length);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  return (
+    <div className="p-6">
+      <div className="flex items-center gap-3 mb-5">
+        <Link to="/people" className="text-sm text-surface-400 hover:text-white">
+          ← {t('Back to people')}
+        </Link>
+        <h1 className="text-2xl font-semibold text-white ml-2">
+          {person?.name || t('Person {n}', { n: id })}
+        </h1>
+        {person && (
+          <span className="text-surface-500 text-sm">
+            {t('{assets} assets · {faces} faces', {
+              assets: person.asset_count,
+              faces: person.face_count,
+            })}
+          </span>
+        )}
+      </div>
+
+      <MediaGrid
+        assets={assets}
+        loading={loading}
+        onAssetClick={handleAssetActivate}
+        onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
+      />
+
+      {assets.length > 0 && assets.length % PEOPLE_PAGE_SIZE === 0 && (
+        <div className="mt-6 text-center">
+          <button
+            onClick={loadMore}
+            disabled={loadingMore}
+            className="text-primary-400 hover:text-primary-300 text-sm disabled:text-surface-500"
+          >
+            {loadingMore ? t('Loading...') : t('Load more')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
 // Main App
 const App: React.FC = () => {
   return (
@@ -3306,6 +3651,8 @@ const App: React.FC = () => {
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/collections" element={<CollectionsPage />} />
           <Route path="/collections/:collectionId" element={<CollectionDetailPage />} />
+          <Route path="/people" element={<PeoplePage />} />
+          <Route path="/people/:personId" element={<PersonDetailPage />} />
           <Route path="/duplicates" element={<DuplicatesPage />} />
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="/tasks" element={<TaskCenterPage />} />
