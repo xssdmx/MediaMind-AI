@@ -1168,7 +1168,9 @@ impl<'a> TaskRepository<'a> {
         self.db.with_conn(|conn| {
             let mut sql = String::from(
                 "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries \
-                 AND (source_id IS NULL OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))",
+                 AND (asset_id IS NULL OR EXISTS (SELECT 1 FROM media_asset a \
+                      JOIN media_source s ON s.id = a.source_id \
+                      WHERE a.id = media_task.asset_id AND s.enabled = 1))",
             );
             let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -1204,7 +1206,9 @@ impl<'a> TaskRepository<'a> {
         self.db.with_conn(|conn| {
             let mut sql = String::from(
                 "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries \
-                 AND (source_id IS NULL OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))",
+                 AND (asset_id IS NULL OR EXISTS (SELECT 1 FROM media_asset a \
+                      JOIN media_source s ON s.id = a.source_id \
+                      WHERE a.id = media_task.asset_id AND s.enabled = 1))",
             );
             if !exclude_types.is_empty() {
                 let placeholders = vec!["?"; exclude_types.len()].join(", ");
@@ -1241,7 +1245,9 @@ impl<'a> TaskRepository<'a> {
         self.db.with_tx(|tx| {
             let mut sql = String::from(
                 "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries \
-                 AND (source_id IS NULL OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))",
+                 AND (asset_id IS NULL OR EXISTS (SELECT 1 FROM media_asset a \
+                      JOIN media_source s ON s.id = a.source_id \
+                      WHERE a.id = media_task.asset_id AND s.enabled = 1))",
             );
             let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -1428,10 +1434,24 @@ impl<'a> TaskRepository<'a> {
     /// available, producing endless failure rows.
     pub fn delete_pending_by_source(&self, source_id: &str) -> Result<i64, MediaMindError> {
         self.db.with_conn(|conn| {
+            // Match on the asset's source rather than task.source_id, because
+            // face_detect tasks are created with a NULL source_id.
             let affected = conn.execute(
-                "DELETE FROM media_task WHERE source_id = ?1 AND status = 'pending'",
+                "DELETE FROM media_task \
+                  WHERE status = 'pending' \
+                    AND asset_id IN (SELECT id FROM media_asset WHERE source_id = ?1)",
                 rusqlite::params![source_id],
             )?;
+            // Mark in-flight tasks as failed so the UI stops showing them as
+            // "running". The worker will finish its current item but its
+            // status update is a no-op on a row no longer `running`.
+            let _ = conn.execute(
+                "UPDATE media_task \
+                    SET status = 'failed', error_message = 'Source disabled', updated_at = ?1 \
+                  WHERE status = 'running' \
+                    AND asset_id IN (SELECT id FROM media_asset WHERE source_id = ?2)",
+                rusqlite::params![chrono::Utc::now().timestamp(), source_id],
+            );
             Ok(affected as i64)
         })
     }
@@ -1452,10 +1472,14 @@ impl<'a> TaskRepository<'a> {
             )?;
             // Pending work for disabled sources is never going to be claimed;
             // remove it so the queue size and failure list stay accurate.
+            // Match on the asset's source (not just task.source_id) because
+            // face_detect tasks are created without a source_id.
             let _ = conn.execute(
                 "DELETE FROM media_task \
                   WHERE status = 'pending' \
-                    AND source_id IN (SELECT id FROM media_source WHERE enabled = 0)",
+                    AND asset_id IN (SELECT a.id FROM media_asset a \
+                                     JOIN media_source s ON s.id = a.source_id \
+                                     WHERE s.enabled = 0)",
                 [],
             );
             Ok(affected as i64)
@@ -1517,9 +1541,8 @@ impl<'a> TaskRepository<'a> {
             let mut stmt = conn.prepare(
                 "SELECT * FROM media_task t
                   WHERE (t.asset_id IS NULL
-                     OR EXISTS (SELECT 1 FROM media_asset a WHERE a.id = t.asset_id))
-                    AND (t.source_id IS NULL
-                         OR t.source_id IN (SELECT id FROM media_source WHERE enabled = 1))
+                     OR EXISTS (SELECT 1 FROM media_asset a WHERE a.id = t.asset_id
+                                AND EXISTS (SELECT 1 FROM media_source s WHERE s.id = a.source_id AND s.enabled = 1)))
                   ORDER BY t.id DESC LIMIT ?1",
             )?;
             let tasks = stmt
@@ -1545,8 +1568,8 @@ impl<'a> TaskRepository<'a> {
                    FROM media_task t
                    LEFT JOIN media_asset a ON a.id = t.asset_id
                   WHERE t.status = 'failed'
-                    AND (t.source_id IS NULL
-                         OR t.source_id IN (SELECT id FROM media_source WHERE enabled = 1))
+                    AND (t.asset_id IS NULL
+                         OR EXISTS (SELECT 1 FROM media_source s WHERE s.id = a.source_id AND s.enabled = 1))
                   ORDER BY t.id DESC LIMIT ?1",
             )?;
             let rows = stmt
@@ -1592,8 +1615,10 @@ impl<'a> TaskRepository<'a> {
             let mut stmt = conn.prepare(
                 "SELECT * FROM media_task
                   WHERE status = 'running'
-                    AND (source_id IS NULL
-                         OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))
+                    AND (asset_id IS NULL
+                         OR EXISTS (SELECT 1 FROM media_asset a
+                                    JOIN media_source s ON s.id = a.source_id
+                                    WHERE a.id = media_task.asset_id AND s.enabled = 1))
                   ORDER BY id DESC LIMIT 1",
             )?;
             let task = stmt.query_row([], |row| Self::read_task(row)).ok();
@@ -2338,6 +2363,7 @@ impl<'a> FaceRepository<'a> {
             let mut stmt = conn.prepare(
                 "SELECT id FROM media_asset
                  WHERE status = 'active' AND COALESCE(face_indexed, 0) = 0
+                   AND source_id IN (SELECT id FROM media_source WHERE enabled = 1)
                  ORDER BY id LIMIT ?1",
             )?;
             let ids = stmt
@@ -2351,7 +2377,8 @@ impl<'a> FaceRepository<'a> {
         self.db.with_conn(|conn| {
             let count: i64 = conn.query_row(
                 "SELECT COUNT(*) FROM media_asset
-                 WHERE status = 'active' AND COALESCE(face_indexed, 0) = 0",
+                 WHERE status = 'active' AND COALESCE(face_indexed, 0) = 0
+                   AND source_id IN (SELECT id FROM media_source WHERE enabled = 1)",
                 [],
                 |row| row.get(0),
             )?;

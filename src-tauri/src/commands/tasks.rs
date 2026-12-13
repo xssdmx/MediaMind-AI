@@ -250,9 +250,11 @@ pub async fn get_task_center(
 
     let conn = db.conn().lock();
     let mut stmt = conn
-        .prepare("SELECT task_type, status, COUNT(*) FROM media_task \
-                  WHERE source_id IS NULL \
-                     OR source_id IN (SELECT id FROM media_source WHERE enabled = 1) \
+        .prepare("SELECT task_type, status, COUNT(*) FROM media_task t \
+                  WHERE t.asset_id IS NULL \
+                     OR EXISTS (SELECT 1 FROM media_asset a \
+                                JOIN media_source s ON s.id = a.source_id \
+                                WHERE a.id = t.asset_id AND s.enabled = 1) \
                   GROUP BY task_type, status")?;
     let rows = stmt
         .query_map([], |row| {
