@@ -2,6 +2,7 @@
 //!
 //! AI inference layer using ONNX Runtime for CLIP-based image/text embeddings.
 
+pub mod cluster;
 pub mod download;
 pub mod embedding;
 pub mod face;
