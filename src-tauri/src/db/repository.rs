@@ -875,7 +875,10 @@ impl<'a> MediaAssetRepository<'a> {
                  LIMIT ?2 OFFSET ?3",
             )?;
             let assets = stmt
-                .query_map(rusqlite::params![person_id, limit, offset], Self::read_asset)?
+                .query_map(
+                    rusqlite::params![person_id, limit, offset],
+                    Self::read_asset,
+                )?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(assets)
         })
@@ -2229,9 +2232,7 @@ impl<'a> FaceRepository<'a> {
     }
 
     /// Ids, current person and embeddings for incremental clustering.
-    pub fn list_face_vectors(
-        &self,
-    ) -> Result<Vec<(i64, Option<i64>, Vec<f32>)>, MediaMindError> {
+    pub fn list_face_vectors(&self) -> Result<Vec<(i64, Option<i64>, Vec<f32>)>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, person_id, embedding FROM media_face
@@ -2424,8 +2425,7 @@ impl<'a> PersonRepository<'a> {
 
     pub fn count(&self) -> Result<i64, MediaMindError> {
         self.db.with_conn(|conn| {
-            let count: i64 =
-                conn.query_row("SELECT COUNT(*) FROM person", [], |row| row.get(0))?;
+            let count: i64 = conn.query_row("SELECT COUNT(*) FROM person", [], |row| row.get(0))?;
             Ok(count)
         })
     }

@@ -5,8 +5,8 @@
 use crate::db::database::Database;
 use crate::db::models::{AiModel, IndexProgress, MediaTask};
 use crate::db::repository::{
-    AiModelRepository, EmbeddingRepository, FaceRepository, FrameRepository,
-    MediaAssetRepository, MediaSourceRepository, PersonRepository, TaskRepository,
+    AiModelRepository, EmbeddingRepository, FaceRepository, FrameRepository, MediaAssetRepository,
+    MediaSourceRepository, PersonRepository, TaskRepository,
 };
 use crate::error::MediaMindError;
 use crate::search::vector_store::{SqliteVectorStore, VectorStore};
@@ -879,12 +879,7 @@ impl TaskEngine {
                 match analyzer.analyze(path) {
                     Ok(faces) => {
                         for analyzed in faces {
-                            Self::store_face(
-                                &face_repo,
-                                asset_id,
-                                frame.id,
-                                analyzed,
-                            )?;
+                            Self::store_face(&face_repo, asset_id, frame.id, analyzed)?;
                         }
                     }
                     Err(e) => {
@@ -1008,9 +1003,7 @@ impl TaskEngine {
         for (face_id, person_id, vector) in rows {
             match person_id {
                 Some(pid) => {
-                    let entry = sums
-                        .entry(pid)
-                        .or_insert_with(|| vec![0f32; vector.len()]);
+                    let entry = sums.entry(pid).or_insert_with(|| vec![0f32; vector.len()]);
                     for (slot, value) in entry.iter_mut().zip(vector.iter()) {
                         *slot += *value;
                     }
@@ -1054,8 +1047,7 @@ impl TaskEngine {
 
         let leftover_ids: Vec<i64> = leftovers.iter().map(|(id, _)| *id).collect();
         let leftover_vectors: Vec<Vec<f32>> = leftovers.into_iter().map(|(_, v)| v).collect();
-        let clusters =
-            crate::ai::cluster::dbscan(&leftover_ids, &leftover_vectors, cluster_config);
+        let clusters = crate::ai::cluster::dbscan(&leftover_ids, &leftover_vectors, cluster_config);
 
         let person_count = PersonRepository::new(db).apply_incremental(&assignments, &clusters)?;
 
@@ -1342,12 +1334,7 @@ fn save_face_crop(face_id: i64, aligned: &image::RgbImage) -> Option<String> {
         return None;
     }
     let path = dir.join(format!("{}.jpg", face_id));
-    let resized = image::imageops::resize(
-        aligned,
-        160,
-        160,
-        image::imageops::FilterType::Triangle,
-    );
+    let resized = image::imageops::resize(aligned, 160, 160, image::imageops::FilterType::Triangle);
     if resized.save(&path).is_err() {
         return None;
     }

@@ -279,10 +279,7 @@ mod imp {
 
     /// Collect the outputs whose last dimension equals `cols`. Shapes vary by
     /// export naming, so matching on shape is more reliable than on names.
-    fn levels_with_cols(
-        outputs: &ort::session::SessionOutputs<'_>,
-        cols: usize,
-    ) -> Vec<RawLevel> {
+    fn levels_with_cols(outputs: &ort::session::SessionOutputs<'_>, cols: usize) -> Vec<RawLevel> {
         let mut levels = Vec::new();
         for i in 0..outputs.len() {
             let Ok(arr) = outputs[i].try_extract_array::<f32>() else {
@@ -314,9 +311,7 @@ mod imp {
         // Anchors per grid position used by the SCRFD exports.
         const ANCHORS: usize = 2;
 
-        for (scores_l, bboxes_l, kps_l) in
-            zip3(&scores, &bboxes, &kps)
-        {
+        for (scores_l, bboxes_l, kps_l) in zip3(&scores, &bboxes, &kps) {
             if scores_l.count != bboxes_l.count || scores_l.count != kps_l.count {
                 tracing::warn!(
                     "SCRFD level shape mismatch: scores {}, boxes {}, kps {}",
@@ -407,7 +402,10 @@ mod imp {
         kept.into_iter().map(|(face, _)| face).collect()
     }
 
-    pub fn detect(model_path: &Path, image: &RgbImage) -> Result<Vec<DetectedFace>, MediaMindError> {
+    pub fn detect(
+        model_path: &Path,
+        image: &RgbImage,
+    ) -> Result<Vec<DetectedFace>, MediaMindError> {
         let (input, scale) = letterbox(image);
         load_session(&DET_SESSION, model_path)?;
 
@@ -505,10 +503,7 @@ mod imp {
             let sy = src[i][1] as f64;
             let dx = dst[i][0] as f64;
             let dy = dst[i][1] as f64;
-            let rows = [
-                ([sx, -sy, 1.0, 0.0], dx),
-                ([sy, sx, 0.0, 1.0], dy),
-            ];
+            let rows = [([sx, -sy, 1.0, 0.0], dx), ([sy, sx, 0.0, 1.0], dy)];
             for (row, target) in rows {
                 for r in 0..4 {
                     for c in 0..4 {
@@ -608,9 +603,9 @@ mod imp {
 
         load_session(&EMBED_SESSION, model_path)?;
         let mut guard = EMBED_SESSION.lock();
-        let (_, session) = guard.as_mut().ok_or_else(|| {
-            MediaMindError::Inference("Embedder session not loaded".to_string())
-        })?;
+        let (_, session) = guard
+            .as_mut()
+            .ok_or_else(|| MediaMindError::Inference("Embedder session not loaded".to_string()))?;
 
         let input_name = session
             .inputs()
@@ -633,6 +628,10 @@ mod imp {
 
     /// Tiny zip3 helper so `decode_levels` can stay flat.
     fn zip3<'a, A, B, C>(a: &'a [A], b: &'a [B], c: &'a [C]) -> Vec<(&'a A, &'a B, &'a C)> {
-        a.iter().zip(b.iter()).zip(c.iter()).map(|((x, y), z)| (x, y, z)).collect()
+        a.iter()
+            .zip(b.iter())
+            .zip(c.iter())
+            .map(|((x, y), z)| (x, y, z))
+            .collect()
     }
 }
