@@ -89,10 +89,14 @@ jobs:
           if-no-files-found: warn
 
   # ============== macOS (OPTIONAL — doesn't block release) ==============
+  # Builds an Apple Silicon dmg *with* the AI feature and attaches it to the
+  # release directly (the `release` job publishes Linux/Windows first, so this
+  # can finish later and still land in the same release). macos-14 is arm64 and
+  # far less queued than macos-13.
   build-macos:
     name: macOS (dmg)
-    runs-on: macos-13
-    timeout-minutes: 45
+    runs-on: macos-14
+    timeout-minutes: 60
     continue-on-error: true  # Don't block release even if macOS queue is full
 
     steps:
@@ -115,8 +119,8 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Build Tauri release (macOS)
-        run: npx tauri build --bundles app,dmg
+      - name: Build Tauri release (macOS, with AI)
+        run: npx tauri build --bundles app,dmg --features ai
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -127,6 +131,12 @@ jobs:
             src-tauri/target/release/bundle/**/*.app.tar.gz
             src-tauri/target/release/bundle/**/*.pkg
           if-no-files-found: warn
+
+      - name: Attach macOS dmg to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" src-tauri/target/release/bundle/dmg/*.dmg --clobber
 
   # ============== CREATE GITHUB RELEASE ==============
   release:
