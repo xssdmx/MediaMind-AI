@@ -77,7 +77,26 @@ pub async fn list_sources(
 ) -> Result<Vec<MediaSourceInfo>, MediaMindError> {
     let db = state.db.read().await;
     let repo = MediaSourceRepository::new(&db);
-    repo.list_with_info()
+    let mut sources = repo.list_with_info()?;
+
+    // Reflect the actual availability of each source's root path. A USB drive
+    // that has been ejected must not keep showing as "online" just because the
+    // row was created while it was mounted.
+    for info in &mut sources {
+        let online = std::path::Path::new(&info.source.root_path).exists();
+        let new_status = if online { "online" } else { "offline" };
+        if info.source.status != new_status {
+            info.source.status = new_status.to_string();
+            let _ = db.with_conn(|conn| {
+                conn.execute(
+                    "UPDATE media_source SET status = ?1 WHERE id = ?2",
+                    rusqlite::params![new_status, info.source.id],
+                )
+            });
+        }
+    }
+
+    Ok(sources)
 }
 
 /// Remove a media source
