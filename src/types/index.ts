@@ -41,6 +41,50 @@ export interface MediaAsset {
   ai_indexed: boolean;
 }
 
+export interface FaceStats {
+  total_faces: number;
+  assets_with_faces: number;
+  person_count: number;
+  pending: number;
+  failed: number;
+  enabled: boolean;
+  model_available: boolean;
+}
+
+export interface PersonSummary {
+  id: number;
+  name: string | null;
+  face_count: number;
+  cover_face_id: number | null;
+  cover_path: string | null;
+}
+
+export interface PersonDetail extends PersonSummary {
+  asset_count: number;
+}
+
+export interface MediaFace {
+  id: number | null;
+  asset_id: number;
+  frame_id: number | null;
+  frame_timestamp_ms: number | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  det_score: number;
+  person_id: number | null;
+  ignored: boolean;
+  model_id: string;
+  created_at: number;
+}
+
+export interface FaceAnalysisSettings {
+  enabled: boolean;
+  eps: number;
+  min_samples: number;
+}
+
 export interface SearchQuery {
   text: string;
   media_type?: string;

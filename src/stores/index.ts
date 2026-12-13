@@ -34,6 +34,7 @@ interface AssetsState {
     sortOrder: 'asc' | 'desc';
     favoriteOnly: boolean;
     offlineOnly: boolean;
+    hasFace: boolean;
   };
   setAssets: (assets: MediaAsset[]) => void;
   appendAssets: (assets: MediaAsset[]) => void;
@@ -55,6 +56,7 @@ export const useAssetsStore = create<AssetsState>((set) => ({
     sortOrder: 'desc',
     favoriteOnly: false,
     offlineOnly: false,
+    hasFace: false,
   },
   setAssets: (assets) => set({ assets, offset: assets.length }),
   appendAssets: (assets) =>

@@ -24,6 +24,11 @@ import {
   AssetIndexStatus,
   StoragePaths,
   CleanupReport,
+  FaceStats,
+  PersonSummary,
+  PersonDetail,
+  MediaFace,
+  FaceAnalysisSettings,
 } from '../types';
 
 /**
@@ -110,6 +115,7 @@ export async function getAssets(params: {
   sourceId?: string;
   mediaType?: string;
   folder?: string;
+  hasFace?: boolean;
   sortBy?: AssetSortBy;
   sortOrder?: 'asc' | 'desc';
   limit?: number;
@@ -119,6 +125,7 @@ export async function getAssets(params: {
     sourceId: params.sourceId ?? null,
     mediaType: params.mediaType ?? null,
     folder: params.folder ?? null,
+    hasFace: params.hasFace ?? null,
     sortBy: params.sortBy ?? 'captured',
     sortOrder: params.sortOrder ?? 'desc',
     limit: params.limit ?? 100,
@@ -147,11 +154,13 @@ export async function getAssetCount(
   sourceId?: string,
   mediaType?: string,
   folder?: string,
+  hasFace?: boolean,
 ): Promise<number> {
   return invoke('get_asset_count', {
     sourceId: sourceId ?? null,
     mediaType: mediaType ?? null,
     folder: folder ?? null,
+    hasFace: hasFace ?? null,
   });
 }
 
@@ -440,6 +449,68 @@ export async function getMovieMeta(assetId: number): Promise<MovieMeta | null> {
 
 export async function reindexVideo(assetId: number): Promise<number> {
   return invoke('reindex_video', { assetId });
+}
+
+// ---- Face analysis / people ----
+export async function startFaceAnalysis(force = false): Promise<{ queued: number }> {
+  return invoke('start_face_analysis', { force });
+}
+
+export async function getFaceStats(): Promise<FaceStats> {
+  return invoke('get_face_stats');
+}
+
+export async function getFaceSettings(): Promise<FaceAnalysisSettings> {
+  return invoke('get_face_settings');
+}
+
+export async function saveFaceSettings(
+  settings: FaceAnalysisSettings,
+): Promise<FaceAnalysisSettings> {
+  return invoke('save_face_settings', {
+    enabled: settings.enabled,
+    eps: settings.eps,
+    minSamples: settings.min_samples,
+  });
+}
+
+export async function listPeople(
+  limit = 40,
+  offset = 0,
+): Promise<PersonSummary[]> {
+  return invoke('list_people', { limit, offset });
+}
+
+export async function getPerson(personId: number): Promise<PersonDetail | null> {
+  return invoke('get_person', { personId });
+}
+
+export async function getPersonAssets(
+  personId: number,
+  limit = 100,
+  offset = 0,
+): Promise<MediaAsset[]> {
+  return invoke('get_person_assets', { personId, limit, offset });
+}
+
+export async function mergePeople(sourceId: number, targetId: number): Promise<void> {
+  return invoke('merge_people', { sourceId, targetId });
+}
+
+export async function removeFaceFromPerson(faceId: number): Promise<void> {
+  return invoke('remove_face_from_person', { faceId });
+}
+
+export async function ignoreFace(faceId: number): Promise<void> {
+  return invoke('ignore_face', { faceId });
+}
+
+export async function getAssetFaces(assetId: number): Promise<MediaFace[]> {
+  return invoke('get_asset_faces', { assetId });
+}
+
+export async function reclusterFaces(): Promise<{ person_count: number }> {
+  return invoke('recluster_faces');
 }
 
 export async function backupDatabase(backupPath: string) {
