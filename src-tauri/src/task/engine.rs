@@ -5,7 +5,8 @@
 use crate::db::database::Database;
 use crate::db::models::{AiModel, IndexProgress, MediaTask};
 use crate::db::repository::{
-    AiModelRepository, EmbeddingRepository, FrameRepository, MediaSourceRepository, TaskRepository,
+    AiModelRepository, EmbeddingRepository, FaceRepository, FrameRepository,
+    MediaAssetRepository, MediaSourceRepository, PersonRepository, TaskRepository,
 };
 use crate::error::MediaMindError;
 use crate::search::vector_store::{SqliteVectorStore, VectorStore};
@@ -388,6 +389,68 @@ impl TaskEngine {
         Ok(queued)
     }
 
+    /// Queue `face_detect` for every asset that has not been analysed yet.
+    ///
+    /// `force` clears all face data first, which is what "re-analyse" means to
+    /// the user: old boxes/embeddings would otherwise be mixed with new ones.
+    pub fn queue_face_analysis(&self, force: bool) -> Result<i64, MediaMindError> {
+        let face_repo = FaceRepository::new(&self.db);
+        let task_repo = TaskRepository::new(&self.db);
+
+        if force {
+            face_repo.reset_all()?;
+        }
+
+        let asset_ids = face_repo.pending_asset_ids(i64::MAX)?;
+        let mut queued = 0i64;
+        for asset_id in asset_ids {
+            if force {
+                let _ = task_repo.delete_by_asset_and_type(asset_id, "face_detect");
+            } else if task_repo.active_exists(asset_id, "face_detect")? {
+                continue;
+            }
+            task_repo.create("face_detect", Some(asset_id), None)?;
+            queued += 1;
+        }
+        Ok(queued)
+    }
+
+    /// Queue a single clustering pass unless one is already queued/running.
+    pub fn queue_face_cluster(&self) -> Result<i64, MediaMindError> {
+        let task_repo = TaskRepository::new(&self.db);
+        if task_repo.count_active_by_type("face_cluster")? > 0 {
+            return Ok(0);
+        }
+        task_repo.create("face_cluster", None, None)?;
+        Ok(1)
+    }
+
+    /// Once the last `face_detect` task finishes, refresh the person groups.
+    fn maybe_queue_face_cluster(db: &Database) {
+        if !crate::ai::face_settings::load(db).enabled {
+            return;
+        }
+        let task_repo = TaskRepository::new(db);
+        match task_repo.count_active_by_type("face_detect") {
+            Ok(0) => {}
+            Ok(_) => return,
+            Err(e) => {
+                tracing::warn!("Could not inspect face queue state: {}", e);
+                return;
+            }
+        }
+        if task_repo
+            .count_active_by_type("face_cluster")
+            .map(|n| n > 0)
+            .unwrap_or(true)
+        {
+            return;
+        }
+        if let Err(e) = task_repo.create("face_cluster", None, None) {
+            tracing::warn!("Could not queue face clustering: {}", e);
+        }
+    }
+
     /// Get current index progress. Queries the DB directly for the running
     /// task so a fresh client sees a useful `current_task`/`current_file` even
     /// if it missed the broadcast events around claim time.
@@ -506,6 +569,8 @@ impl TaskEngine {
             "thumbnail" => Self::process_thumbnail(db, task, event_tx).await,
             "embedding" => Self::process_embedding(db, task, event_tx).await,
             "frame_extraction" => Self::process_frame_extraction(db, task, event_tx).await,
+            "face_detect" => Self::process_face_detect(db, task, event_tx).await,
+            "face_cluster" => Self::process_face_cluster(db, task, event_tx).await,
             _ => Ok(()), // Skip unknown task types
         };
 
@@ -525,6 +590,9 @@ impl TaskEngine {
                         let asset_repo = crate::db::repository::MediaAssetRepository::new(db);
                         let _ = asset_repo.set_ai_indexed(asset_id, true);
                     }
+                }
+                if task.task_type == "face_detect" {
+                    Self::maybe_queue_face_cluster(db);
                 }
             }
             Err(e) => {
@@ -725,6 +793,204 @@ impl TaskEngine {
             task_type: "embedding".to_string(),
             progress: 100.0,
             current: Some(format!("{} (done)", asset.filename)),
+        });
+        Ok(())
+    }
+
+    /// Detect faces and (when possible) embed them for one asset.
+    ///
+    /// Videos reuse the keyframes extracted earlier — decoding video here
+    /// would duplicate work and be far slower. A video whose frames are not
+    /// extracted yet is marked as analysed and re-queued by
+    /// `process_frame_extraction` once the frames exist.
+    async fn process_face_detect(
+        db: &Database,
+        task: &MediaTask,
+        event_tx: &broadcast::Sender<TaskEvent>,
+    ) -> Result<(), MediaMindError> {
+        let asset_id = task.asset_id.ok_or_else(|| {
+            MediaMindError::Task("No asset_id for face detection task".to_string())
+        })?;
+
+        let asset_repo = MediaAssetRepository::new(db);
+        let source_repo = MediaSourceRepository::new(db);
+        let face_repo = FaceRepository::new(db);
+        let frame_repo = FrameRepository::new(db);
+
+        let asset = asset_repo
+            .get(asset_id)?
+            .ok_or_else(|| MediaMindError::NotFound(format!("Asset {} not found", asset_id)))?;
+
+        let analyzer = crate::ai::face::FaceAnalyzer::new(Arc::new(
+            crate::ai::model::ModelManager::new(&crate::ai::model::default_model_dir()),
+        ));
+        if !analyzer.is_available() {
+            return Err(MediaMindError::Inference(
+                "Face models are not installed. Download them in Settings › Models.".to_string(),
+            ));
+        }
+
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "face_detect".to_string(),
+            progress: 5.0,
+            current: Some(format!("{} (faces)", asset.filename)),
+        });
+
+        // Re-analysis must replace the old rows instead of duplicating them.
+        face_repo.delete_by_asset(asset_id)?;
+
+        if asset.media_type == "video" {
+            let frames = frame_repo.get_by_asset(asset_id)?;
+            let total_frames = frames.len();
+            let mut failed_frames = 0usize;
+
+            for (position, frame) in frames.iter().enumerate() {
+                let Some(thumb) = frame.thumbnail_path.as_deref() else {
+                    continue;
+                };
+                let path = std::path::Path::new(thumb);
+                if !path.exists() {
+                    continue;
+                }
+                match analyzer.analyze(path) {
+                    Ok(faces) => {
+                        for analyzed in faces {
+                            Self::store_face(
+                                &face_repo,
+                                asset_id,
+                                frame.id,
+                                analyzed,
+                            )?;
+                        }
+                    }
+                    Err(e) => {
+                        // One unreadable frame must not fail the whole video.
+                        failed_frames += 1;
+                        tracing::warn!(
+                            "Face analysis failed for frame {} of asset {}: {}",
+                            frame.id.unwrap_or(0),
+                            asset_id,
+                            e
+                        );
+                    }
+                }
+
+                let percent = ((position + 1) as f64 / total_frames.max(1) as f64) * 95.0 + 5.0;
+                let _ = event_tx.send(TaskEvent::Progress {
+                    task_type: "face_detect".to_string(),
+                    progress: percent,
+                    current: Some(format!(
+                        "{} ({}/{})",
+                        asset.filename,
+                        position + 1,
+                        total_frames
+                    )),
+                });
+            }
+
+            if failed_frames > 0 {
+                tracing::warn!(
+                    "Face analysis finished for asset {} with {} failed frames",
+                    asset_id,
+                    failed_frames
+                );
+            }
+        } else {
+            let source = source_repo.get(&asset.source_id)?.ok_or_else(|| {
+                MediaMindError::NotFound(format!("Source {} not found", asset.source_id))
+            })?;
+            let full_path = crate::fs::join_path(&source.root_path, &asset.relative_path);
+            let path = std::path::Path::new(&full_path);
+            if !path.exists() {
+                return Err(MediaMindError::Task(format!(
+                    "File not found: {}",
+                    full_path
+                )));
+            }
+
+            for analyzed in analyzer.analyze(path)? {
+                Self::store_face(&face_repo, asset_id, None, analyzed)?;
+            }
+        }
+
+        face_repo.mark_indexed(asset_id)?;
+
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "face_detect".to_string(),
+            progress: 100.0,
+            current: Some(format!("{} (done)", asset.filename)),
+        });
+        Ok(())
+    }
+
+    /// Persist one analysed face plus its 112×112 crop used as person cover.
+    fn store_face(
+        face_repo: &FaceRepository<'_>,
+        asset_id: i64,
+        frame_id: Option<i64>,
+        analyzed: crate::ai::face::AnalyzedFace,
+    ) -> Result<(), MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        let face = crate::db::models::MediaFace {
+            id: None,
+            asset_id,
+            frame_id,
+            frame_timestamp_ms: None,
+            x: analyzed.face.x,
+            y: analyzed.face.y,
+            w: analyzed.face.w,
+            h: analyzed.face.h,
+            det_score: analyzed.face.score,
+            person_id: None,
+            ignored: false,
+            model_id: crate::ai::face::MODEL_ID.to_string(),
+            created_at: now,
+        };
+        let face_id = face_repo.insert(&face, analyzed.embedding.as_deref())?;
+        if let Some(aligned) = analyzed.aligned.as_ref() {
+            save_face_crop(face_id, aligned);
+        }
+        Ok(())
+    }
+
+    /// Rebuild person groups from all stored face embeddings.
+    async fn process_face_cluster(
+        db: &Database,
+        _task: &MediaTask,
+        event_tx: &broadcast::Sender<TaskEvent>,
+    ) -> Result<(), MediaMindError> {
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "face_cluster".to_string(),
+            progress: 10.0,
+            current: Some("clustering faces".to_string()),
+        });
+
+        let rows = FaceRepository::new(db).list_embeddings()?;
+        let total_faces = rows.len();
+        let ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
+        let vectors: Vec<Vec<f32>> = rows.into_iter().map(|(_, vector)| vector).collect();
+
+        let settings = crate::ai::face_settings::load(db);
+        let clusters = crate::ai::cluster::dbscan(
+            &ids,
+            &vectors,
+            crate::ai::cluster::ClusterConfig {
+                eps: settings.eps,
+                min_samples: settings.min_samples,
+            },
+        );
+        let person_count = PersonRepository::new(db).rebuild_from_clusters(&clusters)?;
+
+        tracing::info!(
+            "Face clustering: {} embeddings → {} people",
+            total_faces,
+            person_count
+        );
+
+        let _ = event_tx.send(TaskEvent::Progress {
+            task_type: "face_cluster".to_string(),
+            progress: 100.0,
+            current: Some(format!("{} people", person_count)),
         });
         Ok(())
     }
@@ -975,8 +1241,37 @@ impl TaskEngine {
             embedded_any
         );
 
+        // New keyframes invalidate any previous face analysis for this video,
+        // so re-queue detection when the feature is enabled.
+        if !kept_indices.is_empty() && crate::ai::face_settings::load(db).enabled {
+            let face_repo = FaceRepository::new(db);
+            let _ = face_repo.delete_by_asset(asset_id);
+            let _ = face_repo.mark_pending(asset_id);
+            let _ = task_repo.delete_by_asset_and_type(asset_id, "face_detect");
+            let _ = task_repo.create("face_detect", Some(asset_id), None);
+        }
+
         Ok(())
     }
+}
+
+/// Write the aligned 112×112 face crop used as a person cover image.
+fn save_face_crop(face_id: i64, aligned: &image::RgbImage) -> Option<String> {
+    let dir = crate::thumbnail::thumbnail::default_thumbnail_dir().join("faces");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    let path = dir.join(format!("{}.jpg", face_id));
+    let resized = image::imageops::resize(
+        aligned,
+        160,
+        160,
+        image::imageops::FilterType::Triangle,
+    );
+    if resized.save(&path).is_err() {
+        return None;
+    }
+    Some(path.to_string_lossy().to_string())
 }
 
 /// Check whether the `ffmpeg` CLI is on PATH. Used to gate video frame

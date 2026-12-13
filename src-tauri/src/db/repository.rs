@@ -1298,6 +1298,20 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
+    /// Pending + running tasks of one type. Used to decide when a batch stage
+    /// (e.g. face detection) has drained so the next stage can start.
+    pub fn count_active_by_type(&self, task_type: &str) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_task
+                 WHERE task_type = ?1 AND status IN ('pending', 'running')",
+                rusqlite::params![task_type],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
     pub fn queue_count(&self) -> Result<i64, MediaMindError> {
         self.db.with_conn(|conn| {
             let count: i64 = conn.query_row(
@@ -2251,6 +2265,17 @@ impl<'a> FaceRepository<'a> {
         self.db.with_conn(|conn| {
             conn.execute(
                 "UPDATE media_asset SET face_indexed = 1 WHERE id = ?1",
+                rusqlite::params![asset_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Mark an asset as needing (re-)analysis, e.g. after its keyframes changed.
+    pub fn mark_pending(&self, asset_id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_asset SET face_indexed = 0 WHERE id = ?1",
                 rusqlite::params![asset_id],
             )?;
             Ok(())

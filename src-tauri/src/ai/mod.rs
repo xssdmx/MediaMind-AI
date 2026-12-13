@@ -6,6 +6,7 @@ pub mod cluster;
 pub mod download;
 pub mod embedding;
 pub mod face;
+pub mod face_settings;
 pub mod manifest;
 pub mod model;
 pub mod runtime;
