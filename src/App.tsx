@@ -73,9 +73,11 @@ import {
   reclusterFaces,
   getFaceSettings,
   saveFaceSettings,
+  getPerformanceSettings,
+  setPerformanceMode,
   AssetSortBy,
 } from './api';
-import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport, FaceStats, PersonSummary, PersonDetail, FaceAnalysisSettings } from './types';
+import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport, FaceStats, PersonSummary, PersonDetail, FaceAnalysisSettings, PerformanceInfo, PerformanceMode } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 import clsx from 'clsx';
@@ -2235,6 +2237,8 @@ const SettingsPage: React.FC = () => {
 
   const [videoSettings, setVideoSettingsState] = useState<VideoIndexSettings | null>(null);
   const [faceSettings, setFaceSettings] = useState<FaceAnalysisSettings | null>(null);
+  const [performance, setPerformance] = useState<PerformanceInfo | null>(null);
+  const [perfBusy, setPerfBusy] = useState(false);
   const [faceMsg, setFaceMsg] = useState('');
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState('');
@@ -2304,10 +2308,24 @@ const SettingsPage: React.FC = () => {
   useEffect(() => {
     getVideoSettings().then(setVideoSettingsState).catch(() => {});
     getFaceSettings().then(setFaceSettings).catch(() => {});
+    getPerformanceSettings().then(setPerformance).catch(() => {});
   }, []);
 
   const patchVideo = (patch: Partial<VideoIndexSettings>) =>
     setVideoSettingsState((prev) => (prev ? { ...prev, ...patch } : prev));
+
+  const handleSetPerformance = async (mode: PerformanceMode) => {
+    if (perfBusy || !performance || performance.mode === mode) return;
+    setPerfBusy(true);
+    try {
+      const info = await setPerformanceMode(mode);
+      setPerformance(info);
+    } catch (e) {
+      console.error('Failed to set performance mode', e);
+    } finally {
+      setPerfBusy(false);
+    }
+  };
 
   const applyVideoPreset = (preset: 'balanced' | 'precise' | 'compact') => {
     if (preset === 'balanced') {
@@ -2576,6 +2594,57 @@ const SettingsPage: React.FC = () => {
               <p className="text-surface-300">v0.2.1</p>
             </div>
           </div>
+        </section>
+
+        {/* Performance */}
+        <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
+          <h2 className="text-white font-semibold mb-1">{t('Performance')}</h2>
+          <p className="text-surface-500 text-xs mb-4">
+            {t(
+              'How many CPU cores indexing uses. Eco keeps the machine responsive, Turbo uses nearly every core for the fastest analysis.',
+            )}
+          </p>
+          {!performance ? (
+            <p className="text-surface-500 text-sm">{t('Loading…')}</p>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs text-surface-500">
+                {t('{cores} logical cores detected', { cores: performance.cores })}
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ['eco', t('Eco'), performance.eco_workers],
+                    ['balanced', t('Balanced'), performance.balanced_workers],
+                    ['turbo', t('Turbo'), performance.turbo_workers],
+                  ] as [PerformanceMode, string, number][]
+                ).map(([mode, label, workers]) => {
+                  const active = performance.mode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      disabled={perfBusy}
+                      onClick={() => handleSetPerformance(mode)}
+                      className={
+                        'text-left px-3 py-3 rounded-lg border transition disabled:opacity-50 ' +
+                        (active
+                          ? 'bg-primary-500/20 border-primary-500 text-white'
+                          : 'bg-surface-900/50 border-surface-700 text-surface-200 hover:border-surface-500')
+                      }
+                    >
+                      <div className="text-sm font-medium">{label}</div>
+                      <div className="text-[11px] opacity-70 mt-0.5">
+                        {workers} {t('workers')}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-surface-500">
+                {t('The worker pool restarts immediately so the new mode applies right away.')}
+              </p>
+            </div>
+          )}
         </section>
 
         {/* Face analysis */}

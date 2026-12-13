@@ -10,6 +10,7 @@ use crate::db::repository::{
 };
 use crate::error::MediaMindError;
 use crate::search::vector_store::{SqliteVectorStore, VectorStore};
+use crate::task::performance;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -115,11 +116,10 @@ impl TaskEngine {
 
         // Photos are independent, so several workers process the queue in
         // parallel instead of strictly one file at a time. claim_next() runs in
-        // a transaction, so two workers can never claim the same row.
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .clamp(2, 4);
+        // a transaction, so two workers can never claim the same row. The
+        // worker count comes from the user's chosen performance mode.
+        let mode = performance::load(&self.db).mode;
+        let workers = performance::worker_count(mode);
         for _ in 0..workers {
             let db_main = db.clone();
             let state_main = state.clone();

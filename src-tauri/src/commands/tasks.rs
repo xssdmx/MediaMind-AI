@@ -3,6 +3,7 @@
 use crate::db::models::{IndexProgress, MediaTask};
 use crate::db::repository::{MediaAssetRepository, TaskRepository};
 use crate::error::MediaMindError;
+use crate::task::performance::{self, PerformanceMode, PerformanceInfo, PerformanceSettings};
 use crate::AppState;
 use serde::Serialize;
 use std::sync::Arc;
@@ -375,4 +376,43 @@ pub async fn list_recent_tasks(
             updated_at: t.updated_at,
         })
         .collect())
+}
+
+/// Return the current performance mode plus the worker counts each mode would
+/// yield on this machine, so the Settings page can show what each option does.
+#[tauri::command]
+pub async fn get_performance_settings(
+    state: State<'_, Arc<AppState>>,
+) -> Result<PerformanceInfo, MediaMindError> {
+    let db = state.db.read().await;
+    Ok(performance::info(&db))
+}
+
+/// Switch the performance mode. The worker pool is rebuilt immediately (the
+/// engine is stopped and restarted if it was running) so the new concurrency
+/// applies without waiting for the next indexing session.
+#[tauri::command]
+pub async fn set_performance_mode(
+    state: State<'_, Arc<AppState>>,
+    mode: String,
+) -> Result<PerformanceInfo, MediaMindError> {
+    let mode = match mode.as_str() {
+        "eco" => PerformanceMode::Eco,
+        "turbo" => PerformanceMode::Turbo,
+        _ => PerformanceMode::Balanced,
+    };
+
+    {
+        let db = state.db.read().await;
+        performance::save(&db, &PerformanceSettings { mode })?;
+    }
+
+    let was_running = state.task_engine.is_running().await;
+    if was_running {
+        state.task_engine.stop().await;
+        state.task_engine.start().await;
+    }
+
+    let db = state.db.read().await;
+    Ok(performance::info(&db))
 }

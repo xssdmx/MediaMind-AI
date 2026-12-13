@@ -627,6 +627,15 @@ const zhPhrases: Record<string, string> = {
   'Clustering faces…': '正在聚类…',
   'Back to people': '返回人物',
   '{assets} assets · {faces} faces': '{assets} 个素材 · {faces} 张人脸',
+  'Performance': '性能',
+  'How many CPU cores indexing uses. Eco keeps the machine responsive, Turbo uses nearly every core for the fastest analysis.':
+    '控制索引使用多少 CPU 核心。节能模式保持电脑流畅，极速模式几乎用满所有核心以获得最快分析速度。',
+  '{cores} logical cores detected': '检测到 {cores} 个逻辑核心',
+  'Eco': '节能',
+  'Turbo': '极速',
+  'workers': '个工作线程',
+  'The worker pool restarts immediately so the new mode applies right away.':
+    '工作线程池会立即重启，新模式即刻生效。',
   'Face analysis': '人脸分析',
   'Face detection': '人脸检测',
   'Face clustering': '人物聚类',

@@ -206,6 +206,8 @@ pub fn run() {
             commands::tasks::set_task_type_paused,
             commands::tasks::list_recent_tasks,
             commands::tasks::list_failed_tasks,
+            commands::tasks::get_performance_settings,
+            commands::tasks::set_performance_mode,
             // Diagnostics
             logging::get_logs,
             logging::clear_logs,

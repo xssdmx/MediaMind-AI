@@ -29,6 +29,8 @@ import {
   PersonDetail,
   MediaFace,
   FaceAnalysisSettings,
+  PerformanceInfo,
+  PerformanceMode,
 } from '../types';
 
 /**
@@ -472,6 +474,14 @@ export async function saveFaceSettings(
     eps: settings.eps,
     minSamples: settings.min_samples,
   });
+}
+
+export async function getPerformanceSettings(): Promise<PerformanceInfo> {
+  return invoke('get_performance_settings');
+}
+
+export async function setPerformanceMode(mode: PerformanceMode): Promise<PerformanceInfo> {
+  return invoke('set_performance_mode', { mode });
 }
 
 export async function listPeople(

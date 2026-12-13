@@ -87,6 +87,17 @@ export interface FaceAnalysisSettings {
   min_samples: number;
 }
 
+export type PerformanceMode = 'eco' | 'balanced' | 'turbo';
+
+export interface PerformanceInfo {
+  mode: PerformanceMode;
+  cores: number;
+  workers: number;
+  eco_workers: number;
+  balanced_workers: number;
+  turbo_workers: number;
+}
+
 export interface SearchQuery {
   text: string;
   media_type?: string;
