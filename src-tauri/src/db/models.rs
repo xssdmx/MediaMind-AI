@@ -228,40 +228,31 @@ pub enum MatchType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskType {
-    Scan,
     Thumbnail,
     Embedding,
     FrameExtraction,
-    Metadata,
-    Ocr,
-    Transcription,
-    DuplicateDetection,
+    FaceDetect,
+    FaceCluster,
 }
 
 impl TaskType {
     pub fn as_str(&self) -> &'static str {
         match self {
-            TaskType::Scan => "scan",
             TaskType::Thumbnail => "thumbnail",
             TaskType::Embedding => "embedding",
             TaskType::FrameExtraction => "frame_extraction",
-            TaskType::Metadata => "metadata",
-            TaskType::Ocr => "ocr",
-            TaskType::Transcription => "transcription",
-            TaskType::DuplicateDetection => "duplicate_detection",
+            TaskType::FaceDetect => "face_detect",
+            TaskType::FaceCluster => "face_cluster",
         }
     }
 
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
-            "scan" => Some(TaskType::Scan),
             "thumbnail" => Some(TaskType::Thumbnail),
             "embedding" => Some(TaskType::Embedding),
             "frame_extraction" => Some(TaskType::FrameExtraction),
-            "metadata" => Some(TaskType::Metadata),
-            "ocr" => Some(TaskType::Ocr),
-            "transcription" => Some(TaskType::Transcription),
-            "duplicate_detection" => Some(TaskType::DuplicateDetection),
+            "face_detect" => Some(TaskType::FaceDetect),
+            "face_cluster" => Some(TaskType::FaceCluster),
             _ => None,
         }
     }

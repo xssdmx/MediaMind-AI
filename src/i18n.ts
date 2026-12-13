@@ -628,6 +628,8 @@ const zhPhrases: Record<string, string> = {
   'Back to people': '返回人物',
   '{assets} assets · {faces} faces': '{assets} 个素材 · {faces} 张人脸',
   'Face analysis': '人脸分析',
+  'Face detection': '人脸检测',
+  'Face clustering': '人物聚类',
   'Analyze photos and video key frames locally to group faces into people.':
     '在本地分析照片与视频关键帧，把同一张脸归到同一个人物下。',
   'Enable face analysis': '启用人脸分析',

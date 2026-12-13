@@ -1658,14 +1658,11 @@ const SourcesPage: React.FC = () => {
 
 // Task center page
 const STAGE_LABELS: Record<string, string> = {
-  scan: 'File scan',
   thumbnail: 'Thumbnails',
-  metadata: 'Metadata',
   embedding: 'AI image index',
   frame_extraction: 'Video keyframes',
-  ocr: 'OCR',
-  transcription: 'Transcription',
-  duplicate_detection: 'Duplicates',
+  face_detect: 'Face detection',
+  face_cluster: 'Face clustering',
 };
 
 /** Tauri rejects async commands with a serialized error object

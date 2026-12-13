@@ -214,16 +214,13 @@ pub async fn get_task_center(
             }
         });
 
-    // Known stages in pipeline order.
+    // Task types the engine actually executes, in pipeline order.
     let known = [
-        "scan",
         "thumbnail",
-        "metadata",
         "embedding",
         "frame_extraction",
-        "ocr",
-        "transcription",
-        "duplicate_detection",
+        "face_detect",
+        "face_cluster",
     ];
     let mut stages: Vec<TaskStageStat> = known
         .iter()
