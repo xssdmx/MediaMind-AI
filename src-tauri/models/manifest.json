@@ -80,6 +80,46 @@
       "license_url": "https://huggingface.co/Helsinki-NLP/opus-mt-zh-en/blob/main/LICENSE",
       "source_url": "https://huggingface.co/Xenova/opus-mt-zh-en/tree/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/onnx",
       "model_card_url": "https://huggingface.co/Xenova/opus-mt-zh-en"
+    },
+    {
+      "id": "face-scrfd-500m",
+      "version": "1.0.0",
+      "display_name": "SCRFD-500M Face Detector",
+      "description": "Detects faces and 5 landmarks for the People feature. Downloads about 2.4 MB once.",
+      "files": [
+        {
+          "name": "det_500m.onnx",
+          "filename": "det_500m.onnx",
+          "url": "https://hf-mirror.com/deepghs/insightface/resolve/main/buffalo_s/det_500m.onnx",
+          "mirror_url": "https://huggingface.co/deepghs/insightface/resolve/main/buffalo_s/det_500m.onnx",
+          "sha256": "5e4447f50245bbd7966bd6c0fa52938c61474a04ec7def48753668a9d8b4ea3a",
+          "size": 2524817
+        }
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/deepinsight/insightface/blob/master/README.md",
+      "source_url": "https://huggingface.co/deepghs/insightface/tree/main/buffalo_s",
+      "model_card_url": "https://github.com/deepinsight/insightface"
+    },
+    {
+      "id": "face-mobilefacenet",
+      "version": "1.0.0",
+      "display_name": "MobileFaceNet Face Embedder",
+      "description": "Extracts 512-dim face embeddings used to cluster the same person. Downloads about 13 MB once.",
+      "files": [
+        {
+          "name": "w600k_mbf.onnx",
+          "filename": "w600k_mbf.onnx",
+          "url": "https://hf-mirror.com/deepghs/insightface/resolve/main/buffalo_s/w600k_mbf.onnx",
+          "mirror_url": "https://huggingface.co/deepghs/insightface/resolve/main/buffalo_s/w600k_mbf.onnx",
+          "sha256": "9cc6e4a75f0e2bf0b1aed94578f144d15175f357bdc05e815e5c4a02b319eb4f",
+          "size": 13616099
+        }
+      ],
+      "license": "MIT",
+      "license_url": "https://github.com/deepinsight/insightface/blob/master/README.md",
+      "source_url": "https://huggingface.co/deepghs/insightface/tree/main/buffalo_s",
+      "model_card_url": "https://github.com/deepinsight/insightface"
     }
   ]
 }

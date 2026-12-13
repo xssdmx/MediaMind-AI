@@ -15,6 +15,8 @@ pub enum ModelType {
     ClipText,
     SiglipImage,
     SiglipText,
+    FaceDetect,
+    FaceEmbed,
 }
 
 impl ModelType {
@@ -24,6 +26,8 @@ impl ModelType {
             ModelType::ClipText => "clip_text",
             ModelType::SiglipImage => "siglip_image",
             ModelType::SiglipText => "siglip_text",
+            ModelType::FaceDetect => "face_detect",
+            ModelType::FaceEmbed => "face_embed",
         }
     }
 }
@@ -43,6 +47,51 @@ pub struct ModelVersion {
     pub file_size_bytes: u64,
     pub license: Option<String>,
     pub description: Option<String>,
+}
+
+/// SCRFD-500M face detector (~2.4 MB). Outputs boxes + 5 landmarks; small
+/// enough to bundle the whole face feature under 16 MB of downloads.
+pub static FACE_DET_SCRFD_500M: Lazy<ModelVersion> = Lazy::new(|| ModelVersion {
+    model_id: "face_det_scrfd_500m".to_string(),
+    name: "SCRFD-500M Face Detector".to_string(),
+    version: "1.0.0".to_string(),
+    model_type: ModelType::FaceDetect,
+    vector_dim: 0,
+    download_url: Some(
+        "https://hf-mirror.com/deepghs/insightface/resolve/main/buffalo_s/det_500m.onnx"
+            .to_string(),
+    ),
+    sha256: Some("5e4447f50245bbd7966bd6c0fa52938c61474a04ec7def48753668a9d8b4ea3a".to_string()),
+    filename: "det_500m.onnx".to_string(),
+    file_size_bytes: 2_524_817,
+    license: Some("MIT".to_string()),
+    description: Some(
+        "SCRFD-500M face detection: bounding boxes, 5 landmarks and confidence".to_string(),
+    ),
+});
+
+/// MobileFaceNet (w600k_mbf) face recognizer (~13 MB, 512-dim embeddings).
+pub static FACE_EMBED_MOBILEFACENET: Lazy<ModelVersion> = Lazy::new(|| ModelVersion {
+    model_id: "face_embed_mbf".to_string(),
+    name: "MobileFaceNet Face Embedder".to_string(),
+    version: "1.0.0".to_string(),
+    model_type: ModelType::FaceEmbed,
+    vector_dim: 512,
+    download_url: Some(
+        "https://hf-mirror.com/deepghs/insightface/resolve/main/buffalo_s/w600k_mbf.onnx"
+            .to_string(),
+    ),
+    sha256: Some("9cc6e4a75f0e2bf0b1aed94578f144d15175f357bdc05e815e5c4a02b319eb4f".to_string()),
+    filename: "w600k_mbf.onnx".to_string(),
+    file_size_bytes: 13_616_099,
+    license: Some("MIT".to_string()),
+    description: Some("MobileFaceNet face embeddings for person clustering (512-dim)".to_string()),
+});
+
+/// Models required for semantic search to work at all. Face models are
+/// optional and must not block search when missing.
+fn is_core_model(model_type: &ModelType) -> bool {
+    !matches!(model_type, ModelType::FaceDetect | ModelType::FaceEmbed)
 }
 
 /// CLIP ViT-B/32 model config (primary)
@@ -79,6 +128,8 @@ pub fn available_models() -> Vec<ModelVersion> {
     vec![
         (&*CLIP_VIT_B32_IMAGE).clone(),
         (&*CLIP_VIT_B32_TEXT).clone(),
+        (&*FACE_DET_SCRFD_500M).clone(),
+        (&*FACE_EMBED_MOBILEFACENET).clone(),
     ]
 }
 
@@ -151,10 +202,16 @@ impl ModelManager {
         Ok(path)
     }
 
-    /// Check if all required models are available
+    /// Check if all required models are available.
+    ///
+    /// Face models are opt-in: a missing face model must not block semantic
+    /// search, so only core models are reported here.
     pub fn check_prerequisites(&self) -> Result<Vec<String>, MediaMindError> {
         let mut missing = Vec::new();
         for model in self.models.values() {
+            if !is_core_model(&model.model_type) {
+                continue;
+            }
             if !self.is_available(&model.model_id) {
                 missing.push(format!("{} ({})", model.name, model.filename));
             }
