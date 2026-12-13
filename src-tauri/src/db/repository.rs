@@ -98,7 +98,10 @@ impl<'a> MediaSourceRepository<'a> {
                             status: row.get(5)?,
                             created_at: row.get(6)?,
                             last_scan_at: row.get(7)?,
-                            enabled: row.get::<_, Option<i64>>(8)?.map(|v| v != 0).unwrap_or(true),
+                            enabled: row
+                                .get::<_, Option<i64>>(8)?
+                                .map(|v| v != 0)
+                                .unwrap_or(true),
                         },
                         asset_count: row.get(8)?,
                         photo_count: row.get(9)?,
@@ -142,7 +145,10 @@ impl<'a> MediaSourceRepository<'a> {
             status: row.get(5)?,
             created_at: row.get(6)?,
             last_scan_at: row.get(7)?,
-            enabled: row.get::<_, Option<i64>>(8)?.map(|v| v != 0).unwrap_or(true),
+            enabled: row
+                .get::<_, Option<i64>>(8)?
+                .map(|v| v != 0)
+                .unwrap_or(true),
         })
     }
 }

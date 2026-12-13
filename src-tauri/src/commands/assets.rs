@@ -227,9 +227,7 @@ pub async fn get_timeline(
     let rows: Vec<(i64, Option<i64>)> = stmt
         .query_map(
             rusqlite::params![source_id, limit.unwrap_or(10), offset.unwrap_or(0)],
-            |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
-            },
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
         )?
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -257,13 +255,11 @@ pub async fn get_timeline(
             asset_ids,
         })
         .collect();
-    result.sort_by(|a, b| {
-        match (a.date.as_str(), b.date.as_str()) {
-            ("Unknown", "Unknown") => std::cmp::Ordering::Equal,
-            ("Unknown", _) => std::cmp::Ordering::Greater,
-            (_, "Unknown") => std::cmp::Ordering::Less,
-            _ => b.date.cmp(&a.date),
-        }
+    result.sort_by(|a, b| match (a.date.as_str(), b.date.as_str()) {
+        ("Unknown", "Unknown") => std::cmp::Ordering::Equal,
+        ("Unknown", _) => std::cmp::Ordering::Greater,
+        (_, "Unknown") => std::cmp::Ordering::Less,
+        _ => b.date.cmp(&a.date),
     });
 
     Ok(result)
