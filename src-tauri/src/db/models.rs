@@ -143,6 +143,36 @@ pub struct MediaFrame {
     pub thumbnail_path: Option<String>,
 }
 
+/// One detected face. Coordinates are normalized (0..1) to the asset's
+/// intrinsic frame; `frame_timestamp_ms` is only populated by read queries.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaFace {
+    pub id: Option<i64>,
+    pub asset_id: i64,
+    pub frame_id: Option<i64>,
+    #[serde(default)]
+    pub frame_timestamp_ms: Option<i64>,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub det_score: f32,
+    pub person_id: Option<i64>,
+    pub ignored: bool,
+    pub model_id: String,
+    pub created_at: i64,
+}
+
+/// A cluster of faces believed to be the same person.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Person {
+    pub id: Option<i64>,
+    pub name: Option<String>,
+    pub cover_face_id: Option<i64>,
+    pub face_count: i64,
+    pub created_at: i64,
+}
+
 /// Media embedding - AI-generated vector for semantic search
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaEmbedding {

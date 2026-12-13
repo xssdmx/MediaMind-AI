@@ -836,6 +836,45 @@ impl<'a> MediaAssetRepository<'a> {
             ai_indexed: row.get(16)?,
         })
     }
+
+    /// Distinct assets that contain at least one non-ignored face of `person`.
+    pub fn list_by_person(
+        &self,
+        person_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MediaAsset>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT a.* FROM media_asset a
+                 WHERE a.status = 'active' AND EXISTS (
+                     SELECT 1 FROM media_face f
+                     WHERE f.asset_id = a.id AND f.person_id = ?1 AND f.ignored = 0
+                 )
+                 ORDER BY COALESCE(a.captured_at, a.modified_at) DESC, a.id DESC
+                 LIMIT ?2 OFFSET ?3",
+            )?;
+            let assets = stmt
+                .query_map(rusqlite::params![person_id, limit, offset], Self::read_asset)?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(assets)
+        })
+    }
+
+    pub fn count_by_person(&self, person_id: i64) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_asset a
+                 WHERE a.status = 'active' AND EXISTS (
+                     SELECT 1 FROM media_face f
+                     WHERE f.asset_id = a.id AND f.person_id = ?1 AND f.ignored = 0
+                 )",
+                rusqlite::params![person_id],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
 }
 
 /// Repository for user-editable asset tags
@@ -2049,5 +2088,351 @@ impl<'a> TranscriptRepository<'a> {
                 Ok(rows)
             })
         }
+    }
+}
+
+/// Repository for detected faces.
+pub struct FaceRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> FaceRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    /// Insert a face and return its row id. `embedding` is stored as raw
+    /// little-endian f32 so the clusterer can read vectors back cheaply.
+    pub fn insert(
+        &self,
+        face: &MediaFace,
+        embedding: Option<&[f32]>,
+    ) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                r#"INSERT INTO media_face
+                   (asset_id, frame_id, x, y, w, h, det_score, embedding, person_id,
+                    ignored, model_id, created_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"#,
+                rusqlite::params![
+                    face.asset_id,
+                    face.frame_id,
+                    face.x,
+                    face.y,
+                    face.w,
+                    face.h,
+                    face.det_score,
+                    embedding.map(serialize_vector),
+                    face.person_id,
+                    face.ignored as i64,
+                    face.model_id,
+                    face.created_at,
+                ],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn delete_by_asset(&self, asset_id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM media_face WHERE asset_id = ?1",
+                rusqlite::params![asset_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list_for_asset(&self, asset_id: i64) -> Result<Vec<MediaFace>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT f.id, f.asset_id, f.frame_id, mf.timestamp_ms, f.x, f.y, f.w, f.h,
+                        f.det_score, f.person_id, f.ignored, f.model_id, f.created_at
+                 FROM media_face f
+                 LEFT JOIN media_frame mf ON mf.id = f.frame_id
+                 WHERE f.asset_id = ?1
+                 ORDER BY f.frame_id, f.id",
+            )?;
+            let faces = stmt
+                .query_map(rusqlite::params![asset_id], Self::read_face)?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(faces)
+        })
+    }
+
+    /// Ids and embeddings of every face that can take part in clustering.
+    pub fn list_embeddings(&self) -> Result<Vec<(i64, Vec<f32>)>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, embedding FROM media_face
+                 WHERE ignored = 0 AND embedding IS NOT NULL",
+            )?;
+            let rows = stmt
+                .query_map([], |row| {
+                    let id: i64 = row.get(0)?;
+                    let blob: Vec<u8> = row.get(1)?;
+                    Ok((id, deserialize_vector(&blob)))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn set_person(&self, face_id: i64, person_id: Option<i64>) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_face SET person_id = ?1 WHERE id = ?2",
+                rusqlite::params![person_id, face_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_ignored(&self, face_id: i64, ignored: bool) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_face SET ignored = ?1 WHERE id = ?2",
+                rusqlite::params![ignored as i64, face_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn count(&self) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_face WHERE ignored = 0",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    pub fn count_assets_with_faces(&self) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(DISTINCT asset_id) FROM media_face WHERE ignored = 0",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    /// Assets not yet analysed for faces.
+    pub fn pending_asset_ids(&self, limit: i64) -> Result<Vec<i64>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM media_asset
+                 WHERE status = 'active' AND COALESCE(face_indexed, 0) = 0
+                 ORDER BY id LIMIT ?1",
+            )?;
+            let ids = stmt
+                .query_map(rusqlite::params![limit], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+    }
+
+    pub fn pending_count(&self) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_asset
+                 WHERE status = 'active' AND COALESCE(face_indexed, 0) = 0",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    pub fn mark_indexed(&self, asset_id: i64) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_asset SET face_indexed = 1 WHERE id = ?1",
+                rusqlite::params![asset_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reset analysis state for every asset (used by a forced re-analysis).
+    pub fn reset_all(&self) -> Result<(), MediaMindError> {
+        self.db.with_tx(|tx| {
+            tx.execute("DELETE FROM media_face", [])?;
+            tx.execute("DELETE FROM person", [])?;
+            tx.execute("UPDATE media_asset SET face_indexed = 0", [])?;
+            Ok(())
+        })
+    }
+
+    fn read_face(row: &rusqlite::Row) -> rusqlite::Result<MediaFace> {
+        Ok(MediaFace {
+            id: row.get(0)?,
+            asset_id: row.get(1)?,
+            frame_id: row.get(2)?,
+            frame_timestamp_ms: row.get(3)?,
+            x: row.get(4)?,
+            y: row.get(5)?,
+            w: row.get(6)?,
+            h: row.get(7)?,
+            det_score: row.get(8)?,
+            person_id: row.get(9)?,
+            ignored: row.get::<_, i64>(10)? != 0,
+            model_id: row.get(11)?,
+            created_at: row.get(12)?,
+        })
+    }
+}
+
+/// Repository for face clusters ("people").
+pub struct PersonRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> PersonRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    pub fn insert(&self, person: &Person) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO person (name, cover_face_id, face_count, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![
+                    person.name,
+                    person.cover_face_id,
+                    person.face_count,
+                    person.created_at
+                ],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn get(&self, person_id: i64) -> Result<Option<Person>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, name, cover_face_id, face_count, created_at
+                 FROM person WHERE id = ?1",
+            )?;
+            let person = stmt
+                .query_row(rusqlite::params![person_id], Self::read_person)
+                .ok();
+            Ok(person)
+        })
+    }
+
+    pub fn list(&self, limit: i64, offset: i64) -> Result<Vec<Person>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, name, cover_face_id, face_count, created_at
+                 FROM person
+                 ORDER BY face_count DESC, id
+                 LIMIT ?1 OFFSET ?2",
+            )?;
+            let people = stmt
+                .query_map(rusqlite::params![limit, offset], Self::read_person)?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(people)
+        })
+    }
+
+    pub fn count(&self) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 =
+                conn.query_row("SELECT COUNT(*) FROM person", [], |row| row.get(0))?;
+            Ok(count)
+        })
+    }
+
+    /// Move every face from `source` to `target`, drop the empty source group
+    /// and refresh the target's counters.
+    pub fn merge(&self, source_id: i64, target_id: i64) -> Result<(), MediaMindError> {
+        if source_id == target_id {
+            return Ok(());
+        }
+        self.db.with_tx(|tx| {
+            tx.execute(
+                "UPDATE media_face SET person_id = ?1 WHERE person_id = ?2",
+                rusqlite::params![target_id, source_id],
+            )?;
+            tx.execute(
+                "DELETE FROM person WHERE id = ?1",
+                rusqlite::params![source_id],
+            )?;
+            Ok(())
+        })?;
+        self.recount(target_id)?;
+        Ok(())
+    }
+
+    /// Recompute `face_count` and backfill a cover face when missing.
+    pub fn recount(&self, person_id: i64) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM media_face WHERE person_id = ?1 AND ignored = 0",
+                rusqlite::params![person_id],
+                |row| row.get(0),
+            )?;
+            conn.execute(
+                "UPDATE person
+                 SET face_count = ?2,
+                     cover_face_id = COALESCE(cover_face_id, (
+                         SELECT id FROM media_face
+                         WHERE person_id = ?1 AND ignored = 0
+                         ORDER BY det_score DESC LIMIT 1
+                     ))
+                 WHERE id = ?1",
+                rusqlite::params![person_id, count],
+            )?;
+            Ok(count)
+        })
+    }
+
+    /// Replace all person groups with the given clusters of face ids.
+    /// Clusters with fewer than two faces are ignored (noise).
+    pub fn rebuild_from_clusters(&self, clusters: &[Vec<i64>]) -> Result<usize, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_tx(|tx| {
+            tx.execute("UPDATE media_face SET person_id = NULL", [])?;
+            tx.execute("DELETE FROM person", [])?;
+
+            let mut insert = tx.prepare(
+                "INSERT INTO person (name, cover_face_id, face_count, created_at)
+                 VALUES (NULL, ?1, ?2, ?3)",
+            )?;
+            let mut assign = tx.prepare("UPDATE media_face SET person_id = ?1 WHERE id = ?2")?;
+
+            let mut created = 0usize;
+            for cluster in clusters {
+                if cluster.len() < 2 {
+                    continue;
+                }
+                insert.execute(rusqlite::params![
+                    cluster.first(),
+                    cluster.len() as i64,
+                    now
+                ])?;
+                let person_id = tx.last_insert_rowid();
+                for face_id in cluster {
+                    assign.execute(rusqlite::params![person_id, face_id])?;
+                }
+                created += 1;
+            }
+            Ok(created)
+        })
+    }
+
+    fn read_person(row: &rusqlite::Row) -> rusqlite::Result<Person> {
+        Ok(Person {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            cover_face_id: row.get(2)?,
+            face_count: row.get(3)?,
+            created_at: row.get(4)?,
+        })
     }
 }
