@@ -180,6 +180,19 @@ pub async fn set_task_type_paused(
     paused: bool,
 ) -> Result<(), MediaMindError> {
     state.task_engine.set_paused(&task_type, paused).await;
+
+    // Resuming a stage used to only clear an in-memory flag. If the engine was
+    // idle (app restart, previous run finished, global pause) the pending rows
+    // stayed pending forever, which looked like "resume did nothing".
+    if !paused {
+        let pending = {
+            let db = state.db.read().await;
+            TaskRepository::new(&db).queue_count()?
+        };
+        if pending > 0 {
+            state.task_engine.start().await;
+        }
+    }
     Ok(())
 }
 
