@@ -731,7 +731,10 @@ impl<'a> MediaAssetRepository<'a> {
     pub fn get_unindexed(&self, limit: i64) -> Result<Vec<MediaAsset>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT * FROM media_asset WHERE ai_indexed = 0 AND status = 'active' LIMIT ?1",
+                "SELECT * FROM media_asset \
+                 WHERE ai_indexed = 0 AND status = 'active' \
+                   AND source_id IN (SELECT id FROM media_source WHERE enabled = 1) \
+                 LIMIT ?1",
             )?;
             let assets = stmt
                 .query_map(rusqlite::params![limit], |row| Self::read_asset(row))?
@@ -1164,7 +1167,8 @@ impl<'a> TaskRepository<'a> {
     ) -> Result<Vec<MediaTask>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut sql = String::from(
-                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries",
+                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries \
+                 AND (source_id IS NULL OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))",
             );
             let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -1199,7 +1203,8 @@ impl<'a> TaskRepository<'a> {
     ) -> Result<Vec<MediaTask>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut sql = String::from(
-                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries",
+                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries \
+                 AND (source_id IS NULL OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))",
             );
             if !exclude_types.is_empty() {
                 let placeholders = vec!["?"; exclude_types.len()].join(", ");
@@ -1235,7 +1240,8 @@ impl<'a> TaskRepository<'a> {
         let now = chrono::Utc::now().timestamp();
         self.db.with_tx(|tx| {
             let mut sql = String::from(
-                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries",
+                "SELECT * FROM media_task WHERE status = 'pending' AND retry_count < max_retries \
+                 AND (source_id IS NULL OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))",
             );
             let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -1415,10 +1421,28 @@ impl<'a> TaskRepository<'a> {
         })
     }
 
+    /// Delete every pending task belonging to a single source.
+    ///
+    /// Called when the user disables a source (or ejects its volume) so the
+    /// queue does not keep trying to process files that are no longer
+    /// available, producing endless failure rows.
+    pub fn delete_pending_by_source(&self, source_id: &str) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let affected = conn.execute(
+                "DELETE FROM media_task WHERE source_id = ?1 AND status = 'pending'",
+                rusqlite::params![source_id],
+            )?;
+            Ok(affected as i64)
+        })
+    }
+
     /// Reset tasks left in `running` back to `pending`.
     ///
     /// Called on startup and when the engine (re)starts so that a crash or a
     /// mid-task shutdown does not strand work in a `running` state forever.
+    ///
+    /// Also drops any pending tasks whose source has since been disabled, so a
+    /// volume the user took offline does not keep producing failure rows.
     pub fn reset_running(&self) -> Result<i64, MediaMindError> {
         let now = chrono::Utc::now().timestamp();
         self.db.with_conn(|conn| {
@@ -1426,6 +1450,14 @@ impl<'a> TaskRepository<'a> {
                 "UPDATE media_task SET status = 'pending', updated_at = ?1 WHERE status = 'running'",
                 rusqlite::params![now],
             )?;
+            // Pending work for disabled sources is never going to be claimed;
+            // remove it so the queue size and failure list stay accurate.
+            let _ = conn.execute(
+                "DELETE FROM media_task \
+                  WHERE status = 'pending' \
+                    AND source_id IN (SELECT id FROM media_source WHERE enabled = 0)",
+                [],
+            );
             Ok(affected as i64)
         })
     }
@@ -1484,8 +1516,10 @@ impl<'a> TaskRepository<'a> {
             // occupying the task list with permanent failures.
             let mut stmt = conn.prepare(
                 "SELECT * FROM media_task t
-                  WHERE t.asset_id IS NULL
-                     OR EXISTS (SELECT 1 FROM media_asset a WHERE a.id = t.asset_id)
+                  WHERE (t.asset_id IS NULL
+                     OR EXISTS (SELECT 1 FROM media_asset a WHERE a.id = t.asset_id))
+                    AND (t.source_id IS NULL
+                         OR t.source_id IN (SELECT id FROM media_source WHERE enabled = 1))
                   ORDER BY t.id DESC LIMIT ?1",
             )?;
             let tasks = stmt
@@ -1511,6 +1545,8 @@ impl<'a> TaskRepository<'a> {
                    FROM media_task t
                    LEFT JOIN media_asset a ON a.id = t.asset_id
                   WHERE t.status = 'failed'
+                    AND (t.source_id IS NULL
+                         OR t.source_id IN (SELECT id FROM media_source WHERE enabled = 1))
                   ORDER BY t.id DESC LIMIT ?1",
             )?;
             let rows = stmt
@@ -1554,7 +1590,11 @@ impl<'a> TaskRepository<'a> {
     pub fn current_running(&self) -> Result<Option<MediaTask>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT * FROM media_task WHERE status = 'running' ORDER BY id DESC LIMIT 1",
+                "SELECT * FROM media_task
+                  WHERE status = 'running'
+                    AND (source_id IS NULL
+                         OR source_id IN (SELECT id FROM media_source WHERE enabled = 1))
+                  ORDER BY id DESC LIMIT 1",
             )?;
             let task = stmt.query_row([], |row| Self::read_task(row)).ok();
             Ok(task)
