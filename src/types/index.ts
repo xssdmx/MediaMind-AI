@@ -46,6 +46,8 @@ export interface FaceStats {
   assets_with_faces: number;
   person_count: number;
   pending: number;
+  queued: number;
+  clustering: boolean;
   failed: number;
   enabled: boolean;
   model_available: boolean;

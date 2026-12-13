@@ -634,6 +634,13 @@ const zhPhrases: Record<string, string> = {
   'Face models are required before analysis can start.':
     '开始分析前需要先下载人脸模型。',
   'Queued {n} assets for face analysis.': '已加入 {n} 个素材等待人脸分析。',
+  'Analyzing…': '分析中…',
+  'Preparing…': '准备中…',
+  '{n} assets not analyzed yet': '还有 {n} 个素材未分析',
+  '{n} assets failed. Retry them in the Task Center.':
+    '{n} 个素材分析失败，可在任务中心重试。',
+  'No faces detected yet. Start analysis to scan your library.':
+    '还没有检测到人脸，点击「开始分析」扫描素材库。',
 };
 
 export type I18nKey = keyof typeof messages;

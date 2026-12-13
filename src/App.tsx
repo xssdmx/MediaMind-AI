@@ -3409,6 +3409,36 @@ const PeoplePage: React.FC = () => {
     };
   }, [refresh]);
 
+  const analyzing =
+    (stats?.queued ?? 0) > 0 || (stats?.clustering ?? false) || progress !== null;
+
+  // Resume face tasks left pending by a previous session: opening the page is
+  // enough, no extra click required.
+  useEffect(() => {
+    let cancelled = false;
+    getFaceStats()
+      .then((s) => {
+        if (!cancelled && s.queued > 0) {
+          return startFaceAnalysis(false).catch(() => undefined);
+        }
+        return undefined;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Poll while work is in flight so the grid appears even if an event is
+  // missed, and so progress is never stuck at whatever the last event said.
+  useEffect(() => {
+    if (!analyzing) return;
+    const timer = setInterval(() => {
+      refresh().catch(() => {});
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [analyzing, refresh]);
+
   const handleStart = async (force: boolean) => {
     setBusy(true);
     try {
@@ -3429,8 +3459,6 @@ const PeoplePage: React.FC = () => {
     }
   };
 
-  const analyzing = progress !== null || (stats?.pending ?? 0) > 0;
-
   return (
     <div className="p-6">
       <div className="flex flex-wrap items-center gap-3 mb-5">
@@ -3446,10 +3474,10 @@ const PeoplePage: React.FC = () => {
         <div className="flex-1" />
         <button
           onClick={() => handleStart(false)}
-          disabled={busy || !stats?.model_available}
+          disabled={busy || !stats?.model_available || (stats?.queued ?? 0) > 0}
           className="px-3 py-1.5 rounded-lg text-sm bg-primary-600 text-white disabled:bg-surface-800 disabled:text-surface-500"
         >
-          {t('Start analysis')}
+          {(stats?.queued ?? 0) > 0 ? t('Analyzing…') : t('Start analysis')}
         </button>
         <button
           onClick={() => handleStart(true)}
@@ -3479,6 +3507,21 @@ const PeoplePage: React.FC = () => {
         </div>
       )}
 
+      {stats && (stats.pending > 0 || stats.failed > 0) && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 text-xs">
+          {stats.pending > 0 && (
+            <span className="text-surface-400">
+              {t('{n} assets not analyzed yet', { n: stats.pending })}
+            </span>
+          )}
+          {stats.failed > 0 && (
+            <span className="text-red-400">
+              {t('{n} assets failed. Retry them in the Task Center.', { n: stats.failed })}
+            </span>
+          )}
+        </div>
+      )}
+
       {(analyzing || progress) && (
         <div className="mb-5">
           <div className="flex items-center gap-2 text-xs text-surface-400 mb-1">
@@ -3492,12 +3535,19 @@ const PeoplePage: React.FC = () => {
                 {progress.current_file}
               </span>
             )}
+            {!progress && (
+              <span className="text-surface-500">{t('Preparing…')}</span>
+            )}
           </div>
           <div className="h-1.5 rounded-full bg-surface-800 overflow-hidden">
-            <div
-              className="h-full bg-primary-500 transition-all"
-              style={{ width: `${Math.min(100, Math.max(2, progress?.progress ?? 2))}%` }}
-            />
+            {progress ? (
+              <div
+                className="h-full bg-primary-500 transition-all"
+                style={{ width: `${Math.min(100, Math.max(2, progress.progress))}%` }}
+              />
+            ) : (
+              <div className="h-full w-1/3 bg-primary-500 animate-pulse" />
+            )}
           </div>
         </div>
       )}
@@ -3506,7 +3556,9 @@ const PeoplePage: React.FC = () => {
         <div className="text-surface-500 text-sm">{t('Loading...')}</div>
       ) : people.length === 0 ? (
         <div className="text-center py-16 text-surface-500">
-          {stats?.enabled ? t('No faces detected yet.') : t('Face analysis is off. Enable it in Settings to scan your library.')}
+          {stats?.enabled
+            ? t('No faces detected yet. Start analysis to scan your library.')
+            : t('Face analysis is off. Enable it in Settings to scan your library.')}
         </div>
       ) : (
         <>
