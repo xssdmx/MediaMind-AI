@@ -4,6 +4,7 @@
 
 pub mod download;
 pub mod embedding;
+pub mod face;
 pub mod manifest;
 pub mod model;
 pub mod runtime;
