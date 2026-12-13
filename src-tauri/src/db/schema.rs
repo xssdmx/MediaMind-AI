@@ -6,7 +6,8 @@
 /// v2: add ai_model table + media_asset.ai_model_id binding for model upgrades
 /// v3: video/movie metadata: frame indexes, movie meta, transcript FTS
 /// v4: media_source.enabled for excluding sources from browse/search
-pub const SCHEMA_VERSION: i32 = 4;
+/// v5: face detection — media_face + person tables
+pub const SCHEMA_VERSION: i32 = 5;
 
 /// Initialize the database with all required tables and indexes
 pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -277,6 +278,49 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             value TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
+        "#,
+    )?;
+
+    // Detected faces. Coordinates are normalized (0..1) so they stay valid
+    // regardless of the source resolution. `frame_id` distinguishes a video
+    // keyframe from a still image (NULL for images).
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS media_face (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER NOT NULL,
+            frame_id INTEGER,
+            x REAL NOT NULL,
+            y REAL NOT NULL,
+            w REAL NOT NULL,
+            h REAL NOT NULL,
+            det_score REAL NOT NULL,
+            embedding BLOB,
+            person_id INTEGER,
+            ignored INTEGER NOT NULL DEFAULT 0,
+            model_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE,
+            FOREIGN KEY(frame_id) REFERENCES media_frame(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_face_asset ON media_face(asset_id);
+        CREATE INDEX IF NOT EXISTS idx_face_person ON media_face(person_id);
+        CREATE INDEX IF NOT EXISTS idx_face_frame ON media_face(frame_id);
+        "#,
+    )?;
+
+    // Clusters of visually similar faces. Names stay empty in v0.4; the UI
+    // labels them "Person N" until naming lands.
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS person (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT,
+            cover_face_id INTEGER,
+            face_count INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_person_count ON person(face_count DESC);
         "#,
     )?;
 
