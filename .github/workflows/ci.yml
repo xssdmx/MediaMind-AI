@@ -107,6 +107,10 @@ jobs:
     name: macOS build
     runs-on: macos-14
     needs: [frontend, rust-checks]
+    # The macOS runner is not available on this account (the job is rejected
+    # before starting), so it must not turn every push red. The release workflow
+    # builds the dmg on macOS separately.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
