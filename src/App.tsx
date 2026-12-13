@@ -3378,6 +3378,7 @@ const PeoplePage: React.FC = () => {
     progress: number;
     current_file: string | null;
   } | null>(null);
+  const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
     const [nextStats, nextPeople] = await Promise.all([
@@ -3438,9 +3439,12 @@ const PeoplePage: React.FC = () => {
 
   const handleStart = async (force: boolean) => {
     setBusy(true);
+    setError('');
     try {
       await startFaceAnalysis(force);
       await refresh();
+    } catch (e) {
+      setError(errText(e));
     } finally {
       setBusy(false);
     }
@@ -3448,9 +3452,12 @@ const PeoplePage: React.FC = () => {
 
   const handleRecluster = async () => {
     setBusy(true);
+    setError('');
     try {
       await reclusterFaces();
       await refresh();
+    } catch (e) {
+      setError(errText(e));
     } finally {
       setBusy(false);
     }
@@ -3492,8 +3499,13 @@ const PeoplePage: React.FC = () => {
         </button>
       </div>
 
-      {stats && !stats.model_available && (
-        <div className="mb-4 rounded-lg border border-amber-600/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+      {error && (
+        <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          {error}
+        </div>
+      )}
+
+      {stats && !stats.model_available && (        <div className="mb-4 rounded-lg border border-amber-600/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
           {t('Face models are not installed. Download them in Settings › Models.')}
         </div>
       )}
