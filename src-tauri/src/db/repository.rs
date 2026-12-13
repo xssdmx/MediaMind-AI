@@ -2228,6 +2228,27 @@ impl<'a> FaceRepository<'a> {
         })
     }
 
+    /// Ids, current person and embeddings for incremental clustering.
+    pub fn list_face_vectors(
+        &self,
+    ) -> Result<Vec<(i64, Option<i64>, Vec<f32>)>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, person_id, embedding FROM media_face
+                 WHERE ignored = 0 AND embedding IS NOT NULL",
+            )?;
+            let rows = stmt
+                .query_map([], |row| {
+                    let id: i64 = row.get(0)?;
+                    let person_id: Option<i64> = row.get(1)?;
+                    let blob: Vec<u8> = row.get(2)?;
+                    Ok((id, person_id, deserialize_vector(&blob)))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
     pub fn set_person(&self, face_id: i64, person_id: Option<i64>) -> Result<(), MediaMindError> {
         self.db.with_conn(|conn| {
             conn.execute(
@@ -2485,6 +2506,81 @@ impl<'a> PersonRepository<'a> {
             }
             Ok(created)
         })
+    }
+
+    /// Apply an incremental clustering pass without wiping existing groups.
+    ///
+    /// `assignments` moves previously ungrouped faces into an existing person;
+    /// `new_clusters` creates new persons for faces that only became similar
+    /// once their neighbours were detected. Existing person ids stay stable so
+    /// the People grid can refresh while analysis is still running.
+    pub fn apply_incremental(
+        &self,
+        assignments: &[(i64, i64)],
+        new_clusters: &[Vec<i64>],
+    ) -> Result<i64, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        let mut touched: Vec<i64> = Vec::new();
+
+        let count = self.db.with_tx(|tx| {
+            {
+                let mut assign = tx.prepare(
+                    "UPDATE media_face SET person_id = ?1 WHERE id = ?2 AND person_id IS NULL",
+                )?;
+                for (face_id, person_id) in assignments {
+                    assign.execute(rusqlite::params![person_id, face_id])?;
+                    touched.push(*person_id);
+                }
+            }
+            {
+                let mut insert = tx.prepare(
+                    "INSERT INTO person (name, cover_face_id, face_count, created_at)
+                     VALUES (NULL, ?1, ?2, ?3)",
+                )?;
+                let mut assign =
+                    tx.prepare("UPDATE media_face SET person_id = ?1 WHERE id = ?2")?;
+                for cluster in new_clusters {
+                    if cluster.len() < 2 {
+                        continue;
+                    }
+                    insert.execute(rusqlite::params![
+                        cluster.first(),
+                        cluster.len() as i64,
+                        now
+                    ])?;
+                    let person_id = tx.last_insert_rowid();
+                    for face_id in cluster {
+                        assign.execute(rusqlite::params![person_id, face_id])?;
+                    }
+                    touched.push(person_id);
+                }
+            }
+
+            touched.sort_unstable();
+            touched.dedup();
+            {
+                let mut refresh = tx.prepare(
+                    "UPDATE person
+                     SET face_count = (SELECT COUNT(*) FROM media_face
+                                       WHERE person_id = ?1 AND ignored = 0),
+                         cover_face_id = COALESCE(cover_face_id, (
+                             SELECT id FROM media_face
+                             WHERE person_id = ?1 AND ignored = 0
+                             ORDER BY det_score DESC LIMIT 1
+                         ))
+                     WHERE id = ?1",
+                )?;
+                for person_id in &touched {
+                    refresh.execute(rusqlite::params![person_id])?;
+                }
+            }
+            tx.execute("DELETE FROM person WHERE face_count = 0", [])?;
+
+            let total: i64 = tx.query_row("SELECT COUNT(*) FROM person", [], |row| row.get(0))?;
+            Ok(total)
+        })?;
+
+        Ok(count)
     }
 
     fn read_person(row: &rusqlite::Row) -> rusqlite::Result<Person> {

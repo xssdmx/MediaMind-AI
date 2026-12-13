@@ -10,10 +10,17 @@ use crate::db::repository::{
 };
 use crate::error::MediaMindError;
 use crate::search::vector_store::{SqliteVectorStore, VectorStore};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::broadcast;
 use tokio::sync::RwLock;
+
+/// Unix timestamp of the last incremental clustering pass. Detection refreshes
+/// the person grid at most every `FACE_CLUSTER_INTERVAL_SECS`.
+static LAST_FACE_CLUSTER_TS: AtomicI64 = AtomicI64::new(0);
+const FACE_CLUSTER_INTERVAL_SECS: i64 = 15;
 
 /// Task status event
 #[derive(Debug, Clone, serde::Serialize)]
@@ -434,19 +441,27 @@ impl TaskEngine {
     }
 
     /// Once the last `face_detect` task finishes, refresh the person groups.
+    /// Mid-run we also refresh every `FACE_CLUSTER_INTERVAL_SECS` so the People
+    /// page fills in while analysis is still going.
     fn maybe_queue_face_cluster(db: &Database) {
-        if !crate::ai::face_settings::load(db).enabled {
-            return;
-        }
+        // Deliberately not gated on the "face analysis" toggle: clustering only
+        // reads face rows, and starting analysis from the People page without
+        // enabling the setting still has to produce groups.
         let task_repo = TaskRepository::new(db);
-        match task_repo.count_active_by_type("face_detect") {
-            Ok(0) => {}
-            Ok(_) => return,
+        let active_detect = match task_repo.count_active_by_type("face_detect") {
+            Ok(n) => n,
             Err(e) => {
                 tracing::warn!("Could not inspect face queue state: {}", e);
                 return;
             }
+        };
+
+        let now = chrono::Utc::now().timestamp();
+        let last = LAST_FACE_CLUSTER_TS.load(Ordering::Relaxed);
+        if active_detect > 0 && now - last < FACE_CLUSTER_INTERVAL_SECS {
+            return;
         }
+
         if task_repo
             .count_active_by_type("face_cluster")
             .map(|n| n > 0)
@@ -454,8 +469,9 @@ impl TaskEngine {
         {
             return;
         }
-        if let Err(e) = task_repo.create("face_cluster", None, None) {
-            tracing::warn!("Could not queue face clustering: {}", e);
+        match task_repo.create("face_cluster", None, None) {
+            Ok(_) => LAST_FACE_CLUSTER_TS.store(now, Ordering::Relaxed),
+            Err(e) => tracing::warn!("Could not queue face clustering: {}", e),
         }
     }
 
@@ -961,7 +977,12 @@ impl TaskEngine {
         Ok(())
     }
 
-    /// Rebuild person groups from all stored face embeddings.
+    /// Incrementally rebuild person groups from stored face embeddings.
+    ///
+    /// Existing groups keep their ids: ungrouped faces first try to join a
+    /// person whose centroid they are close enough to, and only the remainder
+    /// is clustered from scratch. This lets the People grid update during a
+    /// long analysis without the cards jumping around every pass.
     async fn process_face_cluster(
         db: &Database,
         _task: &MediaTask,
@@ -973,25 +994,76 @@ impl TaskEngine {
             current: Some("clustering faces".to_string()),
         });
 
-        let rows = FaceRepository::new(db).list_embeddings()?;
+        let rows = FaceRepository::new(db).list_face_vectors()?;
         let total_faces = rows.len();
-        let ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
-        let vectors: Vec<Vec<f32>> = rows.into_iter().map(|(_, vector)| vector).collect();
-
         let settings = crate::ai::face_settings::load(db);
-        let clusters = crate::ai::cluster::dbscan(
-            &ids,
-            &vectors,
-            crate::ai::cluster::ClusterConfig {
-                eps: settings.eps,
-                min_samples: settings.min_samples,
-            },
-        );
-        let person_count = PersonRepository::new(db).rebuild_from_clusters(&clusters)?;
+        let cluster_config = crate::ai::cluster::ClusterConfig {
+            eps: settings.eps,
+            min_samples: settings.min_samples,
+        };
+
+        let mut sums: HashMap<i64, Vec<f32>> = HashMap::new();
+        let mut counts: HashMap<i64, usize> = HashMap::new();
+        let mut unassigned: Vec<(i64, Vec<f32>)> = Vec::new();
+        for (face_id, person_id, vector) in rows {
+            match person_id {
+                Some(pid) => {
+                    let entry = sums
+                        .entry(pid)
+                        .or_insert_with(|| vec![0f32; vector.len()]);
+                    for (slot, value) in entry.iter_mut().zip(vector.iter()) {
+                        *slot += *value;
+                    }
+                    *counts.entry(pid).or_insert(0) += 1;
+                }
+                None => unassigned.push((face_id, vector)),
+            }
+        }
+
+        let centroids: HashMap<i64, Vec<f32>> = sums
+            .into_iter()
+            .filter_map(|(pid, sum)| {
+                let n = *counts.get(&pid)? as f32;
+                if n <= 0.0 {
+                    return None;
+                }
+                let average: Vec<f32> = sum.iter().map(|x| x / n).collect();
+                Some((pid, crate::ai::face::normalize(&average)))
+            })
+            .collect();
+
+        // Same criterion as DBSCAN: similarity of at least `1 - eps`.
+        let threshold = (1.0 - settings.eps) as f64;
+        let mut assignments: Vec<(i64, i64)> = Vec::new();
+        let mut leftovers: Vec<(i64, Vec<f32>)> = Vec::new();
+        for (face_id, vector) in unassigned {
+            let mut best: Option<(i64, f64)> = None;
+            for (pid, centroid) in &centroids {
+                let similarity = crate::db::repository::cosine_similarity(&vector, centroid);
+                if similarity >= threshold
+                    && best.map(|(_, score)| similarity > score).unwrap_or(true)
+                {
+                    best = Some((*pid, similarity));
+                }
+            }
+            match best {
+                Some((pid, _)) => assignments.push((face_id, pid)),
+                None => leftovers.push((face_id, vector)),
+            }
+        }
+
+        let leftover_ids: Vec<i64> = leftovers.iter().map(|(id, _)| *id).collect();
+        let leftover_vectors: Vec<Vec<f32>> = leftovers.into_iter().map(|(_, v)| v).collect();
+        let clusters =
+            crate::ai::cluster::dbscan(&leftover_ids, &leftover_vectors, cluster_config);
+
+        let person_count = PersonRepository::new(db).apply_incremental(&assignments, &clusters)?;
 
         tracing::info!(
-            "Face clustering: {} embeddings → {} people",
+            "Face clustering: {} of {} faces joined existing groups, {} new groups, {} people total",
+            assignments.len(),
             total_faces,
+            clusters.len(),
             person_count
         );
 
