@@ -425,6 +425,14 @@ impl TaskEngine {
         Ok(1)
     }
 
+    /// Whether any face task is queued or running. Used to resume work left
+    /// pending by a previous session.
+    pub fn face_work_active(&self) -> Result<bool, MediaMindError> {
+        let task_repo = TaskRepository::new(&self.db);
+        Ok(task_repo.count_active_by_type("face_detect")? > 0
+            || task_repo.count_active_by_type("face_cluster")? > 0)
+    }
+
     /// Once the last `face_detect` task finishes, refresh the person groups.
     fn maybe_queue_face_cluster(db: &Database) {
         if !crate::ai::face_settings::load(db).enabled {

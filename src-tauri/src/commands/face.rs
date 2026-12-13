@@ -20,7 +20,12 @@ pub struct FaceStats {
     pub total_faces: i64,
     pub assets_with_faces: i64,
     pub person_count: i64,
+    /// Assets that still need analysis (not processed yet).
     pub pending: i64,
+    /// Face tasks actually queued or running right now.
+    pub queued: i64,
+    /// Whether a clustering pass is queued/running.
+    pub clustering: bool,
     pub failed: i64,
     pub enabled: bool,
     pub model_available: bool,
@@ -116,7 +121,15 @@ pub async fn start_face_analysis(
     force: Option<bool>,
 ) -> Result<serde_json::Value, MediaMindError> {
     ensure_event_bridge(app, state.task_engine.clone());
-    let queued = state.task_engine.queue_face_analysis(force.unwrap_or(false))?;
+    let queued = state
+        .task_engine
+        .queue_face_analysis(force.unwrap_or(false))?;
+    // Queued tasks only run while the engine is running; without this the
+    // People page showed "analyzing" forever with an idle worker. Tasks left
+    // pending by a previous session are resumed here too.
+    if queued > 0 || state.task_engine.face_work_active()? {
+        state.task_engine.start().await;
+    }
     Ok(serde_json::json!({ "queued": queued }))
 }
 
@@ -158,6 +171,23 @@ pub async fn get_face_stats(state: State<'_, Arc<AppState>>) -> Result<FaceStats
             |row| row.get(0),
         )?)
     })?;
+    let queued: i64 = db.with_conn(|conn| {
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM media_task
+             WHERE task_type = 'face_detect' AND status IN ('pending', 'running')",
+            [],
+            |row| row.get(0),
+        )?)
+    })?;
+    let clustering: bool = db.with_conn(|conn| {
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM media_task
+             WHERE task_type = 'face_cluster' AND status IN ('pending', 'running')",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    })?;
 
     let model_manager = crate::ai::model::ModelManager::new(&crate::ai::model::default_model_dir());
     let model_available = model_manager.is_available(crate::ai::face::DET_MODEL_ID)
@@ -168,6 +198,8 @@ pub async fn get_face_stats(state: State<'_, Arc<AppState>>) -> Result<FaceStats
         assets_with_faces: face_repo.count_assets_with_faces()?,
         person_count: PersonRepository::new(&db).count()?,
         pending: face_repo.pending_count()?,
+        queued,
+        clustering,
         failed,
         enabled: face_settings::load(&db).enabled,
         model_available: cfg!(feature = "ai") && model_available,
