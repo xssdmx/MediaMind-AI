@@ -3,7 +3,7 @@
 use crate::db::models::{IndexProgress, MediaTask};
 use crate::db::repository::{MediaAssetRepository, TaskRepository};
 use crate::error::MediaMindError;
-use crate::task::performance::{self, PerformanceMode, PerformanceInfo, PerformanceSettings};
+use crate::task::performance::{self, PerformanceInfo, PerformanceMode, PerformanceSettings};
 use crate::AppState;
 use serde::Serialize;
 use std::sync::Arc;
@@ -249,13 +249,14 @@ pub async fn get_task_center(
         .collect();
 
     let conn = db.conn().lock();
-    let mut stmt = conn
-        .prepare("SELECT task_type, status, COUNT(*) FROM media_task t \
+    let mut stmt = conn.prepare(
+        "SELECT task_type, status, COUNT(*) FROM media_task t \
                   WHERE t.asset_id IS NULL \
                      OR EXISTS (SELECT 1 FROM media_asset a \
                                 JOIN media_source s ON s.id = a.source_id \
                                 WHERE a.id = t.asset_id AND s.enabled = 1) \
-                  GROUP BY task_type, status")?;
+                  GROUP BY task_type, status",
+    )?;
     let rows = stmt
         .query_map([], |row| {
             Ok((

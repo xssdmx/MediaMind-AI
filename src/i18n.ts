@@ -87,6 +87,18 @@ const messages: Record<string, { zh: string; en: string }> = {
   'search.all': { zh: '全部', en: 'All' },
   'search.photos': { zh: '图片', en: 'Photos' },
   'search.videos': { zh: '视频', en: 'Videos' },
+  'search.recent': { zh: '最近搜索', en: 'Recent searches' },
+  'search.clearHistory': { zh: '清空', en: 'Clear' },
+  'search.removeHistory': { zh: '从历史中移除', en: 'Remove from history' },
+  'search.removeFilter': { zh: '移除该条件', en: 'Remove this filter' },
+  'search.filter.date': { zh: '时间', en: 'Date' },
+  'search.filter.type': { zh: '类型', en: 'Type' },
+  'search.filter.folder': { zh: '目录', en: 'Folder' },
+  'search.filter.subtitle': { zh: '含字幕', en: 'Has subtitles' },
+  'search.hint': {
+    zh: '可以这样搜：去年 海边的照片 · type:video 猫咪 · in:旅行 日落',
+    en: 'Try: “去年 海边的照片” · “type:video cat” · “in:旅行 sunset”',
+  },
   'search.noMatches': {
     zh: '没有匹配结果。可以换一个描述、电影标题、演员名或字幕原句。',
     en: 'No matches. Try a different description, a movie title or actor name, or an exact line from the subtitles.',

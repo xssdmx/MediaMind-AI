@@ -106,6 +106,8 @@ export interface SearchQuery {
   end_date?: number;
   limit?: number;
   min_score?: number;
+  /** Record this query in the search history (explicit submissions only). */
+  record_history?: boolean;
 }
 
 export type MatchType = 'semantic' | 'metadata' | 'text' | 'hybrid';
@@ -113,9 +115,22 @@ export type MatchType = 'semantic' | 'metadata' | 'text' | 'hybrid';
 export interface SearchResult {
   asset_id: number;
   score: number;
+  /** Component scores behind `score` (joint semantic / keyword / metadata ranking). */
+  semantic_score?: number;
+  text_score?: number;
+  metadata_score?: number;
   asset: MediaAsset | null;
   frame_timestamp_ms: number | null;
   match_type: MatchType;
+}
+
+/** A condition the parser recognised, e.g. 「去年」 or `in:旅行`. */
+export interface AppliedSearchFilter {
+  kind: 'date' | 'type' | 'folder' | 'subtitle' | string;
+  /** Display value: "2024", "photo", "旅行", … */
+  label: string;
+  /** Raw snippet from the query, removed when the chip is dismissed. */
+  token: string;
 }
 
 export interface SearchResponse {
@@ -123,6 +138,16 @@ export interface SearchResponse {
   total: number;
   query: string;
   used_semantic: boolean;
+  applied_filters: AppliedSearchFilter[];
+  parsed_text: string;
+}
+
+export interface SearchHistoryEntry {
+  id: number;
+  query: string;
+  filters: string | null;
+  result_count: number;
+  created_at: number;
 }
 
 export interface Collection {

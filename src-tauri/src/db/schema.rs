@@ -7,7 +7,8 @@
 /// v3: video/movie metadata: frame indexes, movie meta, transcript FTS
 /// v4: media_source.enabled for excluding sources from browse/search
 /// v5: face detection — media_face + person tables
-pub const SCHEMA_VERSION: i32 = 5;
+/// v6: search_history for recent queries
+pub const SCHEMA_VERSION: i32 = 6;
 
 /// Initialize the database with all required tables and indexes
 pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -322,6 +323,22 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_person_count ON person(face_count DESC);
+        "#,
+    )?;
+
+    // Recent searches. One row per distinct query: recording the same query
+    // again only bumps its timestamp, which keeps the list short and useful.
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS search_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            query TEXT NOT NULL,
+            filters TEXT,
+            result_count INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_search_history_query ON search_history(query);
+        CREATE INDEX IF NOT EXISTS idx_search_history_created ON search_history(created_at DESC);
         "#,
     )?;
 

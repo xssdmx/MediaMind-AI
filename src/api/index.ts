@@ -31,6 +31,7 @@ import {
   FaceAnalysisSettings,
   PerformanceInfo,
   PerformanceMode,
+  SearchHistoryEntry,
 } from '../types';
 
 /**
@@ -214,6 +215,7 @@ export async function search(params: SearchQuery): Promise<SearchResponse> {
     endDate: params.end_date ?? null,
     limit: params.limit ?? 50,
     minScore: params.min_score ?? null,
+    recordHistory: params.record_history ?? false,
   });
 }
 
@@ -223,6 +225,19 @@ export async function suggest(prefix: string, limit?: number): Promise<string[]>
 
 export async function findSimilar(assetId: number, limit?: number): Promise<any[]> {
   return invoke('find_similar', { assetId, limit: limit ?? 20 });
+}
+
+// Search history
+export async function listSearchHistory(limit?: number): Promise<SearchHistoryEntry[]> {
+  return invoke('list_search_history', { limit: limit ?? 10 });
+}
+
+export async function clearSearchHistory(): Promise<void> {
+  return invoke('clear_search_history');
+}
+
+export async function deleteSearchHistory(id: number): Promise<boolean> {
+  return invoke('delete_search_history', { id });
 }
 
 // Indexing Tasks

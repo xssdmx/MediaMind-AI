@@ -132,8 +132,8 @@ pub async fn toggle_source_enabled(
     // work for it so the task engine stops trying to read a volume that may
     // already be ejected — otherwise the user just accumulates failure rows.
     if !enabled {
-        let _ = crate::db::repository::TaskRepository::new(&db)
-            .delete_pending_by_source(&source_id);
+        let _ =
+            crate::db::repository::TaskRepository::new(&db).delete_pending_by_source(&source_id);
     }
     Ok(())
 }

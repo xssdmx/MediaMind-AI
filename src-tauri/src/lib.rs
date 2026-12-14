@@ -191,6 +191,9 @@ pub fn run() {
             commands::search::search,
             commands::search::suggest,
             commands::search::find_similar,
+            commands::search::list_search_history,
+            commands::search::clear_search_history,
+            commands::search::delete_search_history,
             // Tasks
             commands::tasks::start_indexing,
             commands::tasks::stop_indexing,

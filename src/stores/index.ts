@@ -1,6 +1,6 @@
 // Zustand Stores for MediaMind AI State Management
 import { create } from 'zustand';
-import { MediaSourceInfo, MediaAsset, DbStats, IndexProgress, CollectionWithCount, SearchResult } from '../types';
+import { MediaSourceInfo, MediaAsset, DbStats, IndexProgress, CollectionWithCount, SearchResult, AppliedSearchFilter } from '../types';
 import { toggleFavorite, setFavorites as setFavoritesApi } from '../api';
 
 interface SourcesState {
@@ -85,12 +85,15 @@ interface SearchState {
   minScore: number;
   /** Restrict results to one media type. */
   mediaFilter: 'all' | 'photo' | 'video';
+  /** Filters the backend recognised in the last query, shown as chips. */
+  appliedFilters: AppliedSearchFilter[];
   setQuery: (query: string) => void;
   setResults: (results: SearchResult[]) => void;
   setUsedSemantic: (used: boolean) => void;
   setLoading: (loading: boolean) => void;
   setMinScore: (score: number) => void;
   setMediaFilter: (filter: 'all' | 'photo' | 'video') => void;
+  setAppliedFilters: (filters: AppliedSearchFilter[]) => void;
   submitSearch: () => void;
   clearResults: () => void;
 }
@@ -103,14 +106,17 @@ export const useSearchStore = create<SearchState>((set) => ({
   usedSemantic: true,
   minScore: 0.2,
   mediaFilter: 'all',
+  appliedFilters: [],
   setQuery: (query) => set({ query }),
   setResults: (results) => set({ results, submitted: true }),
   setUsedSemantic: (usedSemantic) => set({ usedSemantic }),
   setLoading: (loading) => set({ loading }),
   setMinScore: (minScore) => set({ minScore }),
   setMediaFilter: (mediaFilter) => set({ mediaFilter }),
+  setAppliedFilters: (appliedFilters) => set({ appliedFilters }),
   submitSearch: () => set((state) => ({ submitted: state.query.trim() !== '' })),
-  clearResults: () => set({ results: [], query: '', submitted: false, usedSemantic: true }),
+  clearResults: () =>
+    set({ results: [], query: '', submitted: false, usedSemantic: true, appliedFilters: [] }),
 }));
 
 interface IndexingState {

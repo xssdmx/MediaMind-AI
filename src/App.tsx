@@ -680,8 +680,16 @@ const AllMediaPage: React.FC = () => {
 const SearchPage: React.FC = () => {
   const t = useT();
   const navigate = useNavigate();
-  const { query, results, loading, usedSemantic, setLoading, setResults, setUsedSemantic } =
-    useSearchStore();
+  const {
+    query,
+    results,
+    loading,
+    usedSemantic,
+    setLoading,
+    setResults,
+    setUsedSemantic,
+    setAppliedFilters,
+  } = useSearchStore();
   const { openAssetDetail } = useUIStore();
   const setFilter = useAssetsStore((s) => s.setFilter);
   const stats = useUIStore((s) => s.stats);
@@ -703,9 +711,12 @@ const SearchPage: React.FC = () => {
           useSearchStore.getState().mediaFilter === 'all'
             ? undefined
             : useSearchStore.getState().mediaFilter,
+        // Suggestion chips are explicit submissions, so they belong in history.
+        record_history: true,
       });
       setResults(response.results.filter((r) => r.asset));
       setUsedSemantic(response.used_semantic);
+      setAppliedFilters(response.applied_filters ?? []);
     } finally {
       setLoading(false);
     }

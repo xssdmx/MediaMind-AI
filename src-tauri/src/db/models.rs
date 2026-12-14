@@ -209,10 +209,27 @@ pub struct MovieMeta {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {
     pub asset_id: i64,
+    /// Final ranking score shown to the UI.
     pub score: f64,
+    /// Component scores behind `score`, exposed for debugging and for the
+    /// "why did this match" view.
+    pub semantic_score: f64,
+    pub text_score: f64,
+    pub metadata_score: f64,
     pub asset: Option<MediaAsset>,
     pub frame_timestamp_ms: Option<i64>,
     pub match_type: MatchType,
+}
+
+/// A recorded search, listed in the search box so a query can be re-run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHistoryEntry {
+    pub id: i64,
+    pub query: String,
+    /// JSON blob of the filters that were active (media type, source, range).
+    pub filters: Option<String>,
+    pub result_count: i64,
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

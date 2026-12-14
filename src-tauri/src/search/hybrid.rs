@@ -18,13 +18,28 @@ use crate::db::repository::{
     MediaAssetRepository, MovieMetaRepository, TagRepository, TranscriptRepository,
 };
 use crate::error::MediaMindError;
+use crate::search::query_parser::year_range;
 use chrono::Datelike;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+// Re-exported so callers (commands, the eval binary, tests) keep using the
+// engine module as the entry point for query parsing.
+pub use crate::search::query_parser::{
+    parse_query, parse_query_at, relax_year_filters, AppliedFilter, FilterToken, ParsedQuery,
+};
+
 /// Score for a hit that satisfied only a filter (year/type), not a term.
 /// Above the UI's "balanced" cut-off (0.3) so these results stay visible.
 const FILTER_ONLY_SCORE: f64 = 0.4;
+
+/// Joint ranker weights: description, literal keyword, structured metadata.
+/// The three signals overlap often, but each catches hits the others miss
+/// (semantic: unseen visuals, keyword: filenames/dialogue, metadata: titles,
+/// actors, tags).
+const SEMANTIC_WEIGHT: f64 = 0.60;
+const KEYWORD_WEIGHT: f64 = 0.25;
+const METADATA_WEIGHT: f64 = 0.15;
 
 /// Search query parameters
 #[derive(Debug, Clone, Default)]
@@ -49,24 +64,6 @@ impl SearchQuery {
     }
 }
 
-/// Parsed search components
-#[derive(Debug, Clone)]
-pub struct ParsedQuery {
-    pub semantic_text: String,
-    pub keywords: Vec<String>,
-    pub filters: Vec<FilterToken>,
-}
-
-#[derive(Debug, Clone)]
-pub enum FilterToken {
-    Year(i64),
-    Month(i64),
-    MediaType(String),
-    Source(String),
-    Before(i64),
-    After(i64),
-}
-
 /// Hybrid search engine
 pub struct HybridSearchEngine {
     db: Database,
@@ -80,6 +77,15 @@ impl HybridSearchEngine {
 
     /// Execute a hybrid search
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<SearchResult>, MediaMindError> {
+        self.search_detailed(query).map(|(results, _)| results)
+    }
+
+    /// Execute a hybrid search and also return the filters actually applied, so
+    /// the UI can show (and remove) the conditions it understood.
+    pub fn search_detailed(
+        &self,
+        query: &SearchQuery,
+    ) -> Result<(Vec<SearchResult>, ParsedQuery), MediaMindError> {
         let mut parsed = parse_query(&query.text);
 
         // Try semantic text embedding first. When no text model is available we
@@ -134,7 +140,7 @@ impl HybridSearchEngine {
         }
 
         if candidates.is_empty() {
-            return Ok(vec![]);
+            return Ok((vec![], parsed));
         }
 
         let emb_repo = EmbeddingRepository::new(&self.db);
@@ -154,10 +160,13 @@ impl HybridSearchEngine {
 
         for asset in &candidates {
             let asset_id = asset.id.unwrap_or(0);
-            // Keyword score from filename/path, movie title/actors. Works
-            // immediately after a scan and does not depend on FTS.
-            let keyword_score = self.compute_metadata_score(
-                asset,
+            // Keyword score from filename/path. Works immediately after a scan
+            // and does not depend on FTS or the AI model.
+            let keyword_score = self.compute_keyword_score(asset, &parsed);
+            // Structured metadata (movie title / actors / user tags) is a
+            // separate signal: a title match is stronger evidence than a path
+            // substring, and keeping it apart lets the joint ranker weigh it.
+            let metadata_score = self.compute_metadata_score(
                 &parsed,
                 movie_meta.get(&asset_id),
                 tag_map.get(&asset_id).map(|v| v.as_slice()),
@@ -216,19 +225,16 @@ impl HybridSearchEngine {
                 })
                 .or_else(|| subtitle.map(|(_, start_ms)| start_ms));
 
-            // Ranking: semantic leads when available; otherwise text only.
+            // Ranking: joint score over description, keywords and metadata.
             // Recency/quality are intentionally excluded (see module docs).
             let combined = if pure_filter_query {
                 FILTER_ONLY_SCORE
             } else if text_embedding.is_some() {
-                // Keep the cosine scale: the UI's thresholds (0.12 / 0.2 /
-                // 0.3) are compared against this value. Scaling pure semantic
-                // hits by 0.85 made a cosine of 0.26 the effective Balanced
-                // cut-off, so ordinary photo matches were dropped.
-                let blended = 0.85 * semantic_score + 0.15 * text_score;
-                semantic_score.max(blended).max(text_score * 0.9)
+                combine_scores(semantic_score, text_score, metadata_score)
             } else {
-                text_score
+                // No text model: keyword and structured metadata are all we
+                // have, so use the stronger of the two rather than a blend.
+                text_score.max(metadata_score)
             };
 
             if let Some(min) = query.min_score {
@@ -237,11 +243,12 @@ impl HybridSearchEngine {
                 }
             }
 
-            let match_type = if semantic_score > 0.1 && text_score > 0.1 {
+            let lexical = text_score.max(metadata_score);
+            let match_type = if semantic_score > 0.1 && lexical > 0.1 {
                 MatchType::Hybrid
             } else if semantic_score > 0.1 {
                 MatchType::Semantic
-            } else if text_score > 0.1 {
+            } else if lexical > 0.1 {
                 MatchType::Text
             } else {
                 MatchType::Metadata
@@ -250,17 +257,33 @@ impl HybridSearchEngine {
             results.push(SearchResult {
                 asset_id,
                 score: combined,
+                semantic_score,
+                text_score,
+                metadata_score,
                 asset: Some(asset.clone()),
                 frame_timestamp_ms,
                 match_type,
             });
         }
 
-        // Sort by score descending
+        // Sort by score descending; ties fall back to newest capture so the
+        // order is stable across runs (the SQL candidate order is by date, but
+        // subtitle-only candidates are appended afterwards).
         results.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    let a_ts = a
+                        .asset
+                        .as_ref()
+                        .and_then(|asset| asset.captured_at.or(asset.modified_at));
+                    let b_ts = b
+                        .asset
+                        .as_ref()
+                        .and_then(|asset| asset.captured_at.or(asset.modified_at));
+                    b_ts.unwrap_or(0).cmp(&a_ts.unwrap_or(0))
+                })
         });
 
         // Drop noise. With a text model every candidate gets a semantic score,
@@ -301,7 +324,7 @@ impl HybridSearchEngine {
             results.len()
         );
 
-        Ok(results)
+        Ok((results, parsed))
     }
 
     /// Filter candidates based on query parameters.
@@ -347,22 +370,11 @@ impl HybridSearchEngine {
             params.push(Box::new(end));
         }
 
-        // Parse year/month filters from query text
+        // Parse year/month/dir filters from query text
         for filter in &parsed.filters {
             match filter {
                 FilterToken::Year(year) => {
-                    let start = chrono::NaiveDate::from_ymd_opt(*year as i32, 1, 1)
-                        .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap())
-                        .and_hms_opt(0, 0, 0)
-                        .unwrap()
-                        .and_utc()
-                        .timestamp();
-                    let end = chrono::NaiveDate::from_ymd_opt(*year as i32, 12, 31)
-                        .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(2024, 12, 31).unwrap())
-                        .and_hms_opt(23, 59, 59)
-                        .unwrap()
-                        .and_utc()
-                        .timestamp();
+                    let (start, end) = year_range(*year as i32);
                     sql.push_str(" AND COALESCE(captured_at, modified_at) BETWEEN ? AND ?");
                     params.push(Box::new(start));
                     params.push(Box::new(end));
@@ -372,9 +384,24 @@ impl HybridSearchEngine {
                     sql.push_str(" AND strftime('%m', datetime(COALESCE(captured_at, modified_at), 'unixepoch')) = ?");
                     params.push(Box::new(format!("{:02}", month)));
                 }
+                FilterToken::Between(start, end) => {
+                    sql.push_str(" AND COALESCE(captured_at, modified_at) BETWEEN ? AND ?");
+                    params.push(Box::new(*start));
+                    params.push(Box::new(*end));
+                }
                 FilterToken::MediaType(mt) => {
                     sql.push_str(" AND media_type = ?");
                     params.push(Box::new(mt.clone()));
+                }
+                FilterToken::Dir(dir) => {
+                    sql.push_str(" AND LOWER(relative_path) LIKE ?");
+                    params.push(Box::new(format!("%{}%", like_keyword(dir))));
+                }
+                FilterToken::HasTranscript => {
+                    sql.push_str(
+                        " AND EXISTS (SELECT 1 FROM media_transcript mt \
+                         WHERE mt.asset_id = media_asset.id)",
+                    );
                 }
                 FilterToken::Before(ts) => {
                     sql.push_str(" AND COALESCE(captured_at, modified_at) <= ?");
@@ -384,7 +411,6 @@ impl HybridSearchEngine {
                     sql.push_str(" AND COALESCE(captured_at, modified_at) >= ?");
                     params.push(Box::new(*ts));
                 }
-                _ => {}
             }
         }
 
@@ -513,27 +539,39 @@ impl HybridSearchEngine {
         }
     }
 
-    /// Compute metadata matching score, including movie title/actors.
+    /// Literal keyword matches in the filename or folder path.
+    fn compute_keyword_score(&self, asset: &MediaAsset, parsed: &ParsedQuery) -> f64 {
+        let filename_lower = asset.filename.to_lowercase();
+        let path_lower = asset.relative_path.to_lowercase();
+        let mut score = 0.0f64;
+
+        for keyword in &parsed.keywords {
+            let kw_lower = keyword.to_lowercase();
+            if filename_lower.contains(&kw_lower) {
+                score = score.max(0.75);
+            }
+            if path_lower.contains(&kw_lower) {
+                score = score.max(0.5);
+            }
+        }
+
+        score.min(1.0)
+    }
+
+    /// Structured metadata: movie title, actors, and user tags.
+    ///
+    /// These are curated fields, so a hit is stronger evidence than a path
+    /// substring and feeds the metadata component of the joint ranker.
     fn compute_metadata_score(
         &self,
-        asset: &MediaAsset,
         parsed: &ParsedQuery,
         movie_meta: Option<&MovieMeta>,
         tags: Option<&[String]>,
     ) -> f64 {
         let mut score = 0.0f64;
-        let filename_lower = asset.filename.to_lowercase();
-        let path_lower = asset.relative_path.to_lowercase();
 
-        // Check keyword matches
         for keyword in &parsed.keywords {
             let kw_lower = keyword.to_lowercase();
-            if filename_lower.contains(&kw_lower) {
-                score += 0.3;
-            }
-            if path_lower.contains(&kw_lower) {
-                score += 0.2;
-            }
             if let Some(meta) = movie_meta {
                 if meta
                     .title
@@ -541,35 +579,43 @@ impl HybridSearchEngine {
                     .map(|title| title.to_lowercase().contains(&kw_lower))
                     .unwrap_or(false)
                 {
-                    score += 0.5;
+                    score = score.max(0.9);
                 }
                 if meta
                     .actors
                     .iter()
                     .any(|actor| actor.to_lowercase().contains(&kw_lower))
                 {
-                    score += 0.35;
+                    score = score.max(0.8);
                 }
             }
-        }
-
-        // User tags are explicit evidence; an exact tag match is stronger than
-        // a filename substring.
-        if let Some(tags) = tags {
-            for tag in tags {
-                let tag_lower = tag.to_lowercase();
-                for keyword in &parsed.keywords {
-                    let kw_lower = keyword.to_lowercase();
+            if let Some(tags) = tags {
+                for tag in tags {
+                    let tag_lower = tag.to_lowercase();
                     if tag_lower == kw_lower {
-                        score += 0.7;
+                        score = score.max(0.85);
                     } else if tag_lower.contains(&kw_lower) {
-                        score += 0.4;
+                        score = score.max(0.6);
                     }
                 }
             }
         }
 
         score.min(1.0)
+    }
+
+    /// Whether a subtitle-only candidate actually has transcript rows.
+    fn asset_has_transcript(&self, asset_id: i64) -> bool {
+        self.db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM media_transcript WHERE asset_id = ?1)",
+                    rusqlite::params![asset_id],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .map(|found| found != 0)
+            .unwrap_or(false)
     }
 
     /// Map assets to `(score, timestamp)` for subtitle cues that contain any
@@ -654,39 +700,26 @@ impl HybridSearchEngine {
         let datetime = chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp, 0)
             .map(|value| value.naive_utc());
         for filter in &parsed.filters {
-            match filter {
+            let matches = match filter {
                 FilterToken::Year(year) => {
-                    let matches = datetime
-                        .map(|dt| dt.year() as i64 == *year)
-                        .unwrap_or(false);
-                    if !matches {
-                        return false;
-                    }
+                    let (start, end) = year_range(*year as i32);
+                    timestamp >= start && timestamp <= end
                 }
-                FilterToken::Month(month) => {
-                    let matches = datetime
-                        .map(|dt| dt.month() as i64 == *month)
-                        .unwrap_or(false);
-                    if !matches {
-                        return false;
-                    }
-                }
-                FilterToken::MediaType(media_type) => {
-                    if &asset.media_type != media_type {
-                        return false;
-                    }
-                }
-                FilterToken::Before(ts) => {
-                    if timestamp > *ts {
-                        return false;
-                    }
-                }
-                FilterToken::After(ts) => {
-                    if timestamp < *ts {
-                        return false;
-                    }
-                }
-                FilterToken::Source(_) => {}
+                FilterToken::Between(start, end) => timestamp >= *start && timestamp <= *end,
+                FilterToken::Month(month) => datetime
+                    .map(|dt| dt.month() as i64 == *month)
+                    .unwrap_or(false),
+                FilterToken::MediaType(media_type) => &asset.media_type == media_type,
+                FilterToken::Dir(dir) => asset
+                    .relative_path
+                    .to_lowercase()
+                    .contains(&dir.to_lowercase()),
+                FilterToken::HasTranscript => self.asset_has_transcript(asset.id.unwrap_or(0)),
+                FilterToken::Before(ts) => timestamp <= *ts,
+                FilterToken::After(ts) => timestamp >= *ts,
+            };
+            if !matches {
+                return false;
             }
         }
         true
@@ -722,7 +755,6 @@ fn like_keyword(keyword: &str) -> String {
         .collect()
 }
 
-/// Parse search query into components
 /// Map common Chinese query words to English before CLIP text encoding.
 ///
 /// The bundled CLIP text tower was trained on English; feeding Chinese
@@ -905,208 +937,15 @@ fn expand_cjk_query(text: &str) -> String {
     }
 }
 
-/// Characters that separate query tokens: ASCII/Unicode whitespace plus the
-/// punctuation people actually type around Chinese and English keywords.
-fn is_query_separator(ch: char) -> bool {
-    ch.is_whitespace()
-        || matches!(
-            ch,
-            ',' | '.'
-                | ';'
-                | ':'
-                | '!'
-                | '?'
-                | '"'
-                | '\''
-                | '('
-                | ')'
-                | '['
-                | ']'
-                | '{'
-                | '}'
-                | '<'
-                | '>'
-                | '/'
-                | '\\'
-                | '|'
-                | '+'
-                | '='
-                | '*'
-                | '&'
-                | '^'
-                | '%'
-                | '$'
-                | '#'
-                | '@'
-                | '~'
-                | '`'
-                | '-'
-                | '_'
-                | '。'
-                | '、'
-                | '；'
-                | '：'
-                | '！'
-                | '？'
-                | '…'
-                | '—'
-                | '～'
-                | '·'
-                | '「'
-                | '」'
-                | '『'
-                | '』'
-                | '（'
-                | '）'
-                | '【'
-                | '】'
-                | '《'
-                | '》'
-                | '〈'
-                | '〉'
-                | '〔'
-                | '〕'
-                | '“'
-                | '”'
-                | '‘'
-                | '’'
-        )
-}
-
-/// Normalize a raw query before tokenizing:
+/// Joint ranking over the three evidence sources.
 ///
-/// - full-width ASCII (U+FF01..=U+FF5E) becomes half-width, so `２０２３` is a year
-/// - the ideographic space (U+3000) becomes a normal space
-/// - whitespace runs collapse to a single space
-///
-/// Only ASCII-compatible forms are folded; Chinese characters are untouched.
-fn normalize_query_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut last_was_space = false;
-
-    for ch in text.chars() {
-        let ch = match ch {
-            '\u{3000}' => ' ',
-            '\u{ff01}'..='\u{ff5e}' => char::from_u32(ch as u32 - 0xfee0).unwrap_or(ch),
-            other => other,
-        };
-
-        if ch.is_whitespace() {
-            if !last_was_space && !out.is_empty() {
-                out.push(' ');
-            }
-            last_was_space = true;
-        } else {
-            out.push(ch);
-            last_was_space = false;
-        }
-    }
-
-    out.trim().to_string()
-}
-
-/// Split a normalized query into tokens, dropping punctuation-only fragments.
-fn tokenize_query(text: &str) -> Vec<String> {
-    normalize_query_text(text)
-        .split(is_query_separator)
-        .filter(|token| !token.is_empty())
-        .map(|token| token.to_string())
-        .collect()
-}
-
-/// `2023年` / `２０２３年` -> `Some(2023)`, used for date filters.
-fn year_with_suffix(word: &str) -> Option<i64> {
-    let prefix = word.strip_suffix('年')?;
-    let year = prefix.parse::<i64>().ok()?;
-    (1970..=2100).contains(&year).then_some(year)
-}
-
-/// Demote `Year` filters back to keywords.
-///
-/// `2026` alone is ambiguous: it may mean "files from 2026" or "files named
-/// 2026". The filter is applied first because it is cheaper, but when it
-/// matches nothing the same token is retried as a plain keyword.
-fn relax_year_filters(parsed: &ParsedQuery) -> Option<ParsedQuery> {
-    let years: Vec<i64> = parsed
-        .filters
-        .iter()
-        .filter_map(|f| match f {
-            FilterToken::Year(y) => Some(*y),
-            _ => None,
-        })
-        .collect();
-
-    if years.is_empty() {
-        return None;
-    }
-
-    let mut relaxed = parsed.clone();
-    relaxed
-        .filters
-        .retain(|f| !matches!(f, FilterToken::Year(_)));
-    for year in years {
-        let token = year.to_string();
-        relaxed.keywords.push(token.clone());
-        relaxed.semantic_text = format!("{} {}", relaxed.semantic_text, token)
-            .trim()
-            .to_string();
-    }
-    Some(relaxed)
-}
-
-pub fn parse_query(text: &str) -> ParsedQuery {
-    let mut filters = Vec::new();
-    let mut keywords = Vec::new();
-    let mut semantic_words = Vec::new();
-
-    for word in tokenize_query(text) {
-        // Try to parse year (4 digits), optionally written as `2023年`.
-        if let Some(year) = year_with_suffix(&word).or_else(|| {
-            word.parse::<i64>()
-                .ok()
-                .filter(|y| (1970..=2100).contains(y))
-        }) {
-            filters.push(FilterToken::Year(year));
-            continue;
-        }
-
-        // Check for before/after date patterns
-        let word_lower = word.to_lowercase();
-        if word_lower == "before:" || word_lower == "before" {
-            continue;
-        }
-        if word_lower == "after:" || word_lower == "after" {
-            continue;
-        }
-
-        // Media type keywords
-        if word_lower == "video" || word_lower == "videos" {
-            filters.push(FilterToken::MediaType("video".to_string()));
-            continue;
-        }
-        if word_lower == "photo"
-            || word_lower == "photos"
-            || word_lower == "picture"
-            || word_lower == "pictures"
-        {
-            filters.push(FilterToken::MediaType("photo".to_string()));
-            continue;
-        }
-
-        semantic_words.push(word.to_string());
-        // FTS/LIKE only takes 2+ character tokens (a single character matches
-        // almost everything). Keep single characters for the semantic encoder,
-        // where "脸" still maps to a useful embedding.
-        if word.chars().count() >= 2 {
-            keywords.push(word.to_string());
-        }
-    }
-
-    ParsedQuery {
-        semantic_text: semantic_words.join(" "),
-        keywords,
-        filters,
-    }
+/// `0.60 * semantic + 0.25 * keyword + 0.15 * metadata` rewards assets that
+/// several signals agree on. The raw cosine is kept as a floor (and a strong
+/// literal hit as `text * 0.9`) so the UI's score thresholds keep meaning the
+/// same thing they did before the metadata component existed.
+fn combine_scores(semantic: f64, text: f64, metadata: f64) -> f64 {
+    let joint = SEMANTIC_WEIGHT * semantic + KEYWORD_WEIGHT * text + METADATA_WEIGHT * metadata;
+    semantic.max(joint).max(text * 0.9)
 }
 
 /// Get similar assets (more-like-this)
@@ -1154,6 +993,9 @@ pub fn find_similar_assets(
             results.push(SearchResult {
                 asset_id: cand_id,
                 score: max_sim,
+                semantic_score: max_sim,
+                text_score: 0.0,
+                metadata_score: 0.0,
                 asset: Some(asset),
                 frame_timestamp_ms: None,
                 match_type: MatchType::Semantic,
@@ -1183,10 +1025,8 @@ mod query_tests {
         parse_query(query)
             .filters
             .iter()
-            .filter_map(|f| match f {
-                FilterToken::Year(y) => Some(*y),
-                _ => None,
-            })
+            .filter(|f| f.kind() == "date")
+            .filter_map(|f| f.label().parse::<i64>().ok())
             .collect()
     }
 
@@ -1266,5 +1106,21 @@ mod query_tests {
     #[test]
     fn relax_is_none_without_year_filter() {
         assert!(relax_year_filters(&parse_query("海边 日落")).is_none());
+    }
+
+    #[test]
+    fn joint_rank_rewards_agreement_between_signals() {
+        // Semantic-only keeps the cosine scale the UI thresholds are built on.
+        assert!((combine_scores(0.3, 0.0, 0.0) - 0.3).abs() < 1e-9);
+
+        // Agreement across signals lifts a hit above any single signal.
+        assert!(combine_scores(0.3, 0.8, 0.0) > combine_scores(0.3, 0.0, 0.0));
+        assert!(combine_scores(0.3, 0.0, 0.9) > combine_scores(0.3, 0.0, 0.0));
+
+        // Monotonic: raising any component never lowers the final score.
+        let base = combine_scores(0.25, 0.4, 0.5);
+        assert!(combine_scores(0.35, 0.4, 0.5) >= base);
+        assert!(combine_scores(0.25, 0.6, 0.5) >= base);
+        assert!(combine_scores(0.25, 0.4, 0.9) >= base);
     }
 }

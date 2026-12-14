@@ -1870,6 +1870,94 @@ impl<'a> FavoriteRepository<'a> {
     }
 }
 
+/// Repository for recent searches.
+///
+/// History is a shortcut, not an archive: at most `MAX_SEARCH_HISTORY` rows are
+/// kept, and re-running a query only refreshes its timestamp.
+pub struct SearchHistoryRepository<'a> {
+    db: &'a Database,
+}
+
+const MAX_SEARCH_HISTORY: i64 = 100;
+
+impl<'a> SearchHistoryRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    /// Record a submitted search, merging with an identical earlier query.
+    pub fn record(
+        &self,
+        query: &str,
+        filters: Option<&str>,
+        result_count: i64,
+    ) -> Result<(), MediaMindError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(());
+        }
+        let now = chrono::Utc::now().timestamp();
+
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO search_history (query, filters, result_count, created_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(query) DO UPDATE SET
+                     filters = excluded.filters,
+                     result_count = excluded.result_count,
+                     created_at = excluded.created_at",
+                rusqlite::params![query, filters, result_count, now],
+            )?;
+            conn.execute(
+                "DELETE FROM search_history WHERE id NOT IN (
+                     SELECT id FROM search_history ORDER BY created_at DESC LIMIT ?1)",
+                rusqlite::params![MAX_SEARCH_HISTORY],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list(&self, limit: i64) -> Result<Vec<SearchHistoryEntry>, MediaMindError> {
+        let limit = limit.clamp(1, MAX_SEARCH_HISTORY);
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, query, filters, result_count, created_at
+                 FROM search_history ORDER BY created_at DESC, id DESC LIMIT ?1",
+            )?;
+            let entries = stmt
+                .query_map(rusqlite::params![limit], |row| {
+                    Ok(SearchHistoryEntry {
+                        id: row.get(0)?,
+                        query: row.get(1)?,
+                        filters: row.get(2)?,
+                        result_count: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(entries)
+        })
+    }
+
+    pub fn clear(&self) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute("DELETE FROM search_history", [])?;
+            Ok(())
+        })
+    }
+
+    /// Returns whether a row was removed.
+    pub fn delete(&self, id: i64) -> Result<bool, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let removed = conn.execute(
+                "DELETE FROM search_history WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
+            Ok(removed > 0)
+        })
+    }
+}
+
 /// Repository for FTS5 full-text search
 pub struct FullTextRepository<'a> {
     db: &'a Database,
