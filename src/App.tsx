@@ -4197,9 +4197,12 @@ const PersonDetailPage: React.FC = () => {
   const commitName = async () => {
     if (!editingName) return;
     const value = draftName.trim();
-    await renamePerson(id, value);
-    setPerson((prev) => (prev ? { ...prev, name: value || null } : prev));
-    setEditingName(false);
+    try {
+      await renamePerson(id, value);
+      setPerson((prev) => (prev ? { ...prev, name: value || null } : prev));
+    } finally {
+      setEditingName(false);
+    }
   };
 
   return (
