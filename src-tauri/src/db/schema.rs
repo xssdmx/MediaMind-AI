@@ -231,7 +231,6 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE,
             FOREIGN KEY(tag_id) REFERENCES tag(id) ON DELETE CASCADE
         );
-        CREATE INDEX IF NOT EXISTS idx_asset_tag_source ON asset_tag(source);
         "#,
     )?;
 
@@ -428,8 +427,11 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         conn.execute_batch(
             "ALTER TABLE asset_tag ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'",
         )?;
-        conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_asset_tag_source ON asset_tag(source)")?;
     }
+    // The index must only be created once the column exists: on an existing
+    // (pre-v8) database the CREATE TABLE above is a no-op, so building the
+    // index there would fail with "no such column: source" before this ALTER.
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_asset_tag_source ON asset_tag(source)")?;
 
     Ok(())
 }
