@@ -37,7 +37,10 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
   const isHero = variant === 'hero';
 
   const performSearch = React.useCallback(
-    async (text: string, minOverride?: number, record = false) => {
+    // Auto-search while typing counts as a real search: it updates the result
+    // grid, so it should also be remembered. Only incidental re-runs (folder
+    // switch, strength/type toggles) skip recording.
+    async (text: string, minOverride?: number, record = true) => {
       if (!text.trim()) {
         setResults([]);
         setUsedSemantic(true);
@@ -89,19 +92,19 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
     if (prevSourceId.current === selectedSourceId) return;
     prevSourceId.current = selectedSourceId;
     if (query.trim()) {
-      performSearch(query);
+      performSearch(query, undefined, false);
     } else {
       setResults([]);
     }
   }, [selectedSourceId, query, performSearch, setResults]);
 
-  // Explicit submissions (Enter, suggestion, history entry) are the only
-  // searches worth remembering; every keystroke would flood the list.
+  // Explicit submissions (Enter, suggestion, history entry) close the dropdown
+  // and refresh the list so the query moves to the top immediately.
   const submit = (text: string) => {
     setQuery(text);
     setSuggestions([]);
     setShowHistory(false);
-    void performSearch(text, undefined, true).then(loadHistory);
+    void performSearch(text).then(loadHistory);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -354,7 +357,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
               key={label}
               onClick={() => {
                 setMinScore(value);
-                if (query.trim()) performSearch(query, value);
+                if (query.trim()) performSearch(query, value, false);
               }}
               className={
                 'px-3 py-1 rounded-full border transition-colors ' +
@@ -383,7 +386,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
               key={value}
               onClick={() => {
                 setMediaFilter(value);
-                if (query.trim()) performSearch(query);
+                if (query.trim()) performSearch(query, undefined, false);
               }}
               className={
                 'px-3 py-1 rounded-full border transition-colors ' +

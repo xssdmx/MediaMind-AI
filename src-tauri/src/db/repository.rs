@@ -1885,7 +1885,11 @@ impl<'a> SearchHistoryRepository<'a> {
         Self { db }
     }
 
-    /// Record a submitted search, merging with an identical earlier query.
+    /// Record a search, merging with an identical earlier query.
+    ///
+    /// Typing auto-searches as you go, so one query also produces its prefixes
+    /// ("海" → "海边" → "海边日落"). Prefixes recorded moments before are the
+    /// same search in progress, so they are dropped to keep the list readable.
     pub fn record(
         &self,
         query: &str,
@@ -1897,8 +1901,19 @@ impl<'a> SearchHistoryRepository<'a> {
             return Ok(());
         }
         let now = chrono::Utc::now().timestamp();
+        // Only prune prefixes from the same typing session, not older searches
+        // the user may still want.
+        let prefix_window_start = now - 600;
 
         self.db.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM search_history
+                 WHERE query <> ?1
+                   AND length(query) < length(?1)
+                   AND instr(?1, query) = 1
+                   AND created_at >= ?2",
+                rusqlite::params![query, prefix_window_start],
+            )?;
             conn.execute(
                 "INSERT INTO search_history (query, filters, result_count, created_at)
                  VALUES (?1, ?2, ?3, ?4)
@@ -1955,6 +1970,55 @@ impl<'a> SearchHistoryRepository<'a> {
             )?;
             Ok(removed > 0)
         })
+    }
+}
+
+#[cfg(test)]
+mod search_history_tests {
+    use super::*;
+
+    fn temp_db(name: &str) -> Database {
+        let path = std::env::temp_dir().join(format!("mediamind_{name}_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Database::new(path.to_str().unwrap()).expect("open test db")
+    }
+
+    #[test]
+    fn typing_prefixes_collapse_into_the_final_query() {
+        let db = temp_db("history_prefix");
+        let repo = SearchHistoryRepository::new(&db);
+
+        repo.record("海", None, 5).unwrap();
+        repo.record("海边", None, 3).unwrap();
+        repo.record("海边日落", None, 1).unwrap();
+        // A different query must survive the pruning.
+        repo.record("猫咪", None, 2).unwrap();
+
+        let queries: Vec<String> = repo
+            .list(10)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.query)
+            .collect();
+        assert_eq!(queries, vec!["猫咪".to_string(), "海边日落".to_string()]);
+    }
+
+    #[test]
+    fn rerunning_a_query_only_bumps_it() {
+        let db = temp_db("history_bump");
+        let repo = SearchHistoryRepository::new(&db);
+
+        repo.record("日落", None, 4).unwrap();
+        repo.record("雪", None, 1).unwrap();
+        repo.record("日落", None, 6).unwrap();
+
+        let entries = repo.list(10).unwrap();
+        assert_eq!(entries.len(), 2);
+        let sunset = entries
+            .iter()
+            .find(|entry| entry.query == "日落")
+            .expect("rerun should not duplicate the row");
+        assert_eq!(sunset.result_count, 6);
     }
 }
 
