@@ -996,6 +996,120 @@ impl<'a> TagRepository<'a> {
             Ok(())
         })
     }
+
+    /// Like `get`, but reports each tag's source so the UI can render AI badges.
+    pub fn get_with_source(&self, asset_id: i64) -> Result<Vec<AssetTag>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT t.name, atg.source FROM asset_tag atg
+                   JOIN tag t ON t.id = atg.tag_id
+                  WHERE atg.asset_id = ?1
+                  ORDER BY atg.source, t.name",
+            )?;
+            let tags = stmt
+                .query_map(rusqlite::params![asset_id], |row| {
+                    Ok(AssetTag {
+                        name: row.get(0)?,
+                        source: row.get(1)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(tags)
+        })
+    }
+
+    /// Replace only the user-edited (manual) tags, preserving AI-generated
+    /// ones. This keeps the "add a tag" input from wiping auto-tags.
+    pub fn set_manual(&self, asset_id: i64, tags: &[String]) -> Result<(), MediaMindError> {
+        self.db.with_tx(|tx| {
+            tx.execute(
+                "DELETE FROM asset_tag WHERE asset_id = ?1 AND source = 'manual'",
+                rusqlite::params![asset_id],
+            )?;
+            for tag in tags {
+                let trimmed = tag.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let tag_id = Self::ensure_tag_id(tx, trimmed)?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO asset_tag (asset_id, tag_id, source)
+                     VALUES (?1, ?2, 'manual')",
+                    rusqlite::params![asset_id, tag_id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Remove one tag link (either source) so the user can delete an AI tag
+    /// they disagree with.
+    pub fn remove_tag(&self, asset_id: i64, name: &str) -> Result<(), MediaMindError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        self.db.with_tx(|tx| {
+            tx.execute(
+                "DELETE FROM asset_tag
+                  WHERE asset_id = ?1
+                    AND tag_id = (SELECT id FROM tag WHERE name = ?2)",
+                rusqlite::params![asset_id, trimmed],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Replace the AI-generated tags for one asset. Manual tags are untouched.
+    pub fn replace_auto(&self, asset_id: i64, names: &[String]) -> Result<(), MediaMindError> {
+        self.db.with_tx(|tx| {
+            tx.execute(
+                "DELETE FROM asset_tag WHERE asset_id = ?1 AND source = 'ai'",
+                rusqlite::params![asset_id],
+            )?;
+            for name in names {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let tag_id = Self::ensure_tag_id(tx, trimmed)?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO asset_tag (asset_id, tag_id, source)
+                     VALUES (?1, ?2, 'ai')",
+                    rusqlite::params![asset_id, tag_id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Drop every AI tag link, used before a forced re-tag.
+    pub fn clear_auto(&self) -> Result<(), MediaMindError> {
+        self.db.with_conn(|conn| {
+            conn.execute("DELETE FROM asset_tag WHERE source = 'ai'", [])?;
+            Ok(())
+        })
+    }
+
+    /// Assets that already have at least one AI tag (skipping candidates for a
+    /// non-forced run).
+    pub fn auto_tagged_asset_ids(&self) -> Result<std::collections::HashSet<i64>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt =
+                conn.prepare("SELECT DISTINCT asset_id FROM asset_tag WHERE source = 'ai'")?;
+            let ids = stmt
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<Result<std::collections::HashSet<_>, _>>()?;
+            Ok(ids)
+        })
+    }
+
+    fn ensure_tag_id(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<i64> {
+        conn.execute("INSERT OR IGNORE INTO tag (name) VALUES (?1)", [name])?;
+        conn.query_row("SELECT id FROM tag WHERE name = ?1", [name], |row| {
+            row.get(0)
+        })
+    }
 }
 
 /// Repository for embeddings

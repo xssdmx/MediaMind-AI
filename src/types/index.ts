@@ -87,6 +87,26 @@ export interface FaceAnalysisSettings {
   min_samples: number;
 }
 
+/** One tag on an asset. `source` is `'ai'` (zero-shot CLIP) or `'manual'`. */
+export interface AssetTag {
+  name: string;
+  source: 'ai' | 'manual';
+}
+
+/** One candidate vocabulary entry for zero-shot tagging. */
+export interface AutoTagCandidate {
+  label: string;
+  prompt: string;
+}
+
+/** User-tunable settings for AI auto-tagging. */
+export interface AutoTagSettings {
+  enabled: boolean;
+  candidates: AutoTagCandidate[];
+  min_score: number;
+  max_tags: number;
+}
+
 export type PerformanceMode = 'eco' | 'balanced' | 'turbo';
 
 export interface PerformanceInfo {

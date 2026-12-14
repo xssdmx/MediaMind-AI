@@ -1,7 +1,7 @@
 //! Asset management commands
 
 use crate::db::database::Database;
-use crate::db::models::MediaAsset;
+use crate::db::models::{AssetTag, MediaAsset};
 use crate::db::repository::{
     EmbeddingRepository, FavoriteRepository, FrameRepository, MediaAssetRepository,
     MediaSourceRepository, TagRepository, TaskRepository, TranscriptRepository,
@@ -393,25 +393,39 @@ pub async fn get_asset_index_status(
     })
 }
 
-/// Get the user-editable tags for an asset.
+/// Get the tags for an asset, each annotated with its source (`ai`/`manual`).
 #[tauri::command]
 pub async fn get_asset_tags(
     state: State<'_, Arc<AppState>>,
     asset_id: i64,
-) -> Result<Vec<String>, MediaMindError> {
+) -> Result<Vec<AssetTag>, MediaMindError> {
     let db = state.db.read().await;
-    TagRepository::new(&db).get(asset_id)
+    TagRepository::new(&db).get_with_source(asset_id)
 }
 
-/// Replace the tags for an asset and return the stored list.
+/// Replace only the user-edited (manual) tags and return the full list.
+/// AI-generated tags are preserved, so the add-tag input never wipes them.
 #[tauri::command]
 pub async fn set_asset_tags(
     state: State<'_, Arc<AppState>>,
     asset_id: i64,
     tags: Vec<String>,
-) -> Result<Vec<String>, MediaMindError> {
+) -> Result<Vec<AssetTag>, MediaMindError> {
     let db = state.db.read().await;
     let repo = TagRepository::new(&db);
-    repo.set(asset_id, &tags)?;
-    repo.get(asset_id)
+    repo.set_manual(asset_id, &tags)?;
+    repo.get_with_source(asset_id)
+}
+
+/// Remove a single tag (manual or AI) from an asset and return the rest.
+#[tauri::command]
+pub async fn remove_asset_tag(
+    state: State<'_, Arc<AppState>>,
+    asset_id: i64,
+    name: String,
+) -> Result<Vec<AssetTag>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = TagRepository::new(&db);
+    repo.remove_tag(asset_id, &name)?;
+    repo.get_with_source(asset_id)
 }

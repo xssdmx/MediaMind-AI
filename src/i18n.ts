@@ -706,6 +706,46 @@ const zhPhrases: Record<string, string> = {
     '{n} 个素材分析失败，可在任务中心重试。',
   'No faces detected yet. Start analysis to scan your library.':
     '还没有检测到人脸，点击「开始分析」扫描素材库。',
+  // AI auto-tagging (0.7.0)
+  'AI auto-tagging': 'AI 自动标签',
+  'Zero-shot CLIP labels your indexed photos with tags like “风景” or “美食”, fully offline. These tags power smart collections and search.':
+    '用零样本 CLIP 在本地为已索引的照片打上「风景」「美食」等标签，完全离线。这些标签可用于智能集合与搜索。',
+  'Enable AI auto-tagging': '启用 AI 自动标签',
+  'Minimum similarity': '最低相似度',
+  'Max tags per asset': '单个素材最多标签数',
+  'Lower = more tags (noisier); higher = fewer, stricter tags.':
+    '越低标签越多（更杂）；越高标签越少、更严格。',
+  'Candidates': '候选词',
+  'Add candidate': '添加候选词',
+  'Label': '标签名',
+  'Prompt (English)': '提示词（英文）',
+  'Remove candidate': '删除候选词',
+  'No candidates — add at least one.': '还没有候选词，至少添加一个。',
+  'Label is the tag stored; prompt is the English text embedded by CLIP (empty falls back to the label).':
+    '标签名是写入素材的标签；提示词是 CLIP 用于生成向量的英文文本（留空则使用标签名）。',
+  'Tagging in progress…': '正在打标…',
+  'Last run: {done} done, {failed} failed.': '上次运行：完成 {done}，失败 {failed}。',
+  'Save settings': '保存设置',
+  'Saved.': '已保存。',
+  'Start auto-tagging': '开始自动打标',
+  'Running…': '运行中…',
+  'Regenerate all': '全部重新生成',
+  'Re-tagging all {n} image(s) from scratch…': '正在从头重新为 {n} 张图片打标…',
+  'Tagging {n} image(s) that still have no AI tags…': '正在为 {n} 张尚无 AI 标签的图片打标…',
+  'A tagging pass is already running.': '已有一次打标任务在运行。',
+  'Drop existing AI tags and re-tag the whole library': '清除已有 AI 标签并为整个素材库重新打标',
+  'Start failed: {err}': '启动失败：{err}',
+  'AI-generated tag': 'AI 生成的标签',
+  'Manual tag': '手动标签',
+  'Regenerate AI tags': '重新生成 AI 标签',
+  'Regenerating…': '重新生成中…',
+  'Regenerated {n} AI tag(s) for this file.': '已为此文件重新生成 {n} 个 AI 标签。',
+  'No AI tags matched — try lowering the threshold in Settings.':
+    '没有匹配的 AI 标签，可在设置中降低阈值后重试。',
+  'Regenerating tags failed: {err}': '重新生成标签失败：{err}',
+  'Violet chips are AI-generated; you can remove or override them.':
+    '紫色标签由 AI 生成，可删除或手动覆盖。',
+  'Re-run AI tagging for this file with the current settings': '用当前设置为此文件重新运行 AI 打标',
 };
 
 export type I18nKey = keyof typeof messages;

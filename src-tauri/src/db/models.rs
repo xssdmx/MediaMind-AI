@@ -221,6 +221,22 @@ pub struct SmartCollection {
     pub updated_at: i64,
 }
 
+/// One tag attached to an asset, annotated with whether the user added it by
+/// hand (`manual`) or the CLIP zero-shot tagger generated it (`ai`). Both
+/// sources live in the same `tag` / `asset_tag` tables so search and smart
+/// collections can use them without any special handling.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssetTag {
+    pub name: String,
+    pub source: String,
+}
+
+impl AssetTag {
+    pub fn is_auto(&self) -> bool {
+        self.source == "ai"
+    }
+}
+
 /// Media embedding - AI-generated vector for semantic search
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaEmbedding {

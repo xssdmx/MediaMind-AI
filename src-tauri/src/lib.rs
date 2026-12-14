@@ -174,6 +174,12 @@ pub fn run() {
             commands::assets::get_asset_index_status,
             commands::assets::get_asset_tags,
             commands::assets::set_asset_tags,
+            commands::assets::remove_asset_tag,
+            // AI auto-tagging
+            commands::tags::get_auto_tag_settings,
+            commands::tags::save_auto_tag_settings,
+            commands::tags::start_auto_tagging,
+            commands::tags::regenerate_auto_tags,
             // Face analysis
             commands::face::start_face_analysis,
             commands::face::get_face_settings,

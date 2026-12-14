@@ -32,6 +32,8 @@ import {
   PersonDetail,
   MediaFace,
   FaceAnalysisSettings,
+  AssetTag,
+  AutoTagSettings,
   PerformanceInfo,
   PerformanceMode,
   SearchHistoryEntry,
@@ -341,12 +343,34 @@ export async function getAssetIndexStatus(assetId: number): Promise<AssetIndexSt
   return invoke('get_asset_index_status', { assetId });
 }
 
-export async function getAssetTags(assetId: number): Promise<string[]> {
+export async function getAssetTags(assetId: number): Promise<AssetTag[]> {
   return invoke('get_asset_tags', { assetId });
 }
 
-export async function setAssetTags(assetId: number, tags: string[]): Promise<string[]> {
+export async function setAssetTags(assetId: number, tags: string[]): Promise<AssetTag[]> {
   return invoke('set_asset_tags', { assetId, tags });
+}
+
+export async function removeAssetTag(assetId: number, name: string): Promise<AssetTag[]> {
+  return invoke('remove_asset_tag', { assetId, name });
+}
+
+export async function getAutoTagSettings(): Promise<AutoTagSettings> {
+  return invoke('get_auto_tag_settings');
+}
+
+export async function saveAutoTagSettings(settings: AutoTagSettings): Promise<AutoTagSettings> {
+  return invoke('save_auto_tag_settings', { settings });
+}
+
+export async function startAutoTagging(
+  force = false,
+): Promise<{ queued: number; available: number }> {
+  return invoke('start_auto_tagging', { force });
+}
+
+export async function regenerateAutoTags(assetId: number): Promise<number> {
+  return invoke('regenerate_auto_tags', { assetId });
 }
 
 // Collections

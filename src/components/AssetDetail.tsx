@@ -1,6 +1,6 @@
 import React from 'react';
 import { X, Heart, Download, ExternalLink, Play, FileImage, FileVideo, Calendar, Folder, Hash, Maximize, Clock, RefreshCw, Plus, Layers } from 'lucide-react';
-import { MediaAsset, MediaSourceInfo, MovieMeta, AssetIndexStatus } from '../types';
+import { MediaAsset, MediaSourceInfo, MovieMeta, AssetIndexStatus, AssetTag } from '../types';
 import {
   getAssetPath,
   fileUrl,
@@ -13,6 +13,8 @@ import {
   queueSingleAsset,
   getAssetTags,
   setAssetTags,
+  removeAssetTag,
+  regenerateAutoTags,
   getAssetIndexStatus,
 } from '../api';
 import { useUIStore, useFavoritesStore, useSettingsStore } from '../stores';
@@ -86,9 +88,10 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   const opener = isVideo ? videoOpener : imageOpener;
   const [movieMeta, setMovieMeta] = React.useState<MovieMeta | null>(null);
   const [reindexBusy, setReindexBusy] = React.useState(false);
-  const [tags, setTags] = React.useState<string[]>([]);
+  const [tags, setTags] = React.useState<AssetTag[]>([]);
   const [tagInput, setTagInput] = React.useState('');
   const [tagsBusy, setTagsBusy] = React.useState(false);
+  const [regenBusy, setRegenBusy] = React.useState(false);
   const [indexStatus, setIndexStatus] = React.useState<AssetIndexStatus | null>(null);
   const [showCollectionPicker, setShowCollectionPicker] = React.useState(false);
 
@@ -154,13 +157,15 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   const addTag = async () => {
     const value = tagInput.trim();
     if (!asset.id) return;
-    if (!value || tags.includes(value)) {
+    if (!value || tags.some((t) => t.name === value)) {
       setTagInput('');
       return;
     }
     setTagsBusy(true);
     try {
-      const next = await setAssetTags(asset.id, [...tags, value]);
+      // Only the manual set is replaced; AI tags survive on the backend.
+      const manual = tags.filter((t) => t.source === 'manual').map((t) => t.name);
+      const next = await setAssetTags(asset.id, [...manual, value]);
       setTags(next);
       setTagInput('');
     } catch (e) {
@@ -170,19 +175,34 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
     }
   };
 
-  const removeTag = async (tag: string) => {
+  const removeTag = async (name: string) => {
     if (!asset.id) return;
     setTagsBusy(true);
     try {
-      const next = await setAssetTags(
-        asset.id,
-        tags.filter((x) => x !== tag),
-      );
+      const next = await removeAssetTag(asset.id, name);
       setTags(next);
     } catch (e) {
       setActionMsg(t('Saving tags failed: {err}', { err: String(e) }));
     } finally {
       setTagsBusy(false);
+    }
+  };
+
+  const regenerateTags = async () => {
+    if (!asset.id) return;
+    setRegenBusy(true);
+    try {
+      const n = await regenerateAutoTags(asset.id);
+      setActionMsg(
+        n > 0
+          ? t('Regenerated {n} AI tag(s) for this file.', { n })
+          : t('No AI tags matched — try lowering the threshold in Settings.'),
+      );
+      await loadTags();
+    } catch (e) {
+      setActionMsg(t('Regenerating tags failed: {err}', { err: String(e) }));
+    } finally {
+      setRegenBusy(false);
     }
   };
 
@@ -640,24 +660,38 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
               </div>
             )}
 
-            {/* Editable tags */}
+            {/* Editable tags — violet chips are AI-generated, blue are manual */}
             <div className="flex flex-wrap gap-1.5 mb-2">
-              {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-primary-500/20 text-primary-300 border border-primary-500/30"
-                >
-                  {tag}
-                  <button
-                    onClick={() => removeTag(tag)}
-                    disabled={tagsBusy}
-                    className="text-primary-400/70 hover:text-primary-200 disabled:opacity-40"
-                    title={t('Remove tag')}
+              {tags.map((tag) => {
+                const ai = tag.source === 'ai';
+                return (
+                  <span
+                    key={`${tag.source}-${tag.name}`}
+                    className={
+                      'inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border ' +
+                      (ai
+                        ? 'bg-violet-500/20 text-violet-300 border-violet-500/30'
+                        : 'bg-primary-500/20 text-primary-300 border-primary-500/30')
+                    }
+                    title={ai ? t('AI-generated tag') : t('Manual tag')}
                   >
-                    ×
-                  </button>
-                </span>
-              ))}
+                    {ai && (
+                      <span className="text-[9px] font-semibold uppercase tracking-wide opacity-80">
+                        AI
+                      </span>
+                    )}
+                    {tag.name}
+                    <button
+                      onClick={() => removeTag(tag.name)}
+                      disabled={tagsBusy}
+                      className="opacity-60 hover:opacity-100 disabled:opacity-40"
+                      title={t('Remove tag')}
+                    >
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
               {tags.length === 0 && (
                 <span className="text-xs text-surface-600">{t('No tags yet')}</span>
               )}
@@ -682,6 +716,20 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
               >
                 <Plus className="w-3 h-3" />
                 {t('Add')}
+              </button>
+            </div>
+            <div className="flex items-center justify-between mt-2">
+              <span className="text-[11px] text-surface-600">
+                {t('Violet chips are AI-generated; you can remove or override them.')}
+              </span>
+              <button
+                onClick={regenerateTags}
+                disabled={regenBusy || tagsBusy}
+                className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-md bg-surface-700 text-surface-200 hover:bg-surface-600 disabled:opacity-40"
+                title={t('Re-run AI tagging for this file with the current settings')}
+              >
+                <RefreshCw className={'w-3 h-3 ' + (regenBusy ? 'animate-spin' : '')} />
+                {regenBusy ? t('Regenerating…') : t('Regenerate AI tags')}
               </button>
             </div>
           </div>

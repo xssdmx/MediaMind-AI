@@ -81,11 +81,14 @@ import {
   deleteSmartCollection,
   getFaceSettings,
   saveFaceSettings,
+  getAutoTagSettings,
+  saveAutoTagSettings,
+  startAutoTagging,
   getPerformanceSettings,
   setPerformanceMode,
   AssetSortBy,
 } from './api';
-import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport, FaceStats, PersonSummary, PersonDetail, SmartCollection, SmartCollectionWithCount, FaceAnalysisSettings, PerformanceInfo, PerformanceMode } from './types';
+import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport, FaceStats, PersonSummary, PersonDetail, SmartCollection, SmartCollectionWithCount, FaceAnalysisSettings, AutoTagSettings, AutoTagCandidate, PerformanceInfo, PerformanceMode } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 import clsx from 'clsx';
@@ -2593,6 +2596,10 @@ const SettingsPage: React.FC = () => {
   const [storage, setStorage] = useState<StoragePaths | null>(null);
   const [cleanupMsg, setCleanupMsg] = useState('');
   const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [autoTagSettings, setAutoTagSettings] = useState<AutoTagSettings | null>(null);
+  const [autoTagMsg, setAutoTagMsg] = useState('');
+  const [autoTagBusy, setAutoTagBusy] = useState(false);
+  const [tagTaskCenter, setTagTaskCenter] = useState<TaskCenter | null>(null);
 
   const refreshStorage = async () => {
     try {
@@ -2656,7 +2663,9 @@ const SettingsPage: React.FC = () => {
   useEffect(() => {
     getVideoSettings().then(setVideoSettingsState).catch(() => {});
     getFaceSettings().then(setFaceSettings).catch(() => {});
+    getAutoTagSettings().then(setAutoTagSettings).catch(() => {});
     getPerformanceSettings().then(setPerformance).catch(() => {});
+    pollTagTask();
   }, []);
 
   const patchVideo = (patch: Partial<VideoIndexSettings>) =>
@@ -2727,6 +2736,102 @@ const SettingsPage: React.FC = () => {
       setFaceMsg('');
     }
   };
+
+  const pollTagTask = useCallback(async () => {
+    try {
+      setTagTaskCenter(await getTaskCenter());
+    } catch {
+      /* ignore transient errors */
+    }
+  }, []);
+
+  // While a tag_auto pass is queued/running, keep the progress readout fresh.
+  useEffect(() => {
+    const active =
+      (tagTaskCenter?.stages.some(
+        (s) => s.task_type === 'tag_auto' && (s.pending > 0 || s.running > 0),
+      ) ?? false) || tagTaskCenter?.current?.task_type === 'tag_auto';
+    if (!active) return;
+    const timer = setInterval(pollTagTask, 2000);
+    return () => clearInterval(timer);
+  }, [tagTaskCenter, pollTagTask]);
+
+  const patchAutoTag = (patch: Partial<AutoTagSettings>) =>
+    setAutoTagSettings((prev) => (prev ? { ...prev, ...patch } : prev));
+
+  const updateCandidate = (idx: number, patch: Partial<AutoTagCandidate>) => {
+    setAutoTagSettings((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        candidates: prev.candidates.map((c, i) => (i === idx ? { ...c, ...patch } : c)),
+      };
+    });
+  };
+
+  const removeCandidate = (idx: number) => {
+    setAutoTagSettings((prev) =>
+      prev ? { ...prev, candidates: prev.candidates.filter((_, i) => i !== idx) } : prev,
+    );
+  };
+
+  const addCandidate = () => {
+    setAutoTagSettings((prev) =>
+      prev ? { ...prev, candidates: [...prev.candidates, { label: '', prompt: '' }] } : prev,
+    );
+  };
+
+  const handleSaveAutoTag = async () => {
+    if (!autoTagSettings) return;
+    setAutoTagBusy(true);
+    setAutoTagMsg('');
+    try {
+      const saved = await saveAutoTagSettings(autoTagSettings);
+      setAutoTagSettings(saved);
+      setAutoTagMsg(t('Saved.'));
+    } catch (e) {
+      setAutoTagMsg(t('Save failed: {err}', { err: String(e) }));
+    } finally {
+      setAutoTagBusy(false);
+    }
+  };
+
+  const handleStartAutoTagging = async (force: boolean) => {
+    if (!autoTagSettings) return;
+    setAutoTagMsg('');
+    // Persist edits (threshold, candidates…) before the worker reads them.
+    try {
+      const saved = await saveAutoTagSettings(autoTagSettings);
+      setAutoTagSettings(saved);
+    } catch (e) {
+      setAutoTagMsg(t('Save failed: {err}', { err: String(e) }));
+      return;
+    }
+    setAutoTagBusy(true);
+    try {
+      const res = await startAutoTagging(force);
+      setAutoTagMsg(
+        res.queued > 0
+          ? t(
+              force
+                ? 'Re-tagging all {n} image(s) from scratch…'
+                : 'Tagging {n} image(s) that still have no AI tags…',
+              { n: res.available },
+            )
+          : t('A tagging pass is already running.'),
+      );
+      pollTagTask();
+    } catch (e) {
+      setAutoTagMsg(t('Start failed: {err}', { err: String(e) }));
+    } finally {
+      setAutoTagBusy(false);
+    }
+  };
+
+  const tagStage = tagTaskCenter?.stages.find((s) => s.task_type === 'tag_auto') ?? null;
+  const tagRunning = (tagStage?.pending ?? 0) + (tagStage?.running ?? 0) > 0;
+  const tagCurrent =
+    tagTaskCenter?.current?.task_type === 'tag_auto' ? tagTaskCenter.current : null;
 
   const handleSaveVideoSettings = async () => {
     if (!videoSettings) return;
@@ -3018,6 +3123,162 @@ const SettingsPage: React.FC = () => {
                 {t('Face models are required before analysis can start.')}
               </p>
               {faceMsg && <p className="text-xs text-primary-400">{faceMsg}</p>}
+            </div>
+          )}
+        </section>
+
+        {/* AI auto-tagging */}
+        <section className="bg-surface-800 rounded-xl p-5 border border-surface-700">
+          <h2 className="text-white font-semibold mb-1">{t('AI auto-tagging')}</h2>
+          <p className="text-surface-500 text-xs mb-4">
+            {t(
+              'Zero-shot CLIP labels your indexed photos with tags like “风景” or “美食”, fully offline. These tags power smart collections and search.',
+            )}
+          </p>
+          {!autoTagSettings ? (
+            <p className="text-surface-500 text-sm">{t('Loading…')}</p>
+          ) : (
+            <div className="space-y-4">
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoTagSettings.enabled}
+                  onChange={(e) => patchAutoTag({ enabled: e.target.checked })}
+                  className="w-4 h-4 accent-primary-500"
+                />
+                <span className="text-sm text-surface-200">{t('Enable AI auto-tagging')}</span>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-surface-400 text-xs flex justify-between">
+                    <span>{t('Minimum similarity')}</span>
+                    <span className="text-surface-200">
+                      {autoTagSettings.min_score.toFixed(2)}
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={0.6}
+                    step={0.01}
+                    value={autoTagSettings.min_score}
+                    onChange={(e) => patchAutoTag({ min_score: Number(e.target.value) })}
+                    className="mt-2 w-full accent-primary-500"
+                  />
+                  <p className="text-[11px] text-surface-600 mt-1">
+                    {t('Lower = more tags (noisier); higher = fewer, stricter tags.')}
+                  </p>
+                </label>
+                <label className="block">
+                  <span className="text-surface-400 text-xs">{t('Max tags per asset')}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={autoTagSettings.max_tags}
+                    onChange={(e) => patchAutoTag({ max_tags: Number(e.target.value) })}
+                    className="mt-1 w-full bg-surface-900 border border-surface-700 rounded-lg px-2 py-1.5 text-white"
+                  />
+                </label>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-surface-400 text-xs">{t('Candidates')}</span>
+                  <button
+                    onClick={addCandidate}
+                    className="text-[11px] px-2 py-1 rounded-md bg-surface-700 text-surface-200 hover:bg-surface-600"
+                  >
+                    + {t('Add candidate')}
+                  </button>
+                </div>
+                <p className="text-[11px] text-surface-600 mb-2">
+                  {t(
+                    'Label is the tag stored; prompt is the English text embedded by CLIP (empty falls back to the label).',
+                  )}
+                </p>
+                <div className="space-y-1.5 max-h-64 overflow-auto pr-1">
+                  {autoTagSettings.candidates.map((c, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <input
+                        value={c.label}
+                        onChange={(e) => updateCandidate(idx, { label: e.target.value })}
+                        placeholder={t('Label')}
+                        className="w-28 bg-surface-900 border border-surface-700 rounded-md px-2 py-1 text-xs text-surface-200 placeholder-surface-600 focus:outline-none focus:border-primary-500"
+                      />
+                      <input
+                        value={c.prompt}
+                        onChange={(e) => updateCandidate(idx, { prompt: e.target.value })}
+                        placeholder={t('Prompt (English)')}
+                        className="flex-1 bg-surface-900 border border-surface-700 rounded-md px-2 py-1 text-xs text-surface-200 placeholder-surface-600 focus:outline-none focus:border-primary-500"
+                      />
+                      <button
+                        onClick={() => removeCandidate(idx)}
+                        className="text-surface-500 hover:text-red-400 px-1"
+                        title={t('Remove candidate')}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {autoTagSettings.candidates.length === 0 && (
+                    <p className="text-[11px] text-surface-600">
+                      {t('No candidates — add at least one.')}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {tagCurrent && (
+                <div>
+                  <div className="flex justify-between text-[11px] text-surface-400 mb-1">
+                    <span>{t('Tagging in progress…')}</span>
+                    <span>{Math.round(tagCurrent.progress)}%</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-surface-900 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-primary-500 transition-all"
+                      style={{ width: `${tagCurrent.progress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              {tagStage && !tagRunning && (tagStage.completed > 0 || tagStage.failed > 0) && (
+                <p className="text-[11px] text-surface-500">
+                  {t('Last run: {done} done, {failed} failed.', {
+                    done: tagStage.completed,
+                    failed: tagStage.failed,
+                  })}
+                </p>
+              )}
+
+              {autoTagMsg && <p className="text-xs text-primary-400">{autoTagMsg}</p>}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={handleSaveAutoTag}
+                  disabled={autoTagBusy}
+                  className="text-xs px-3 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200 disabled:opacity-40"
+                >
+                  {t('Save settings')}
+                </button>
+                <button
+                  onClick={() => handleStartAutoTagging(false)}
+                  disabled={autoTagBusy || !autoTagSettings.enabled}
+                  className="text-xs px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-500 text-white disabled:opacity-40"
+                >
+                  {tagRunning ? t('Running…') : t('Start auto-tagging')}
+                </button>
+                <button
+                  onClick={() => handleStartAutoTagging(true)}
+                  disabled={autoTagBusy || !autoTagSettings.enabled}
+                  className="text-xs px-3 py-1.5 rounded-lg bg-surface-700 hover:bg-surface-600 text-surface-200 disabled:opacity-40"
+                  title={t('Drop existing AI tags and re-tag the whole library')}
+                >
+                  {t('Regenerate all')}
+                </button>
+              </div>
             </div>
           )}
         </section>

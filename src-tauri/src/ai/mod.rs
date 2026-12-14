@@ -10,6 +10,8 @@ pub mod face_settings;
 pub mod manifest;
 pub mod model;
 pub mod runtime;
+pub mod tag_settings;
+pub mod tagger;
 pub mod translator;
 
 /// Shared ONNX Runtime environment.

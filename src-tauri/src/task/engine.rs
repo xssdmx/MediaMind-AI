@@ -6,7 +6,7 @@ use crate::db::database::Database;
 use crate::db::models::{AiModel, IndexProgress, MediaTask};
 use crate::db::repository::{
     AiModelRepository, EmbeddingRepository, FaceRepository, FrameRepository, MediaAssetRepository,
-    MediaSourceRepository, PersonRepository, TaskRepository,
+    MediaSourceRepository, PersonRepository, TagRepository, TaskRepository,
 };
 use crate::error::MediaMindError;
 use crate::search::vector_store::{SqliteVectorStore, VectorStore};
@@ -432,6 +432,29 @@ impl TaskEngine {
         Ok(1)
     }
 
+    /// Queue one whole-library auto-tagging pass unless one is already running.
+    ///
+    /// `force` drops every existing AI tag first so the run re-tags the whole
+    /// library from scratch; otherwise only assets without an AI tag are
+    /// touched (incremental). The single `tag_auto` task always means "tag all
+    /// untagged assets", so it needs no payload.
+    pub fn queue_auto_tagging(&self, force: bool) -> Result<i64, MediaMindError> {
+        let task_repo = TaskRepository::new(&self.db);
+        if task_repo.count_active_by_type("tag_auto")? > 0 {
+            return Ok(0);
+        }
+        if force {
+            TagRepository::new(&self.db).clear_auto()?;
+        }
+        task_repo.create("tag_auto", None, None)?;
+        Ok(1)
+    }
+
+    /// Whether a tag_auto pass is queued or running right now.
+    pub fn auto_tagging_active(&self) -> Result<bool, MediaMindError> {
+        Ok(TaskRepository::new(&self.db).count_active_by_type("tag_auto")? > 0)
+    }
+
     /// Whether any face task is queued or running. Used to resume work left
     /// pending by a previous session.
     pub fn face_work_active(&self) -> Result<bool, MediaMindError> {
@@ -595,6 +618,7 @@ impl TaskEngine {
             "frame_extraction" => Self::process_frame_extraction(db, task, event_tx).await,
             "face_detect" => Self::process_face_detect(db, task, event_tx).await,
             "face_cluster" => Self::process_face_cluster(db, task, event_tx).await,
+            "tag_auto" => Self::process_tag_auto(db, task, event_tx).await,
             _ => Ok(()), // Skip unknown task types
         };
 
@@ -1079,6 +1103,46 @@ impl TaskEngine {
             progress: 100.0,
             current: Some(format!("{} people", person_count)),
         });
+        Ok(())
+    }
+
+    /// Run one whole-library zero-shot CLIP tagging pass.
+    ///
+    /// Image vectors already exist in `media_embedding` from indexing, so this
+    /// only embeds the candidate prompts once and scores every stored vector.
+    /// The heavy CPU/ONNX work runs on the blocking pool so it cannot stall the
+    /// tokio worker that claims thumbnail/embedding tasks.
+    async fn process_tag_auto(
+        db: &Database,
+        _task: &MediaTask,
+        event_tx: &broadcast::Sender<TaskEvent>,
+    ) -> Result<(), MediaMindError> {
+        let settings = crate::ai::tag_settings::load(db);
+        if !settings.enabled {
+            tracing::info!("Auto-tagging disabled in settings; skipping tag_auto task");
+            return Ok(());
+        }
+
+        let db = db.clone();
+        let event_tx = event_tx.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            crate::ai::tagger::run_auto_tagging(&db, &settings, false, |p| {
+                let _ = event_tx.send(TaskEvent::Progress {
+                    task_type: "tag_auto".to_string(),
+                    progress: p,
+                    current: None,
+                });
+            })
+        })
+        .await
+        .map_err(|e| MediaMindError::Task(format!("tag_auto task panicked: {e}")))??;
+
+        tracing::info!(
+            "Auto-tagging done: {} processed, {} tagged, {} vectors available",
+            report.processed,
+            report.tagged,
+            report.available_vectors
+        );
         Ok(())
     }
 

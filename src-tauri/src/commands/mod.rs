@@ -9,5 +9,6 @@ pub mod models;
 pub mod search;
 pub mod sources;
 pub mod system;
+pub mod tags;
 pub mod tasks;
 pub mod video;
