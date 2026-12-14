@@ -8,6 +8,7 @@ import AssetDetail from './components/AssetDetail';
 import AddSourceModal from './components/AddSourceModal';
 import IndexingStatus from './components/IndexingStatus';
 import CollectionPicker from './components/CollectionPicker';
+import SmartCollectionForm from './components/SmartCollectionForm';
 import LogTerminal from './components/LogTerminal';
 import { useT } from './i18n';
 import { useSourcesStore, useAssetsStore, useUIStore, useSearchStore, useFavoritesStore, useSettingsStore } from './stores';
@@ -71,13 +72,20 @@ import {
   getPerson,
   getPersonAssets,
   reclusterFaces,
+  renamePerson,
+  movePerson,
+  listSmartCollections,
+  getSmartCollection,
+  listSmartCollectionAssets,
+  refreshSmartCollection,
+  deleteSmartCollection,
   getFaceSettings,
   saveFaceSettings,
   getPerformanceSettings,
   setPerformanceMode,
   AssetSortBy,
 } from './api';
-import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport, FaceStats, PersonSummary, PersonDetail, FaceAnalysisSettings, PerformanceInfo, PerformanceMode } from './types';
+import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport, FaceStats, PersonSummary, PersonDetail, SmartCollection, SmartCollectionWithCount, FaceAnalysisSettings, PerformanceInfo, PerformanceMode } from './types';
 import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
 import clsx from 'clsx';
@@ -1032,13 +1040,17 @@ const FavoritesPage: React.FC = () => {
 const CollectionsPage: React.FC = () => {
   const t = useT();
   const [collections, setCollections] = useState<any[]>([]);
+  const [smartCollections, setSmartCollections] = useState<SmartCollectionWithCount[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
+  const [showSmartForm, setShowSmartForm] = useState(false);
+  const [editingSmart, setEditingSmart] = useState<SmartCollection | null>(null);
   const navigate = useNavigate();
 
   const refresh = async () => {
-    const list = await listCollections();
+    const [list, smart] = await Promise.all([listCollections(), listSmartCollections()]);
     setCollections(list);
+    setSmartCollections(smart);
   };
 
   useEffect(() => {
@@ -1053,16 +1065,45 @@ const CollectionsPage: React.FC = () => {
     setShowCreate(false);
   };
 
+  const closeSmartForm = () => {
+    setShowSmartForm(false);
+    setEditingSmart(null);
+  };
+
+  const handleDeleteSmart = async (collection: SmartCollection) => {
+    if (
+      !window.confirm(
+        t('Delete smart collection "{name}"? The media files are not deleted.', {
+          name: collection.name,
+        }),
+      )
+    )
+      return;
+    await deleteSmartCollection(collection.id);
+    await refresh();
+  };
+
   return (
     <div className="p-6">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <h1 className="text-2xl font-semibold text-white">{t('Collections')}</h1>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg font-medium transition-colors"
-        >
-          {t('+ New Collection')}
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={() => setShowCreate(true)}
+            className="bg-surface-800 hover:bg-surface-700 text-surface-200 px-4 py-2 rounded-lg font-medium transition-colors"
+          >
+            {t('+ New Collection')}
+          </button>
+          <button
+            onClick={() => {
+              setEditingSmart(null);
+              setShowSmartForm(true);
+            }}
+            className="bg-primary-600 hover:bg-primary-500 text-white px-4 py-2 rounded-lg font-medium transition-colors"
+          >
+            {t('+ New Smart Collection')}
+          </button>
+        </div>
       </div>
 
       {showCreate && (
@@ -1091,6 +1132,100 @@ const CollectionsPage: React.FC = () => {
         </div>
       )}
 
+      {(showSmartForm || editingSmart) && (
+        <SmartCollectionForm
+          key={editingSmart?.id ?? 'new'}
+          initial={editingSmart}
+          onSaved={() => {
+            closeSmartForm();
+            refresh();
+          }}
+          onCancel={closeSmartForm}
+        />
+      )}
+
+      <div className="mb-3">
+        <h2 className="text-lg font-semibold text-white">{t('Smart collections')}</h2>
+        <p className="text-xs text-surface-500">
+          {t('Saved rules that keep themselves up to date. Original files are never moved.')}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+        {smartCollections.map(({ collection, item_count }) => (
+          <div
+            key={collection.id}
+            onClick={() => navigate(`/collections/smart/${collection.id}`)}
+            className="group bg-surface-800 rounded-xl p-5 border border-surface-700 hover:border-primary-500 transition-colors cursor-pointer"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="text-white font-semibold text-lg mb-1 truncate">{collection.name}</h3>
+              <div className="flex items-center gap-1 shrink-0">
+                <span
+                  className={
+                    collection.auto_update
+                      ? 'text-[11px] px-2 py-0.5 rounded-full bg-primary-600/20 text-primary-300'
+                      : 'text-[11px] px-2 py-0.5 rounded-full bg-surface-700 text-surface-300'
+                  }
+                >
+                  {collection.auto_update ? t('Auto') : t('Snapshot')}
+                </span>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditingSmart(collection);
+                    setShowSmartForm(false);
+                  }}
+                  title={t('Edit rules')}
+                  className="p-1 text-surface-500 hover:text-white"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={1.8}
+                      d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.862 4.487z"
+                    />
+                  </svg>
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteSmart(collection);
+                  }}
+                  title={t('Delete')}
+                  className="p-1 text-surface-500 hover:text-red-400"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={1.8}
+                      d="M6 7h12M10 11v6M14 11v6M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-9 0l1 13h10l1-13"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <p className="text-surface-500 text-sm">{t('{n} items', { n: item_count })}</p>
+            <p className="text-xs text-surface-600 mt-3">
+              {t('Created {date}', {
+                date: new Date(collection.created_at * 1000).toLocaleDateString(),
+              })}
+            </p>
+          </div>
+        ))}
+        {smartCollections.length === 0 && (
+          <div className="col-span-full text-center py-8 text-surface-500 text-sm">
+            {t('No smart collections yet. Create one from a rule such as "travel photos 2020-2026".')}
+          </div>
+        )}
+      </div>
+
+      <div className="mb-3">
+        <h2 className="text-lg font-semibold text-white">{t('Manual collections')}</h2>
+      </div>
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {collections.map((c) => (
           <div
@@ -1108,11 +1243,213 @@ const CollectionsPage: React.FC = () => {
           </div>
         ))}
         {collections.length === 0 && (
-          <div className="col-span-full text-center py-16 text-surface-500">
+          <div className="col-span-full text-center py-8 text-surface-500 text-sm">
             {t('No collections yet. Create one to organize your media.')}
           </div>
         )}
       </div>
+    </div>
+  );
+};
+
+// Smart collection detail page (read-only view of the matched assets)
+const SMART_PAGE_SIZE = 200;
+
+const SmartCollectionDetailPage: React.FC = () => {
+  const t = useT();
+  const { smartCollectionId } = useParams<{ smartCollectionId: string }>();
+  const navigate = useNavigate();
+  const { openAssetDetail } = useUIStore();
+  const [collection, setCollection] = useState<SmartCollectionWithCount | null>(null);
+  const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!smartCollectionId) return;
+    setLoading(true);
+    try {
+      const [detail, page] = await Promise.all([
+        getSmartCollection(smartCollectionId),
+        listSmartCollectionAssets(smartCollectionId, SMART_PAGE_SIZE, 0),
+      ]);
+      setCollection(detail);
+      setAssets(page.assets);
+      setTotal(page.total);
+    } finally {
+      setLoading(false);
+    }
+  }, [smartCollectionId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const loadMore = async () => {
+    if (!smartCollectionId || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await listSmartCollectionAssets(smartCollectionId, SMART_PAGE_SIZE, assets.length);
+      setAssets((prev) => [...prev, ...page.assets]);
+      setTotal(page.total);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!smartCollectionId) return;
+    setBusy(true);
+    try {
+      await refreshSmartCollection(smartCollectionId);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!smartCollectionId || !collection) return;
+    if (
+      !window.confirm(
+        t('Delete smart collection "{name}"? The media files are not deleted.', {
+          name: collection.collection.name,
+        }),
+      )
+    )
+      return;
+    await deleteSmartCollection(smartCollectionId);
+    navigate('/collections');
+  };
+
+  const rules = collection?.collection.rules;
+  const dateLabel = (timestamp: number | null) =>
+    timestamp ? new Date(timestamp * 1000).toLocaleDateString() : '';
+
+  return (
+    <div className="p-6">
+      <div className="flex flex-wrap items-center gap-3 mb-2">
+        <Link to="/collections" className="text-sm text-surface-400 hover:text-white">
+          ← {t('Collections')}
+        </Link>
+        <h1 className="text-2xl font-semibold text-white ml-2">
+          {collection?.collection.name ?? t('Smart collection')}
+        </h1>
+        {collection && (
+          <span className="text-surface-500 text-sm">{t('{n} items', { n: total })}</span>
+        )}
+        <div className="flex-1" />
+        <button
+          onClick={() => setEditing(true)}
+          className="px-3 py-1.5 rounded-lg text-sm bg-surface-800 text-surface-300 hover:text-white"
+        >
+          {t('Edit rules')}
+        </button>
+        {collection && !collection.collection.auto_update && (
+          <button
+            onClick={handleRefresh}
+            disabled={busy}
+            className="px-3 py-1.5 rounded-lg text-sm bg-surface-800 text-surface-300 hover:text-white disabled:text-surface-500"
+          >
+            {t('Refresh')}
+          </button>
+        )}
+        <button
+          onClick={handleDelete}
+          className="px-3 py-1.5 rounded-lg text-sm bg-surface-800 text-red-400 hover:text-red-300"
+        >
+          {t('Delete')}
+        </button>
+      </div>
+
+      <p className="text-xs text-surface-500 mb-3">
+        {t('This is a view, not a copy: source files are never moved or duplicated.')}
+      </p>
+
+      {rules && (
+        <div className="flex flex-wrap gap-2 mb-5">
+          <span
+            className={
+              collection?.collection.auto_update
+                ? 'text-[11px] px-2 py-0.5 rounded-full bg-primary-600/20 text-primary-300'
+                : 'text-[11px] px-2 py-0.5 rounded-full bg-surface-700 text-surface-300'
+            }
+          >
+            {collection?.collection.auto_update ? t('Auto update') : t('Snapshot')}
+          </span>
+          {rules.media_types.map((mediaType) => (
+            <span
+              key={mediaType}
+              className="text-[11px] px-2 py-0.5 rounded-full bg-surface-800 border border-surface-700 text-surface-300"
+            >
+              {t(mediaType === 'photo' ? 'Photo' : mediaType === 'video' ? 'Video' : 'Audio')}
+            </span>
+          ))}
+          {rules.tags.map((tag) => (
+            <span
+              key={tag}
+              className="text-[11px] px-2 py-0.5 rounded-full bg-surface-800 border border-surface-700 text-surface-300"
+            >
+              #{tag}
+            </span>
+          ))}
+          {(rules.date_from || rules.date_to) && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface-800 border border-surface-700 text-surface-300">
+              {dateLabel(rules.date_from) || t('Any')} → {dateLabel(rules.date_to) || t('Any')}
+            </span>
+          )}
+          {rules.folder && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface-800 border border-surface-700 text-surface-300">
+              {t('Folder')}: {rules.folder}
+            </span>
+          )}
+          {rules.person_ids.length > 0 && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface-800 border border-surface-700 text-surface-300">
+              {t('{n} people selected', { n: rules.person_ids.length })}
+            </span>
+          )}
+          {rules.has_subtitles && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface-800 border border-surface-700 text-surface-300">
+              {t('With subtitles')}
+            </span>
+          )}
+        </div>
+      )}
+
+      {editing && collection && (
+        <SmartCollectionForm
+          key={collection.collection.id}
+          initial={collection.collection}
+          onSaved={() => {
+            setEditing(false);
+            load();
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      )}
+
+      <MediaGrid
+        assets={assets}
+        loading={loading}
+        onAssetClick={handleAssetActivate}
+        onAssetInfo={(a) => a.id && openAssetDetail(a.id)}
+        emptyMessage={t('No assets match these rules yet.')}
+      />
+
+      {assets.length < total && (
+        <div className="mt-6 text-center">
+          <button
+            onClick={loadMore}
+            disabled={loadingMore}
+            className="text-primary-400 hover:text-primary-300 text-sm disabled:text-surface-500"
+          >
+            {loadingMore ? t('Loading...') : t('Load more')}
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -3459,6 +3796,10 @@ const PeoplePage: React.FC = () => {
     current_file: string | null;
   } | null>(null);
   const [error, setError] = useState('');
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const [sorting, setSorting] = useState(false);
+  const skipRenameRef = useRef(false);
 
   const refresh = useCallback(async () => {
     const [nextStats, nextPeople] = await Promise.all([
@@ -3540,6 +3881,38 @@ const PeoplePage: React.FC = () => {
       setError(errText(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const startRename = (person: PersonSummary) => {
+    skipRenameRef.current = false;
+    setEditingId(person.id);
+    setDraftName(person.name ?? '');
+  };
+
+  const commitRename = async (personId: number, value: string) => {
+    const name = value.trim();
+    try {
+      await renamePerson(personId, name);
+      setPeople((prev) => prev.map((p) => (p.id === personId ? { ...p, name: name || null } : p)));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setEditingId(null);
+    }
+  };
+
+  const handleMove = async (personId: number, direction: 'up' | 'down') => {
+    if (sorting) return;
+    setSorting(true);
+    setError('');
+    try {
+      await movePerson(personId, direction);
+      await refresh();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setSorting(false);
     }
   };
 
@@ -3653,32 +4026,111 @@ const PeoplePage: React.FC = () => {
         <>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
             {people.map((person) => (
-              <button
-                key={person.id}
-                onClick={() => navigate(`/people/${person.id}`)}
-                className="group text-left"
-              >
-                <div className="aspect-square rounded-xl overflow-hidden bg-surface-800 border border-surface-700 group-hover:border-primary-500/60 transition-colors">
-                  {person.cover_path ? (
-                    <img
-                      src={fileUrl(person.cover_path)}
-                      alt={person.name ?? `person-${person.id}`}
-                      className="w-full h-full object-cover"
-                      loading="lazy"
+              <div key={person.id} className="group">
+                <div className="relative aspect-square rounded-xl overflow-hidden bg-surface-800 border border-surface-700 group-hover:border-primary-500/60 transition-colors">
+                  <button
+                    onClick={() => navigate(`/people/${person.id}`)}
+                    className="block w-full h-full"
+                    title={person.name || t('Person {n}', { n: person.id })}
+                  >
+                    {person.cover_path ? (
+                      <img
+                        src={fileUrl(person.cover_path)}
+                        alt={person.name ?? `person-${person.id}`}
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-surface-600 text-xs">
+                        {t('No preview')}
+                      </div>
+                    )}
+                  </button>
+                  <div className="absolute top-1.5 right-1.5 flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <button
+                      onClick={() => handleMove(person.id, 'up')}
+                      disabled={sorting}
+                      title={t('Move up')}
+                      className="w-6 h-6 rounded-md bg-black/60 text-surface-200 hover:text-white flex items-center justify-center disabled:text-surface-500"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M5 15l7-7 7 7"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      onClick={() => handleMove(person.id, 'down')}
+                      disabled={sorting}
+                      title={t('Move down')}
+                      className="w-6 h-6 rounded-md bg-black/60 text-surface-200 hover:text-white flex items-center justify-center disabled:text-surface-500"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M19 9l-7 7-7-7"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-2 flex items-center gap-1">
+                  {editingId === person.id ? (
+                    <input
+                      type="text"
+                      value={draftName}
+                      autoFocus
+                      placeholder={t('Person {n}', { n: person.id })}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        } else if (e.key === 'Escape') {
+                          skipRenameRef.current = true;
+                          setEditingId(null);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (skipRenameRef.current) {
+                          skipRenameRef.current = false;
+                          return;
+                        }
+                        commitRename(person.id, draftName);
+                      }}
+                      className="min-w-0 flex-1 bg-surface-900 border border-surface-700 rounded-md px-2 py-1 text-sm text-white outline-none focus:border-primary-500"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-surface-600 text-xs">
-                      {t('No preview')}
-                    </div>
+                    <>
+                      <button
+                        onClick={() => navigate(`/people/${person.id}`)}
+                        className="min-w-0 flex-1 text-left text-sm text-surface-200 truncate hover:text-white"
+                      >
+                        {person.name || t('Person {n}', { n: person.id })}
+                      </button>
+                      <button
+                        onClick={() => startRename(person)}
+                        title={t('Rename')}
+                        className="p-1 shrink-0 text-surface-500 hover:text-white"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={1.8}
+                            d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.862 4.487z"
+                          />
+                        </svg>
+                      </button>
+                    </>
                   )}
+                  <span className="text-xs text-surface-500 shrink-0">{person.face_count}</span>
                 </div>
-                <div className="mt-2 flex items-center justify-between">
-                  <span className="text-sm text-surface-200 truncate">
-                    {person.name || t('Person {n}', { n: person.id })}
-                  </span>
-                  <span className="text-xs text-surface-500">{person.face_count}</span>
-                </div>
-              </button>
+              </div>
             ))}
           </div>
           {people.length >= limit && (
@@ -3707,6 +4159,9 @@ const PersonDetailPage: React.FC = () => {
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const skipNameRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -3739,15 +4194,71 @@ const PersonDetailPage: React.FC = () => {
     }
   };
 
+  const commitName = async () => {
+    if (!editingName) return;
+    const value = draftName.trim();
+    await renamePerson(id, value);
+    setPerson((prev) => (prev ? { ...prev, name: value || null } : prev));
+    setEditingName(false);
+  };
+
   return (
     <div className="p-6">
       <div className="flex items-center gap-3 mb-5">
         <Link to="/people" className="text-sm text-surface-400 hover:text-white">
           ← {t('Back to people')}
         </Link>
-        <h1 className="text-2xl font-semibold text-white ml-2">
-          {person?.name || t('Person {n}', { n: id })}
-        </h1>
+        {editingName ? (
+          <input
+            type="text"
+            value={draftName}
+            autoFocus
+            placeholder={t('Person {n}', { n: id })}
+            onChange={(e) => setDraftName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                skipNameRef.current = true;
+                setEditingName(false);
+              }
+            }}
+            onBlur={() => {
+              if (skipNameRef.current) {
+                skipNameRef.current = false;
+                return;
+              }
+              commitName();
+            }}
+            className="ml-2 w-64 bg-surface-900 border border-surface-700 rounded-lg px-3 py-1 text-2xl font-semibold text-white outline-none focus:border-primary-500"
+          />
+        ) : (
+          <>
+            <h1 className="text-2xl font-semibold text-white ml-2">
+              {person?.name || t('Person {n}', { n: id })}
+            </h1>
+            {person && (
+              <button
+                onClick={() => {
+                  skipNameRef.current = false;
+                  setDraftName(person.name ?? '');
+                  setEditingName(true);
+                }}
+                title={t('Rename')}
+                className="p-1 text-surface-500 hover:text-white"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={1.8}
+                    d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.862 4.487z"
+                  />
+                </svg>
+              </button>
+            )}
+          </>
+        )}
         {person && (
           <span className="text-surface-500 text-sm">
             {t('{assets} assets · {faces} faces', {
@@ -3791,6 +4302,7 @@ const App: React.FC = () => {
           <Route path="/timeline" element={<TimelinePage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/collections" element={<CollectionsPage />} />
+          <Route path="/collections/smart/:smartCollectionId" element={<SmartCollectionDetailPage />} />
           <Route path="/collections/:collectionId" element={<CollectionDetailPage />} />
           <Route path="/people" element={<PeoplePage />} />
           <Route path="/people/:personId" element={<PersonDetailPage />} />

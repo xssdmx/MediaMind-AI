@@ -162,6 +162,39 @@ export interface CollectionWithCount {
   item_count: number;
 }
 
+/** Rules that decide which assets a smart collection contains. */
+export interface SmartCollectionRules {
+  media_types: string[];
+  tags: string[];
+  /** Inclusive capture-date range, in Unix seconds. */
+  date_from: number | null;
+  date_to: number | null;
+  folder: string | null;
+  person_ids: number[];
+  /** Require every tag instead of any of them. */
+  tag_match_all: boolean;
+  has_subtitles: boolean;
+}
+
+export interface SmartCollection {
+  id: string;
+  name: string;
+  rules: SmartCollectionRules;
+  auto_update: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SmartCollectionWithCount {
+  collection: SmartCollection;
+  item_count: number;
+}
+
+export interface SmartCollectionAssets {
+  assets: MediaAsset[];
+  total: number;
+}
+
 export interface TimelineGroup {
   date: string;
   asset_ids: number[];

@@ -187,6 +187,8 @@ pub fn run() {
             commands::face::ignore_face,
             commands::face::get_asset_faces,
             commands::face::recluster_faces,
+            commands::face::rename_person,
+            commands::face::move_person,
             // Search
             commands::search::search,
             commands::search::suggest,
@@ -230,6 +232,15 @@ pub fn run() {
             commands::collections::remove_from_collection,
             commands::collections::get_collection_items,
             commands::collections::export_assets,
+            // Smart collections
+            commands::collections::create_smart_collection,
+            commands::collections::update_smart_collection,
+            commands::collections::delete_smart_collection,
+            commands::collections::list_smart_collections,
+            commands::collections::get_smart_collection,
+            commands::collections::list_smart_collection_assets,
+            commands::collections::refresh_smart_collection,
+            commands::collections::preview_smart_collection,
             // System
             commands::system::get_stats,
             commands::system::get_app_data_dir,

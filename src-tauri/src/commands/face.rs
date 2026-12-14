@@ -259,6 +259,29 @@ pub async fn merge_people(
     PersonRepository::new(&db).merge(source_id, target_id)
 }
 
+/// Give a face cluster a display name. An empty name clears it and the UI
+/// falls back to "Person N".
+#[tauri::command]
+pub async fn rename_person(
+    state: State<'_, Arc<AppState>>,
+    person_id: i64,
+    name: String,
+) -> Result<(), MediaMindError> {
+    let db = state.db.read().await;
+    PersonRepository::new(&db).set_name(person_id, Some(name.as_str()))
+}
+
+/// Move a person one slot up or down in the manual ordering.
+#[tauri::command]
+pub async fn move_person(
+    state: State<'_, Arc<AppState>>,
+    person_id: i64,
+    direction: String,
+) -> Result<(), MediaMindError> {
+    let db = state.db.read().await;
+    PersonRepository::new(&db).move_person(person_id, &direction)
+}
+
 #[tauri::command]
 pub async fn remove_face_from_person(
     state: State<'_, Arc<AppState>>,

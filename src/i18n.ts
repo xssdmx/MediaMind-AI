@@ -317,6 +317,46 @@ const zhPhrases: Record<string, string> = {
   'No collections yet. Create one below.': '还没有合集，在下方新建一个。',
   'Added {n} item(s) to “{name}”': '已将 {n} 项加入“{name}”',
 
+  // ---- Smart collections ----
+  'Smart collections': '智能集合',
+  '+ New Smart Collection': '+ 新建智能集合',
+  'Smart collection': '智能集合',
+  'Smart collection name': '智能集合名称',
+  'Saved rules that keep themselves up to date. Original files are never moved.':
+    '按规则自动维护的集合，不会移动原始文件。',
+  'No smart collections yet. Create one from a rule such as "travel photos 2020-2026".':
+    '还没有智能集合。可以按「2020–2026 年的旅行照片」这样的规则创建一个。',
+  'Manual collections': '手动合集',
+  'Media type': '媒体类型',
+  'Audio': '音频',
+  'Tags': '标签',
+  'Tags (comma separated)': '标签（用逗号分隔）',
+  'Beach, Mountains, Sunset': '海滩, 山脉, 日落',
+  'Require every tag (otherwise any tag matches)': '需同时包含全部标签（否则任一标签即可）',
+  'Date from': '开始日期',
+  'Date to': '结束日期',
+  'Folder (optional)': '目录（可选）',
+  'Travel/2023': '旅行/2023',
+  'People (optional)': '人物（可选）',
+  'Auto update': '自动更新',
+  'On: rules are re-evaluated every time the collection is opened. Off: matches are saved as a snapshot.':
+    '开启：每次打开时按规则重新匹配。关闭：保存时生成快照。',
+  'Only assets with subtitles': '仅包含有字幕的素材',
+  'Checking matches…': '正在匹配…',
+  'Matches {n} assets right now': '当前匹配 {n} 个素材',
+  'Auto': '自动',
+  'Snapshot': '快照',
+  'Edit rules': '编辑规则',
+  'Delete': '删除',
+  'Delete smart collection "{name}"? The media files are not deleted.':
+    '删除智能集合“{name}”？媒体文件不会被删除。',
+  'This is a view, not a copy: source files are never moved or duplicated.':
+    '这里只是视图，不会移动或复制原始文件。',
+  'No assets match these rules yet.': '还没有素材符合这些规则。',
+  'Any': '不限',
+  '{n} people selected': '已选 {n} 个人物',
+  'With subtitles': '含字幕',
+
   // ---- Duplicates ----
   'Duplicates': '重复项',
   'Scanning for duplicates...': '正在扫描重复项…',
@@ -638,6 +678,8 @@ const zhPhrases: Record<string, string> = {
   'Analyzing faces…': '正在分析人脸…',
   'Clustering faces…': '正在聚类…',
   'Back to people': '返回人物',
+  'Move up': '上移',
+  'Move down': '下移',
   '{assets} assets · {faces} faces': '{assets} 个素材 · {faces} 张人脸',
   'Performance': '性能',
   'How many CPU cores indexing uses. Eco keeps the machine responsive, Turbo uses nearly every core for the fastest analysis.':

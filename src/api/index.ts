@@ -8,6 +8,9 @@ import {
   SearchQuery,
   Collection,
   CollectionWithCount,
+  SmartCollectionRules,
+  SmartCollectionWithCount,
+  SmartCollectionAssets,
   TimelineGroup,
   IndexProgress,
   TaskCenter,
@@ -386,6 +389,56 @@ export async function getCollectionItems(collectionId: string): Promise<number[]
   return invoke('get_collection_items', { collectionId });
 }
 
+// Smart collections
+export async function listSmartCollections(): Promise<SmartCollectionWithCount[]> {
+  return invoke('list_smart_collections');
+}
+
+export async function getSmartCollection(
+  smartCollectionId: string,
+): Promise<SmartCollectionWithCount | null> {
+  return invoke('get_smart_collection', { smartCollectionId });
+}
+
+export async function createSmartCollection(
+  name: string,
+  rules: SmartCollectionRules,
+  autoUpdate: boolean,
+): Promise<SmartCollectionWithCount> {
+  return invoke('create_smart_collection', { name, rules, autoUpdate });
+}
+
+export async function updateSmartCollection(
+  smartCollectionId: string,
+  name: string,
+  rules: SmartCollectionRules,
+  autoUpdate: boolean,
+): Promise<SmartCollectionWithCount> {
+  return invoke('update_smart_collection', { smartCollectionId, name, rules, autoUpdate });
+}
+
+export async function deleteSmartCollection(smartCollectionId: string): Promise<void> {
+  return invoke('delete_smart_collection', { smartCollectionId });
+}
+
+export async function listSmartCollectionAssets(
+  smartCollectionId: string,
+  limit = 200,
+  offset = 0,
+): Promise<SmartCollectionAssets> {
+  return invoke('list_smart_collection_assets', { smartCollectionId, limit, offset });
+}
+
+export async function refreshSmartCollection(
+  smartCollectionId: string,
+): Promise<SmartCollectionWithCount> {
+  return invoke('refresh_smart_collection', { smartCollectionId });
+}
+
+export async function previewSmartCollection(rules: SmartCollectionRules): Promise<number> {
+  return invoke('preview_smart_collection', { rules });
+}
+
 export async function exportAssets(assetIds: number[], targetDir: string): Promise<ExportResult> {
   return invoke('export_assets', { assetIds, targetDir });
 }
@@ -536,6 +589,16 @@ export async function getAssetFaces(assetId: number): Promise<MediaFace[]> {
 
 export async function reclusterFaces(): Promise<{ person_count: number }> {
   return invoke('recluster_faces');
+}
+
+/** Rename a face cluster. An empty name clears it. */
+export async function renamePerson(personId: number, name: string): Promise<void> {
+  return invoke('rename_person', { personId, name });
+}
+
+/** Move a person one slot up or down in the manual order. */
+export async function movePerson(personId: number, direction: 'up' | 'down'): Promise<void> {
+  return invoke('move_person', { personId, direction });
 }
 
 export async function backupDatabase(backupPath: string) {

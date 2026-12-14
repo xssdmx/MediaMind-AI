@@ -8,7 +8,8 @@
 /// v4: media_source.enabled for excluding sources from browse/search
 /// v5: face detection — media_face + person tables
 /// v6: search_history for recent queries
-pub const SCHEMA_VERSION: i32 = 6;
+/// v7: person.sort_order + smart collections
+pub const SCHEMA_VERSION: i32 = 7;
 
 /// Initialize the database with all required tables and indexes
 pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -311,8 +312,8 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         "#,
     )?;
 
-    // Clusters of visually similar faces. Names stay empty in v0.4; the UI
-    // labels them "Person N" until naming lands.
+    // Clusters of visually similar faces. Names can be edited by the user;
+    // unnamed groups are labelled "Person N" in the UI.
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS person (
@@ -320,9 +321,35 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             name TEXT,
             cover_face_id INTEGER,
             face_count INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_person_count ON person(face_count DESC);
+        "#,
+    )?;
+
+    // Smart collections: a saved rule set instead of a list of asset ids.
+    // `auto_update = 1` re-evaluates the rules on every read; otherwise the
+    // matched ids are snapshotted into smart_collection_item.
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS smart_collection (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            rules TEXT NOT NULL,
+            auto_update INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS smart_collection_item (
+            collection_id TEXT NOT NULL,
+            asset_id INTEGER NOT NULL,
+            PRIMARY KEY(collection_id, asset_id),
+            FOREIGN KEY(collection_id) REFERENCES smart_collection(id) ON DELETE CASCADE,
+            FOREIGN KEY(asset_id) REFERENCES media_asset(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_smart_collection_item
+            ON smart_collection_item(collection_id);
         "#,
     )?;
 
@@ -376,6 +403,15 @@ pub fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         .any(|name| matches!(name, Ok(n) if n == "face_indexed"));
     if !has_face_indexed {
         conn.execute_batch("ALTER TABLE media_asset ADD COLUMN face_indexed INTEGER DEFAULT 0")?;
+    }
+
+    // Migration v7: manual ordering for people.
+    let has_sort_order = conn
+        .prepare("PRAGMA table_info(person)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .any(|name| matches!(name, Ok(n) if n == "sort_order"));
+    if !has_sort_order {
+        conn.execute_batch("ALTER TABLE person ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")?;
     }
 
     Ok(())

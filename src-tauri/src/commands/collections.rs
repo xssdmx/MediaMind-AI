@@ -1,7 +1,9 @@
 //! Collection management commands
 
-use crate::db::models::Collection;
-use crate::db::repository::CollectionRepository;
+use crate::db::models::{Collection, MediaAsset, SmartCollection, SmartCollectionRules};
+use crate::db::repository::{
+    CollectionRepository, MediaAssetRepository, SmartCollectionRepository,
+};
 use crate::error::MediaMindError;
 use crate::AppState;
 use serde::Serialize;
@@ -207,4 +209,160 @@ pub struct ExportResult {
     pub exported: i64,
     pub failed: i64,
     pub errors: Vec<String>,
+}
+
+/// Smart collection plus the number of assets it currently matches.
+#[derive(Debug, Serialize)]
+pub struct SmartCollectionWithCount {
+    pub collection: SmartCollection,
+    pub item_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SmartCollectionAssets {
+    pub assets: Vec<MediaAsset>,
+    pub total: i64,
+}
+
+fn with_count(
+    repo: &SmartCollectionRepository,
+    collection: SmartCollection,
+) -> Result<SmartCollectionWithCount, MediaMindError> {
+    let item_count = repo.item_count(&collection)?;
+    Ok(SmartCollectionWithCount {
+        collection,
+        item_count,
+    })
+}
+
+/// Create a rule-driven collection. With auto-update off the matching ids are
+/// snapshotted immediately; with it on they are recomputed on every read.
+#[tauri::command]
+pub async fn create_smart_collection(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+    rules: SmartCollectionRules,
+    auto_update: bool,
+) -> Result<SmartCollectionWithCount, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = SmartCollectionRepository::new(&db);
+    let collection = repo.create(name.trim(), &rules, auto_update)?;
+    with_count(&repo, collection)
+}
+
+#[tauri::command]
+pub async fn update_smart_collection(
+    state: State<'_, Arc<AppState>>,
+    smart_collection_id: String,
+    name: String,
+    rules: SmartCollectionRules,
+    auto_update: bool,
+) -> Result<SmartCollectionWithCount, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = SmartCollectionRepository::new(&db);
+    let collection = repo.update(&smart_collection_id, name.trim(), &rules, auto_update)?;
+    with_count(&repo, collection)
+}
+
+#[tauri::command]
+pub async fn delete_smart_collection(
+    state: State<'_, Arc<AppState>>,
+    smart_collection_id: String,
+) -> Result<(), MediaMindError> {
+    let db = state.db.read().await;
+    SmartCollectionRepository::new(&db).delete(&smart_collection_id)
+}
+
+#[tauri::command]
+pub async fn list_smart_collections(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<SmartCollectionWithCount>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = SmartCollectionRepository::new(&db);
+    let collections = repo.list()?;
+    let mut result = Vec::with_capacity(collections.len());
+    for collection in collections {
+        result.push(with_count(&repo, collection)?);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn get_smart_collection(
+    state: State<'_, Arc<AppState>>,
+    smart_collection_id: String,
+) -> Result<Option<SmartCollectionWithCount>, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = SmartCollectionRepository::new(&db);
+    match repo.get(&smart_collection_id)? {
+        Some(collection) => Ok(Some(with_count(&repo, collection)?)),
+        None => Ok(None),
+    }
+}
+
+/// Assets currently in a smart collection, in capture-date order.
+#[tauri::command]
+pub async fn list_smart_collection_assets(
+    state: State<'_, Arc<AppState>>,
+    smart_collection_id: String,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<SmartCollectionAssets, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = SmartCollectionRepository::new(&db);
+    let collection = repo.get(&smart_collection_id)?.ok_or_else(|| {
+        MediaMindError::NotFound(format!("smart collection {}", smart_collection_id))
+    })?;
+    let limit = limit.unwrap_or(200);
+    let offset = offset.unwrap_or(0);
+
+    let (ids, total) = if collection.auto_update {
+        (
+            repo.matching_ids(&collection.rules, limit, offset)?,
+            repo.count_matching(&collection.rules)?,
+        )
+    } else {
+        (
+            repo.snapshot_ids(&smart_collection_id, limit, offset)?,
+            repo.snapshot_count(&smart_collection_id)?,
+        )
+    };
+
+    // get_many does not preserve the requested order, so re-sort by id order.
+    let by_id: std::collections::HashMap<i64, MediaAsset> = MediaAssetRepository::new(&db)
+        .get_many(&ids)?
+        .into_iter()
+        .filter_map(|asset| asset.id.map(|id| (id, asset)))
+        .collect();
+    let ordered: Vec<MediaAsset> = ids.iter().filter_map(|id| by_id.get(id).cloned()).collect();
+
+    Ok(SmartCollectionAssets {
+        assets: ordered,
+        total,
+    })
+}
+
+/// Re-evaluate a snapshot collection right now.
+#[tauri::command]
+pub async fn refresh_smart_collection(
+    state: State<'_, Arc<AppState>>,
+    smart_collection_id: String,
+) -> Result<SmartCollectionWithCount, MediaMindError> {
+    let db = state.db.read().await;
+    let repo = SmartCollectionRepository::new(&db);
+    repo.refresh(&smart_collection_id)?;
+    let collection = repo.get(&smart_collection_id)?.ok_or_else(|| {
+        MediaMindError::NotFound(format!("smart collection {}", smart_collection_id))
+    })?;
+    with_count(&repo, collection)
+}
+
+/// Live match count for the rule editor preview.
+#[tauri::command]
+pub async fn preview_smart_collection(
+    state: State<'_, Arc<AppState>>,
+    rules: SmartCollectionRules,
+) -> Result<i64, MediaMindError> {
+    let db = state.db.read().await;
+    SmartCollectionRepository::new(&db).count_matching(&rules)
 }

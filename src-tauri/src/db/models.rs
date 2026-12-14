@@ -170,7 +170,55 @@ pub struct Person {
     pub name: Option<String>,
     pub cover_face_id: Option<i64>,
     pub face_count: i64,
+    /// Manual position in the People grid; 0 means "not sorted yet", which
+    /// falls back to the face-count order.
+    #[serde(default)]
+    pub sort_order: i64,
     pub created_at: i64,
+}
+
+/// Rules that decide which assets belong to a smart collection.
+///
+/// Every field is optional: an empty rule set matches the whole library. All
+/// conditions are combined with AND, so "images tagged beach from 2020-2026"
+/// is simply three populated fields.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SmartCollectionRules {
+    /// Media types to include, e.g. `image` / `video`.
+    #[serde(default)]
+    pub media_types: Vec<String>,
+    /// User tags; matching is case-insensitive.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Inclusive capture-date range, in Unix seconds.
+    #[serde(default)]
+    pub date_from: Option<i64>,
+    #[serde(default)]
+    pub date_to: Option<i64>,
+    /// Relative folder prefix inside a source.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Assets must contain at least one face of any of these people.
+    #[serde(default)]
+    pub person_ids: Vec<i64>,
+    /// Require every tag instead of any of them.
+    #[serde(default)]
+    pub tag_match_all: bool,
+    /// Only assets with a transcript.
+    #[serde(default)]
+    pub has_subtitles: bool,
+}
+
+/// A rule-driven collection. `auto_update` collections are evaluated live;
+/// the others keep a snapshot in `smart_collection_item`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SmartCollection {
+    pub id: String,
+    pub name: String,
+    pub rules: SmartCollectionRules,
+    pub auto_update: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 /// Media embedding - AI-generated vector for semantic search

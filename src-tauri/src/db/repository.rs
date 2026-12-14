@@ -1817,6 +1817,358 @@ impl<'a> CollectionRepository<'a> {
     }
 }
 
+/// A SQL parameter produced from smart-collection rules.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RuleValue {
+    Text(String),
+    Int(i64),
+}
+
+impl rusqlite::ToSql for RuleValue {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        match self {
+            RuleValue::Text(value) => value.to_sql(),
+            RuleValue::Int(value) => value.to_sql(),
+        }
+    }
+}
+
+/// Translate smart-collection rules into a WHERE fragment plus positional
+/// parameters. All populated rules are ANDed together.
+pub fn build_rule_filter(rules: &SmartCollectionRules) -> (String, Vec<RuleValue>) {
+    let mut clauses = vec!["a.status = 'active'".to_string()];
+    let mut params: Vec<RuleValue> = Vec::new();
+
+    if !rules.media_types.is_empty() {
+        let placeholders = vec!["?"; rules.media_types.len()].join(", ");
+        clauses.push(format!("a.media_type IN ({})", placeholders));
+        params.extend(
+            rules
+                .media_types
+                .iter()
+                .map(|media_type| RuleValue::Text(media_type.clone())),
+        );
+    }
+
+    if let Some(from) = rules.date_from {
+        clauses.push("COALESCE(a.captured_at, a.modified_at) >= ?".to_string());
+        params.push(RuleValue::Int(from));
+    }
+    if let Some(to) = rules.date_to {
+        clauses.push("COALESCE(a.captured_at, a.modified_at) <= ?".to_string());
+        params.push(RuleValue::Int(to));
+    }
+
+    if let Some(folder) = rules
+        .folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+    {
+        clauses.push("a.relative_path LIKE ? ESCAPE '\\'".to_string());
+        params.push(RuleValue::Text(format!("{}%", escape_like(folder))));
+    }
+
+    if !rules.tags.is_empty() {
+        if rules.tag_match_all {
+            for tag in &rules.tags {
+                clauses.push(
+                    "EXISTS (SELECT 1 FROM asset_tag atg JOIN tag t ON t.id = atg.tag_id \
+                     WHERE atg.asset_id = a.id AND LOWER(t.name) = LOWER(?))"
+                        .to_string(),
+                );
+                params.push(RuleValue::Text(tag.clone()));
+            }
+        } else {
+            let placeholders = vec!["LOWER(?)"; rules.tags.len()].join(", ");
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM asset_tag atg JOIN tag t ON t.id = atg.tag_id \
+                 WHERE atg.asset_id = a.id AND LOWER(t.name) IN ({}))",
+                placeholders
+            ));
+            params.extend(rules.tags.iter().map(|tag| RuleValue::Text(tag.clone())));
+        }
+    }
+
+    if !rules.person_ids.is_empty() {
+        let placeholders = vec!["?"; rules.person_ids.len()].join(", ");
+        clauses.push(format!(
+            "EXISTS (SELECT 1 FROM media_face f WHERE f.asset_id = a.id AND f.ignored = 0 \
+             AND f.person_id IN ({}))",
+            placeholders
+        ));
+        params.extend(
+            rules
+                .person_ids
+                .iter()
+                .map(|person_id| RuleValue::Int(*person_id)),
+        );
+    }
+
+    if rules.has_subtitles {
+        clauses.push(
+            "EXISTS (SELECT 1 FROM media_transcript tr WHERE tr.asset_id = a.id)".to_string(),
+        );
+    }
+
+    (clauses.join(" AND "), params)
+}
+
+fn escape_like(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+/// Repository for smart (rule-driven) collections.
+///
+/// A smart collection stores rules instead of asset ids: with `auto_update`
+/// the rules are evaluated on every read, otherwise the matching ids are
+/// snapshotted into `smart_collection_item`. Source files are never touched.
+pub struct SmartCollectionRepository<'a> {
+    db: &'a Database,
+}
+
+impl<'a> SmartCollectionRepository<'a> {
+    pub fn new(db: &'a Database) -> Self {
+        Self { db }
+    }
+
+    fn read(row: &rusqlite::Row) -> rusqlite::Result<SmartCollection> {
+        let raw_rules: String = row.get(2)?;
+        Ok(SmartCollection {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            rules: serde_json::from_str(&raw_rules).unwrap_or_default(),
+            auto_update: row.get::<_, i64>(3)? != 0,
+            created_at: row.get(4)?,
+            updated_at: row.get(5)?,
+        })
+    }
+
+    pub fn create(
+        &self,
+        name: &str,
+        rules: &SmartCollectionRules,
+        auto_update: bool,
+    ) -> Result<SmartCollection, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        let id = uuid::Uuid::new_v4().to_string();
+        let rules_json = serde_json::to_string(rules)?;
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO smart_collection (id, name, rules, auto_update, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                rusqlite::params![id, name, rules_json, auto_update as i64, now],
+            )?;
+            Ok(())
+        })?;
+        if !auto_update {
+            self.refresh(&id)?;
+        }
+        Ok(SmartCollection {
+            id,
+            name: name.to_string(),
+            rules: rules.clone(),
+            auto_update,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    pub fn update(
+        &self,
+        id: &str,
+        name: &str,
+        rules: &SmartCollectionRules,
+        auto_update: bool,
+    ) -> Result<SmartCollection, MediaMindError> {
+        let now = chrono::Utc::now().timestamp();
+        let rules_json = serde_json::to_string(rules)?;
+        let changed = self.db.with_conn(|conn| {
+            Ok(conn.execute(
+                "UPDATE smart_collection
+                 SET name = ?2, rules = ?3, auto_update = ?4, updated_at = ?5
+                 WHERE id = ?1",
+                rusqlite::params![id, name, rules_json, auto_update as i64, now],
+            )?)
+        })?;
+        if changed == 0 {
+            return Err(MediaMindError::NotFound(format!("smart collection {}", id)));
+        }
+        if auto_update {
+            // A live collection has no use for a stale snapshot.
+            self.db.with_conn(|conn| {
+                conn.execute(
+                    "DELETE FROM smart_collection_item WHERE collection_id = ?1",
+                    rusqlite::params![id],
+                )?;
+                Ok(())
+            })?;
+        } else {
+            self.refresh(id)?;
+        }
+        self.get(id)?
+            .ok_or_else(|| MediaMindError::NotFound(format!("smart collection {}", id)))
+    }
+
+    pub fn delete(&self, id: &str) -> Result<(), MediaMindError> {
+        self.db.with_tx(|tx| {
+            tx.execute(
+                "DELETE FROM smart_collection_item WHERE collection_id = ?1",
+                rusqlite::params![id],
+            )?;
+            tx.execute(
+                "DELETE FROM smart_collection WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<SmartCollection>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, name, rules, auto_update, created_at, updated_at
+                 FROM smart_collection ORDER BY created_at DESC",
+            )?;
+            let collections = stmt
+                .query_map([], Self::read)?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(collections)
+        })
+    }
+
+    pub fn get(&self, id: &str) -> Result<Option<SmartCollection>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, name, rules, auto_update, created_at, updated_at
+                 FROM smart_collection WHERE id = ?1",
+            )?;
+            Ok(stmt.query_row(rusqlite::params![id], Self::read).ok())
+        })
+    }
+
+    /// Number of active assets matching `rules`.
+    pub fn count_matching(&self, rules: &SmartCollectionRules) -> Result<i64, MediaMindError> {
+        let (filter, params) = build_rule_filter(rules);
+        self.db.with_conn(|conn| {
+            let sql = format!(
+                "SELECT COUNT(*) FROM media_asset a
+                 JOIN media_source s ON s.id = a.source_id
+                 WHERE COALESCE(s.enabled, 1) = 1 AND {}",
+                filter
+            );
+            let count: i64 =
+                conn.query_row(&sql, rusqlite::params_from_iter(params.iter()), |row| {
+                    row.get(0)
+                })?;
+            Ok(count)
+        })
+    }
+
+    /// Matching asset ids, newest capture first. `limit < 0` means no limit.
+    pub fn matching_ids(
+        &self,
+        rules: &SmartCollectionRules,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<i64>, MediaMindError> {
+        let (filter, mut params) = build_rule_filter(rules);
+        params.push(RuleValue::Int(limit));
+        params.push(RuleValue::Int(offset));
+        self.db.with_conn(|conn| {
+            let sql = format!(
+                "SELECT a.id FROM media_asset a
+                 JOIN media_source s ON s.id = a.source_id
+                 WHERE COALESCE(s.enabled, 1) = 1 AND {}
+                 ORDER BY COALESCE(a.captured_at, a.modified_at) DESC, a.id DESC
+                 LIMIT ? OFFSET ?",
+                filter
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let ids = stmt
+                .query_map(rusqlite::params_from_iter(params.iter()), |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+    }
+
+    /// Snapshot ids of a non-auto collection, newest capture first.
+    pub fn snapshot_ids(
+        &self,
+        id: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<i64>, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT si.asset_id FROM smart_collection_item si
+                 JOIN media_asset a ON a.id = si.asset_id
+                 WHERE si.collection_id = ?1
+                 ORDER BY COALESCE(a.captured_at, a.modified_at) DESC, a.id DESC
+                 LIMIT ?2 OFFSET ?3",
+            )?;
+            let ids = stmt
+                .query_map(rusqlite::params![id, limit, offset], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+    }
+
+    pub fn snapshot_count(&self, id: &str) -> Result<i64, MediaMindError> {
+        self.db.with_conn(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM smart_collection_item WHERE collection_id = ?1",
+                rusqlite::params![id],
+                |row| row.get(0),
+            )?;
+            Ok(count)
+        })
+    }
+
+    /// Item count shown in the collection grid.
+    pub fn item_count(&self, collection: &SmartCollection) -> Result<i64, MediaMindError> {
+        if collection.auto_update {
+            self.count_matching(&collection.rules)
+        } else {
+            self.snapshot_count(&collection.id)
+        }
+    }
+
+    /// Recompute the snapshot of a non-auto collection. Returns the new count.
+    pub fn refresh(&self, id: &str) -> Result<i64, MediaMindError> {
+        let collection = self
+            .get(id)?
+            .ok_or_else(|| MediaMindError::NotFound(format!("smart collection {}", id)))?;
+        let ids = self.matching_ids(&collection.rules, -1, 0)?;
+        let now = chrono::Utc::now().timestamp();
+        self.db.with_tx(|tx| {
+            tx.execute(
+                "DELETE FROM smart_collection_item WHERE collection_id = ?1",
+                rusqlite::params![id],
+            )?;
+            let mut insert = tx.prepare(
+                "INSERT OR IGNORE INTO smart_collection_item (collection_id, asset_id)
+                 VALUES (?1, ?2)",
+            )?;
+            for asset_id in &ids {
+                insert.execute(rusqlite::params![id, asset_id])?;
+            }
+            tx.execute(
+                "UPDATE smart_collection SET updated_at = ?2 WHERE id = ?1",
+                rusqlite::params![id, now],
+            )?;
+            Ok(ids.len() as i64)
+        })
+    }
+}
+
 /// Repository for favorites
 pub struct FavoriteRepository<'a> {
     db: &'a Database,
@@ -2622,12 +2974,13 @@ impl<'a> PersonRepository<'a> {
     pub fn insert(&self, person: &Person) -> Result<i64, MediaMindError> {
         self.db.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO person (name, cover_face_id, face_count, created_at)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO person (name, cover_face_id, face_count, sort_order, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
                 rusqlite::params![
                     person.name,
                     person.cover_face_id,
                     person.face_count,
+                    person.sort_order,
                     person.created_at
                 ],
             )?;
@@ -2638,7 +2991,7 @@ impl<'a> PersonRepository<'a> {
     pub fn get(&self, person_id: i64) -> Result<Option<Person>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, name, cover_face_id, face_count, created_at
+                "SELECT id, name, cover_face_id, face_count, sort_order, created_at
                  FROM person WHERE id = ?1",
             )?;
             let person = stmt
@@ -2651,15 +3004,69 @@ impl<'a> PersonRepository<'a> {
     pub fn list(&self, limit: i64, offset: i64) -> Result<Vec<Person>, MediaMindError> {
         self.db.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, name, cover_face_id, face_count, created_at
+                "SELECT id, name, cover_face_id, face_count, sort_order, created_at
                  FROM person
-                 ORDER BY face_count DESC, id
+                 ORDER BY sort_order ASC, face_count DESC, id
                  LIMIT ?1 OFFSET ?2",
             )?;
             let people = stmt
                 .query_map(rusqlite::params![limit, offset], Self::read_person)?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(people)
+        })
+    }
+
+    /// Set (or clear, with an empty string) the display name of a person.
+    pub fn set_name(&self, person_id: i64, name: Option<&str>) -> Result<(), MediaMindError> {
+        let cleaned = name.map(str::trim).filter(|n| !n.is_empty());
+        self.db.with_conn(|conn| {
+            conn.execute(
+                "UPDATE person SET name = ?2 WHERE id = ?1",
+                rusqlite::params![person_id, cleaned],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Move a person one slot up/down in the manual order.
+    ///
+    /// The current order is materialised first, so moving a card when nothing
+    /// has been sorted yet keeps the visible order and just swaps two items.
+    pub fn move_person(&self, person_id: i64, direction: &str) -> Result<(), MediaMindError> {
+        let delta: i64 = match direction {
+            "up" => -1,
+            "down" => 1,
+            _ => {
+                return Err(MediaMindError::InvalidInput(format!(
+                    "unknown direction: {}",
+                    direction
+                )))
+            }
+        };
+        self.db.with_tx(|tx| {
+            let mut ids: Vec<i64> = Vec::new();
+            {
+                let mut stmt = tx.prepare(
+                    "SELECT id FROM person ORDER BY sort_order ASC, face_count DESC, id",
+                )?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    ids.push(row.get(0)?);
+                }
+            }
+            let Some(index) = ids.iter().position(|id| *id == person_id) else {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            };
+            let target = index as i64 + delta;
+            if target < 0 || target as usize >= ids.len() {
+                return Ok(());
+            }
+            ids.swap(index, target as usize);
+            let mut update = tx.prepare("UPDATE person SET sort_order = ?2 WHERE id = ?1")?;
+            for (position, id) in ids.iter().enumerate() {
+                update.execute(rusqlite::params![id, position as i64])?;
+            }
+            Ok(())
         })
     }
 
@@ -2723,8 +3130,8 @@ impl<'a> PersonRepository<'a> {
             tx.execute("DELETE FROM person", [])?;
 
             let mut insert = tx.prepare(
-                "INSERT INTO person (name, cover_face_id, face_count, created_at)
-                 VALUES (NULL, ?1, ?2, ?3)",
+                "INSERT INTO person (name, cover_face_id, face_count, sort_order, created_at)
+                 VALUES (NULL, ?1, ?2, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM person), ?3)",
             )?;
             let mut assign = tx.prepare("UPDATE media_face SET person_id = ?1 WHERE id = ?2")?;
 
@@ -2774,8 +3181,8 @@ impl<'a> PersonRepository<'a> {
             }
             {
                 let mut insert = tx.prepare(
-                    "INSERT INTO person (name, cover_face_id, face_count, created_at)
-                     VALUES (NULL, ?1, ?2, ?3)",
+                    "INSERT INTO person (name, cover_face_id, face_count, sort_order, created_at)
+                     VALUES (NULL, ?1, ?2, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM person), ?3)",
                 )?;
                 let mut assign =
                     tx.prepare("UPDATE media_face SET person_id = ?1 WHERE id = ?2")?;
@@ -2829,7 +3236,184 @@ impl<'a> PersonRepository<'a> {
             name: row.get(1)?,
             cover_face_id: row.get(2)?,
             face_count: row.get(3)?,
-            created_at: row.get(4)?,
+            sort_order: row.get(4)?,
+            created_at: row.get(5)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod smart_collection_rule_tests {
+    use super::*;
+
+    #[test]
+    fn default_rules_only_filter_active_assets() {
+        let (filter, params) = build_rule_filter(&SmartCollectionRules::default());
+        assert_eq!(filter, "a.status = 'active'");
+        assert!(params.is_empty());
+    }
+
+    #[test]
+    fn rules_are_anded_in_a_stable_order() {
+        let rules = SmartCollectionRules {
+            media_types: vec!["image".into(), "video".into()],
+            tags: vec!["风景".into(), "海滩".into(), "山脉".into()],
+            date_from: Some(1_577_836_800),
+            date_to: Some(1_767_225_599),
+            folder: Some("旅行/".into()),
+            person_ids: vec![3],
+            tag_match_all: false,
+            has_subtitles: true,
+        };
+        let (filter, params) = build_rule_filter(&rules);
+
+        assert!(filter.contains("a.media_type IN (?, ?)"));
+        assert!(filter.contains("COALESCE(a.captured_at, a.modified_at) >= ?"));
+        assert!(filter.contains("COALESCE(a.captured_at, a.modified_at) <= ?"));
+        assert!(filter.contains("a.relative_path LIKE ? ESCAPE '\\'"));
+        assert!(filter.contains("LOWER(t.name) IN (LOWER(?), LOWER(?), LOWER(?))"));
+        assert!(filter.contains("f.person_id IN (?)"));
+        assert!(filter.contains("FROM media_transcript tr"));
+        // 2 media types + 2 dates + folder + 3 tags + 1 person
+        assert_eq!(params.len(), 9);
+        assert_eq!(params[0], RuleValue::Text("image".into()));
+        assert_eq!(params[2], RuleValue::Int(1_577_836_800));
+        assert_eq!(params[4], RuleValue::Text("旅行/%".into()));
+        assert_eq!(params[8], RuleValue::Int(3));
+    }
+
+    #[test]
+    fn tag_match_all_requires_every_tag() {
+        let rules = SmartCollectionRules {
+            tags: vec!["风景".into(), "海滩".into()],
+            tag_match_all: true,
+            ..Default::default()
+        };
+        let (filter, params) = build_rule_filter(&rules);
+
+        assert_eq!(filter.matches("LOWER(t.name) = LOWER(?)").count(), 2);
+        assert!(!filter.contains("IN ("));
+        assert_eq!(params.len(), 2);
+    }
+
+    #[test]
+    fn folder_wildcards_are_escaped() {
+        assert_eq!(escape_like("100%_real"), "100\\%\\_real");
+        assert_eq!(escape_like("a\\b"), "a\\\\b");
+    }
+}
+
+#[cfg(test)]
+mod person_and_smart_collection_tests {
+    use super::*;
+
+    fn temp_db(name: &str) -> Database {
+        let path = std::env::temp_dir().join(format!("mediamind_{name}_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Database::new(path.to_str().unwrap()).expect("open test db")
+    }
+
+    fn seed_assets(db: &Database) {
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO media_source (id, root_path, display_name, created_at)
+                 VALUES ('s1', '/tmp', 'S', 0)",
+                [],
+            )?;
+            for (path, media_type, captured_at) in [
+                ("旅行/海边.jpg", "photo", 1_600_000_000i64),
+                ("旅行/山.jpg", "photo", 1_200_000_000),
+                ("其他/海边.jpg", "video", 1_650_000_000),
+            ] {
+                conn.execute(
+                    "INSERT INTO media_asset
+                     (source_id, relative_path, filename, media_type, captured_at, status)
+                     VALUES ('s1', ?1, ?2, ?3, ?4, 'active')",
+                    rusqlite::params![path, path, media_type, captured_at],
+                )?;
+            }
+            conn.execute("INSERT INTO tag (name) VALUES ('风景')", [])?;
+            conn.execute("INSERT INTO tag (name) VALUES ('海滩')", [])?;
+            conn.execute(
+                "INSERT INTO asset_tag (asset_id, tag_id) VALUES (1, 1), (1, 2), (2, 1), (3, 2)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn naming_and_moving_people_keeps_the_order() {
+        let db = temp_db("person_order");
+        let repo = PersonRepository::new(&db);
+        for face_count in [5, 3, 9] {
+            repo.insert(&Person {
+                id: None,
+                name: None,
+                cover_face_id: None,
+                face_count,
+                sort_order: 0,
+                created_at: 0,
+            })
+            .unwrap();
+        }
+
+        // No manual order yet: biggest cluster first.
+        let ids: Vec<i64> = repo
+            .list(10, 0)
+            .unwrap()
+            .into_iter()
+            .map(|person| person.id.unwrap())
+            .collect();
+        assert_eq!(ids, vec![3, 1, 2]);
+
+        repo.set_name(3, Some(" Alice ")).unwrap();
+        repo.move_person(3, "down").unwrap();
+
+        let people = repo.list(10, 0).unwrap();
+        assert_eq!(people[0].id, Some(1));
+        assert_eq!(people[1].id, Some(3));
+        assert_eq!(people[1].name.as_deref(), Some("Alice"));
+
+        // Moving past the edges is a no-op instead of an error.
+        repo.move_person(1, "up").unwrap();
+        assert_eq!(repo.list(10, 0).unwrap()[0].id, Some(1));
+    }
+
+    #[test]
+    fn smart_collection_rules_and_snapshot() {
+        let db = temp_db("smart_collection");
+        seed_assets(&db);
+        let repo = SmartCollectionRepository::new(&db);
+        let rules = SmartCollectionRules {
+            media_types: vec!["photo".into()],
+            tags: vec!["风景".into(), "海滩".into()],
+            folder: Some("旅行".into()),
+            ..Default::default()
+        };
+
+        assert_eq!(repo.count_matching(&rules).unwrap(), 1);
+        assert_eq!(repo.matching_ids(&rules, -1, 0).unwrap(), vec![1]);
+
+        let snapshot = repo.create("旅行风景", &rules, false).unwrap();
+        assert_eq!(repo.snapshot_count(&snapshot.id).unwrap(), 1);
+        assert_eq!(repo.snapshot_ids(&snapshot.id, 10, 0).unwrap(), vec![1]);
+
+        let live = repo.create("旅行风景（自动）", &rules, true).unwrap();
+        db.with_conn(|conn| {
+            conn.execute("INSERT INTO asset_tag (asset_id, tag_id) VALUES (2, 2)", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+        // The live collection follows the data; the snapshot stays as saved.
+        assert_eq!(repo.item_count(&live).unwrap(), 2);
+        assert_eq!(repo.item_count(&snapshot).unwrap(), 1);
+        assert_eq!(repo.refresh(&snapshot.id).unwrap(), 2);
+        assert_eq!(repo.item_count(&snapshot).unwrap(), 2);
+
+        repo.delete(&live.id).unwrap();
+        assert_eq!(repo.list().unwrap().len(), 1);
     }
 }
