@@ -9,7 +9,7 @@
 
 [![Tauri](https://img.shields.io/badge/Tauri-2.12-blue)](https://tauri.app/)
 [![React](https://img.shields.io/badge/React-19-cyan)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6-blue)](https://www.typescriptlang.org/)
 [![Rust](https://img.shields.io/badge/Rust-1.92-orange)](https://www.rust-lang.org/)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5-green)](https://www.sqlite.org/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
@@ -25,13 +25,45 @@ MediaMind AI 是一款完全本地运行的桌面应用。你的素材、元数�
 
 ---
 
+## 📥 下载安装
+
+最新安装包见 [Releases](https://github.com/xssdmx/MediaMind-AI/releases)：
+
+| 平台 | 安装包 | 说明 |
+|---|---|---|
+| Windows 10/11 | `.msi` / `.exe` | 内置 AI 运行时，支持语义搜索、人脸、自动标签 |
+| macOS (Apple Silicon) | `.dmg` | 内置 AI 运行时 |
+| Linux (x86_64) | `.deb` / `.AppImage` | 不含 AI 运行时，需自行以 `--features ai` 构建 |
+
+AI 模型不随安装包分发，首次使用请在 `Settings → AI Models` 一键下载（支持断点续传与
+SHA-256 校验）。
+
+---
+
 ## ✨ 核心特性
 
 ### 🔍 AI 搜索
 - **自然语言搜索**: 用一句话描述你想找的内容
-- **混合检索**: 向量相似度 + 元数据过滤 + FTS5 全文搜索
-- **日期/类型/来源过滤**: `2023 beach photo` / `videos from my trip`
-- **More-like-this**: 找相似照片/视频
+- **前缀语法**: `type:video after:2024-01 in:旅行 has:subtitle`，中英文别名均可（`文件夹:` / `目录:`）
+- **混合排序**: CLIP 语义 0.60 + 关键词 0.25 + 元数据 0.15 联合评分，结果附带分项分数
+- **中英文字幕检索**: 命中台词直接定位到视频时间点
+- **搜索历史**: 最近 100 条，去重 + 同前缀输入自动合并
+- **More-like-this**: 基于向量找相似照片/视频
+
+### 👤 人脸与人物（0.6.0）
+- 本地人脸检测（SCRFD-500M）+ MobileFaceNet 512 维特征，全程离线
+- DBSCAN 自动聚类成「人物」，可命名、合并、移出某张脸、忽略误检、拖拽排序
+- 人物可作为搜索与智能集合的条件（例如「某人的全部视频」）
+
+### 🏷️ AI 自动标签（0.7.0）
+- **零样本 CLIP 打标**: 直接复用索引阶段已存的图片向量，不重复推理
+- **可编辑词表**: 16 个内置中英候选词（风景 / 美食 / 人像 / 建筑…），支持增删改提示词
+- **可调节**: 相似度阈值（0.05–0.6）与单个素材最多标签数（1–12）
+- **AI / 手动标签共存**: 同表存储、互不覆盖，详情页可单条删除或按当前设置重新生成
+
+### 🧩 智能集合（0.6.0）
+- 规则驱动：媒体类型、标签（任一 / 全部）、日期区间、目录、人物、是否含字幕
+- 打开即实时求值，新素材自动归入，无需手动维护
 
 ### 💾 多硬盘管理
 - 加一块硬盘就能搜一块硬盘
@@ -43,12 +75,14 @@ MediaMind AI 是一款完全本地运行的桌面应用。你的素材、元数�
 - 只存 SQLite 索引 + 缩略图
 - 支持 100,000+ 图片 / 10,000+ 视频
 - 增量扫描：只处理新文件
+- 性能模式：节能 / 均衡 / 极速，按机器负载切换并发
 
 ### 📸 元数据 & 去重
 - EXIF: 相机型号/ISO/光圈/快门/焦距/GPS
 - 感知哈希: 精确去重 (SHA-256) + 相似图 (pHash/dHash)
 - 视频: ffprobe 分辨率/时长/帧率/编码
 - 关键帧提取: 视频自动抽帧用于语义搜索
+- 电影信息: 文件名 / 容器 tags / `.nfo` 解析标题、年份、导演、演员
 
 ### 🎯 界面
 - **时间轴**: 按日期瀑布流浏览
@@ -69,34 +103,35 @@ MediaMind AI 是一款完全本地运行的桌面应用。你的素材、元数�
 ┌─────────────────────────────────────────────────────────┐
 │                   Frontend (React 19)                   │
 │  ┌───────────┐ ┌──────────┐ ┌────────────────────┐    │
-│  │ Zustand   │ │ Router   │ │ 7 Pages + 13 Cmp    │    │
-│  │ Stores    │ │ v7       │ │ (Tailwind + Lucide)│    │
+│  │ Zustand   │ │ Router   │ │ 13 Routes + 11 Cmp │    │
+│  │ 7 stores  │ │ v7       │ │ (Tailwind + Lucide)│    │
 │  └───────────┘ └──────────┘ └────────────────────┘    │
 │            Tauri IPC (invoke)           Window Events  │
 ├─────────────────────────────────────────────────────────┤
 │                Backend (Rust / Tauri 2)                 │
 │  ┌───────────────────────────────────────────────────┐ │
-│  │                   Commands (30+)                    │ │
-│  │ sources / assets / search / tasks / collections    │ │
+│  │                  Commands (100+)                   │ │
+│  │ sources/assets/search/tasks/collections/faces/tags │ │
 │  └─────────────┬─────────────────────────────────────┘ │
 │                │                                        │
 │  ┌─────────────▼────┐  ┌──────────────┐  ┌───────────┐ │
-│  │    HybridSearch  │  │  TaskEngine  │  │  Scanner  │ │
-│  │  vec+fts+meta+   │  │ queue+worker │  │ walkdir+  │ │
-│  │  recency+quality │  │ progress+pause│  │ increment │ │
+│  │   QueryParser    │  │  TaskEngine  │  │  Scanner  │ │
+│  │ natural language │  │ queue+worker │  │ walkdir+  │ │
+│  │ + prefix filters │  │ progress+pause│  │ increment │ │
 │  └─────────────┬────┘  └──────┬───────┘  └─────┬─────┘ │
-│                │              │                  │       │
 │  ┌─────────────▼──────────────▼──────────────────▼─────┐│
-│  │                 ai / metadata / thumbnail            ││
-│  │  CLIP ONNX Runtime (image + text)                   ││
-│  │  EXIF / pHash / dHash / FFmpeg keyframe             ││
+│  │        HybridSearch (semantic + keyword + meta)      ││
 │  └────────────────────────┬───────────────────────────┘│
-│                           │                             │
 │  ┌────────────────────────▼───────────────────────────┐│
-│  │           SQLite (WAL + FTS5 + index)               ││
-│  │  media_source / media_asset / media_frame          ││
-│  │  media_embedding / media_transcript / media_task    ││
-│  │  collection / favorite / tag                        ││
+│  │      ai / metadata / thumbnail / subtitle           ││
+│  │  CLIP (search + auto-tag) / SCRFD + MobileFaceNet   ││
+│  │  EXIF / pHash / dHash / FFmpeg keyframe / SRT-ASS   ││
+│  └────────────────────────┬───────────────────────────┘│
+│  ┌────────────────────────▼───────────────────────────┐│
+│  │           SQLite (WAL + FTS5 + trigram)             ││
+│  │  media_asset / media_frame / media_embedding        ││
+│  │  media_face / person / tag / smart_collection       ││
+│  │  search_history / media_task / ai_model             ││
 │  └────────────────────────────────────────────────────┘│
 └─────────────────────────────────────────────────────────┘
 ```
@@ -109,13 +144,15 @@ MediaMind AI 是一款完全本地运行的桌面应用。你的素材、元数�
 | UI | Tailwind CSS 3 | 深色主题 + 响应式网格 |
 | 图标 | lucide-react | 现代线框风格 |
 | 状态管理 | Zustand 5 | 零 boilerplate |
-| 路由 | react-router-dom v7 | 7 个页面 |
+| 路由 | react-router-dom v7 | 13 个路由 |
 | Rust 框架 | Tauri 2.12 | 单二进制 / 体积 < 20MB |
 | 异步 | Tokio | 任务引擎 + 文件扫描 |
-| 数据库 | SQLite + rusqlite | WAL + 事务 + FTS5 |
+| 数据库 | SQLite + rusqlite | WAL + 事务 + FTS5 / trigram |
 | 图片处理 | image 0.25 + exif 0.5 | EXIF + resize + pHash |
-| AI 推理 | ONNX Runtime (预留) | CLIP ViT-B/32 |
-| 视频 | FFmpeg (CLI sidecar) | 关键帧抽取 |
+| AI 推理 | ONNX Runtime | CLIP ViT-B/32（图文向量、自动标签） |
+| 人脸 | ONNX Runtime | SCRFD-500M 检测 + MobileFaceNet 512 维 |
+| 聚类 | 自实现 DBSCAN | 人脸按余弦距离聚类成人物 |
+| 视频 | FFmpeg (CLI sidecar) | 关键帧抽取 + 字幕提取 |
 
 ---
 
@@ -129,7 +166,7 @@ MediaMind-AI/
 │   │   ├── main.rs              # main 二进制入口
 │   │   ├── error.rs             # MediaMindError 统一错误
 │   │   ├── db/                  # SQLite 层
-│   │   │   ├── schema.rs        # 建表 SQL (8+ 表)
+│   │   │   ├── schema.rs        # 建表 SQL (19 表, schema v8)
 │   │   │   ├── models.rs        # 类型定义
 │   │   │   ├── database.rs      # 连接/事务/备份
 │   │   │   └── repository.rs    # Repository 数据访问
@@ -137,20 +174,26 @@ MediaMind-AI/
 │   │   ├── metadata/            # EXIF + 感知哈希
 │   │   ├── thumbnail/           # 缩略图生成
 │   │   ├── fs/                  # 多硬盘卷管理
-│   │   ├── ai/                  # CLIP embedding
-│   │   ├── search/              # 混合搜索引擎
+│   │   ├── ai/                  # CLIP 向量 / 人脸 / 自动标签
+│   │   │   ├── embedding.rs     # 图文向量
+│   │   │   ├── face.rs          # 人脸检测 + 特征
+│   │   │   ├── cluster.rs       # DBSCAN 人物聚类
+│   │   │   ├── tagger.rs        # 零样本自动标签
+│   │   │   └── tag_settings.rs  # 标签词表与阈值
+│   │   ├── search/              # 查询解析 + 混合检索
+│   │   ├── video/               # 抽帧 / 字幕 / 电影信息
 │   │   ├── task/                # 后台任务队列
-│   │   └── commands/            # Tauri IPC (30+)
+│   │   └── commands/            # Tauri IPC (100+)
 │   ├── Cargo.toml
 │   ├── tauri.conf.json
 │   └── capabilities/default.json
 │
 ├── src/                         # React 前端
-│   ├── App.tsx                  # 主路由 + 7 页面
-│   ├── api/index.ts             # 30+ Tauri invoke 封装
-│   ├── stores/index.ts          # Zustand 状态 (5 个 store)
+│   ├── App.tsx                  # 主路由 + 13 个路由
+│   ├── api/index.ts             # 100+ Tauri invoke 封装
+│   ├── stores/index.ts          # Zustand 状态 (7 个 store)
 │   ├── types/index.ts           # TypeScript 类型
-│   ├── components/              # 13 UI 组件
+│   ├── components/              # 11 个 UI 组件
 │   ├── hooks/                   # 自定义 hooks
 │   └── main.tsx
 │
@@ -217,8 +260,13 @@ winget install Gyan.FFmpeg
 
 ### 启用 AI 搜索 (可选)
 
-模型是**独立资源**，不打包进安装包。应用内置了可直接一键下载的模型清单
-（CLIP ViT-B/32，OpenAI，MIT，约 608 MB），无需手动找文件：
+模型是**独立资源**，不打包进安装包。应用内置了可直接一键下载的模型清单，无需手动找文件：
+
+| 模型 | 用途 | 体积 |
+|---|---|---|
+| CLIP ViT-B/32（OpenAI, MIT） | 语义搜索、AI 自动标签 | 约 608 MB |
+| SCRFD-500M（InsightFace） | 人脸检测 | 约 2.4 MB |
+| MobileFaceNet（InsightFace buffalo_s） | 人脸特征 | 约 13 MB |
 
 1. **一键下载（推荐）**：打开 `Settings → AI Models`，点 `Download` 即可。下载支持
    断点续传、自动重试、SHA-256 校验与原子安装，进度实时显示；可随时 Verify / Remove。
@@ -301,21 +349,129 @@ npm run tauri:build -- --features ai
 
 ---
 
+## 🔤 搜索语法与排序
+
+搜索框同时接受**自然语言**和**前缀语法**，解析结果会在输入框下方以条件 chip 展示，
+可单独删除某个条件。
+
+| 写法 | 含义 |
+|---|---|
+| `2024` / `2024年` | 指定年份 |
+| `3月` | 任意年份的 3 月 |
+| `去年` / `上周` / `3天前` | 相对时间区间 |
+| `after:2024-01-01` / `since:` | 晚于该时间 |
+| `before:2024-06` / `until:` | 早于该时间 |
+| `type:video` / `video` / `photos` | 媒体类型 |
+| `in:旅行` / `folder:` / `文件夹:` / `目录:` | 目录片段 |
+| `has:subtitle` | 仅含有字幕的素材 |
+| `字幕:台词` | 在字幕文本中检索 |
+
+排序采用联合评分，语义只在能带来更强命中时占主导，关键词结果不会被语义结果挤掉：
+
+```
+最终得分 = max( 0.60×语义 + 0.25×关键词 + 0.15×元数据 , 语义 , 0.9×关键词 )
+关键词分 = max(文件名/路径命中, 字幕命中)
+```
+
+每条结果同时返回 `semantic_score` / `text_score` / `metadata_score`，可在界面上查看
+分数构成。字幕命中会附带视频时间点，点击即可跳转播放。
+
+### 搜索历史
+
+最近查询记录在 `search_history` 表（上限 100 条，`query` 唯一索引去重）。输入即搜索时，
+若新查询是旧查询的扩展前缀，会合并为一条而不是刷屏。历史可在搜索框下拉中一键复现或删除。
+
+---
+
+## 👤 人脸与人物
+
+在 `Settings → Face analysis` 中开启后，任务引擎会按 `face_detect → face_cluster`
+顺序处理整个素材库：
+
+- **检测**：SCRFD-500M（约 2.4 MB），输出人脸框与 5 个关键点；置信度低于 0.6 的丢弃
+- **特征**：MobileFaceNet，512 维，L2 归一化
+- **聚类**：自实现 DBSCAN，按余弦距离聚类成人；`eps` 默认 0.4、`min_samples` 默认 2，
+  可在设置中调整后重新聚类
+
+`People` 页面支持：命名、合并两个人物、把某张脸移出人物、忽略误检、调整人物排序、
+查看某人全部素材。人物 ID 可直接作为搜索和智能集合的条件。
+
+> 人脸模型通过 `Settings → AI Models` 下载，需使用 `--features ai` 构建；
+> 未就绪时该功能自动隐藏，不影响其他功能。
+
+---
+
+## 🧩 智能集合
+
+智能集合保存一组规则，打开时实时求值，因此新素材入库后会自动出现在合适的集合里。
+
+| 规则字段 | 说明 |
+|---|---|
+| `media_types` | 图片 / 视频 |
+| `tags` + `tag_match_all` | 标签条件：任一命中或全部命中（不区分大小写） |
+| `date_from` / `date_to` | 拍摄时间闭区间 |
+| `folder` | 来源内的相对目录前缀 |
+| `person_ids` | 含指定人物任一张脸 |
+| `has_subtitles` | 仅含字幕素材 |
+
+多个条件之间为 AND 关系，直接编译成一条 SQL 查询，不缓存结果集，避免集合内容过期。
+
+---
+
+## 🏷️ AI 自动标签
+
+`Settings → AI 自动标签` 提供本地零样本打标，用来让智能集合和搜索真正「有标签可用」。
+
+**为什么很快**：图片向量在索引阶段已写入 `media_embedding`（`clip_vit_b32`），打标时
+只把候选词嵌入一次，然后对已有向量逐个算余弦相似度，无需重新解码图片或跑图像推理。
+
+| 设置 | 默认 | 说明 |
+|---|---|---|
+| 启用 | 关 | 关闭时 `tag_auto` 任务直接跳过 |
+| 候选词 | 16 个 | 中文标签 + 英文提示词（CLIP 文本编码器为英文训练） |
+| 最低相似度 | 0.22 | 0.05–0.6，越低标签越多越杂 |
+| 每素材最多标签 | 5 | 1–12 |
+
+打分规则：每个候选词取该素材所有向量（视频为多关键帧）中的最高分，过滤掉低于阈值的，
+再按分数从高到低截断到 `max_tags`。
+
+**AI 标签与手动标签的编辑契约**（同存于 `tag` / `asset_tag`，用 `asset_tag.source` 区分）：
+
+| 操作 | 影响范围 |
+|---|---|
+| 素材详情「添加标签」 | 只替换 `manual` 标签，AI 标签保留 |
+| 删除单条标签 | 按名称删除，不限来源 |
+| 「重新生成 AI 标签」（单个素材） | 只替换该素材的 `ai` 标签 |
+| 「全部重新生成」 | 先清空全库 `ai` 标签，再整库重打 |
+
+界面上 AI 标签为紫色 chip 并带 `AI` 角标，手动标签为蓝色；悬停可看到来源说明。
+批量打标在后台任务中执行（`tag_auto`），设置页实时显示进度与上次运行结果。
+
+> 需要 `--features ai` 构建并已下载 CLIP 模型；未就绪时按钮置灰并提示。
+
+---
+
 ## 📦 数据库 schema 概览
 
 ```
 media_source ──┬── media_asset ──┬── media_embedding
                 │                 ├── media_frame ── media_embedding
-                │                 ├── media_transcript
-                │                 └── media_asset_tag ── tag
+                │                 ├── media_transcript      (字幕, FTS5 trigram)
+                │                 ├── media_movie_meta      (标题/年份/导演/演员)
+                │                 ├── media_face ── person  (人脸 → 人物)
+                │                 └── asset_tag ── tag       (source: ai | manual)
                 │
                 ├── collection ── collection_item ── asset_id
+                ├── smart_collection ── smart_collection_item ── asset_id
                 └── favorite ── asset_id
 
-media_task ─── (后台队列: scan/thumbnail/embedding/frame_extraction)
+media_task ─── (后台队列: scan / thumbnail / embedding / frame_extraction
+                          / face_detect / face_cluster / tag_auto)
 asset_fts ─── FTS5 全文 (filename + relative_path)
+search_history ── 搜索历史 (query / filters / result_count, 上限 100)
+ai_model ── 模型注册与 SHA-256 校验
 app_config ── key-value
-schema_migration ── 版本追踪
+schema_migration ── 版本追踪 (当前 v8)
 ```
 
 **默认路径**: `~/.local/share/MediaMind-AI/mediamind.db`
@@ -323,24 +479,16 @@ schema_migration ── 版本追踪
 
 ---
 
-## 🎯 搜索算法 (混合检索)
+## 🎯 检索实现细节
 
-> 下列权重是 **初始基线，不是最终算法**。语义 / 关键词 / 日期 / 类型 / 质量应分开评估后再定权重，
-> 且历史照片不应仅因时间久远被降权。
+打分公式见上文「搜索语法与排序」。实现上还有几条约束，用来避免「搜得越智能、结果越少」：
 
-```
-最终得分 = 0.65 × 语义相似度 (CLIP cosine)
-        + 0.15 × 全文匹配 (关键词)
-        + 0.10 × 元数据匹配 (关键词/扩展名)
-        + 0.05 × 质量分 (分辨率 megapixels sigmoid)
-        + 0.05 × 新旧分 (5 年指数衰减)
-```
-
-**Filter 解析**:
-- `2023` → 自动添加 YEAR(2023) filter
-- `video` / `photos` → MEDIA_TYPE filter
-- `before: 2024-01-01` → 范围 filter
-- `after: 2022` → 范围 filter
+- **候选集取并集**：语义 Top-K、FTS5 全文命中、字幕命中、元数据命中分别产生候选，去重后
+  统一排序；任何一路的命中都不会被另一路覆盖掉。
+- **只命中过滤条件的结果**保留，给固定分 0.4（高于界面的均衡阈值 0.3），因此
+  `2023` 这类纯条件查询不会返回空列表。
+- **不做时间衰减降权**：老照片不会仅因年代久远被压到后面。
+- **离线来源**默认排除，可在界面上勾选包含。
 
 ---
 
@@ -358,72 +506,93 @@ schema_migration ── 版本追踪
 
 ---
 
----
-
 ## ✅ 当前实现状态（请以本节为准）
 
-README 其余章节描述的是产品目标与规划。为避免把规划当成已验证能力，下面区分「已实现」与「规划中」。
+README 其余章节描述的是产品能力边界。为避免把规划当成已验证能力，下面区分「无需模型即可用」
+「需要 AI 模型」与「未交付」。
 
-### 已实现并可用
+### 已实现并可用（不需要模型）
 
 | 能力 | 状态 |
 |---|---|
-| 多目录/多硬盘源管理（添加、删除、重连保留索引） | ✅ |
+| 多目录/多硬盘源管理（添加、删除、重连保留索引、在线/离线状态） | ✅ |
 | 增量扫描（按修改时间跳过已扫描文件） | ✅ |
 | SQLite 索引 + FTS5 全文（文件名/相对路径） | ✅ |
 | 缩略图与图片预览（无缩略图时回退原图） | ✅ |
-| 基础搜索：文件名/路径关键词 + 元数据过滤（年份/类型） | ✅ |
-| 任务队列表（pending/running/failed/completed）+ 崩溃恢复 | ✅ |
-| 收藏、集合、时间轴、重复检测 | ✅ |
+| 搜索：自然语言 + 前缀语法、条件 chip、搜索历史 | ✅ |
+| 字幕检索（外挂 + 内嵌轨），命中带时间点跳转 | ✅ |
+| 任务队列（pending/running/failed/completed）+ 崩溃恢复 + 失败重试 | ✅ |
+| 性能模式（节能 / 均衡 / 极速） | ✅ |
+| 收藏、集合、时间轴、重复检测、批量导出 | ✅ |
+| 智能集合（媒体类型/标签/日期/目录/人物/字幕规则） | ✅ |
+| 视频：ffprobe 信息、抽帧、`.nfo` 电影信息 | ✅ |
 
-### 规划中 / 未交付
+### 需要 AI 模型（`--features ai` + 模型下载）
 
 | 能力 | 状态 |
 |---|---|
-| AI 模型注册与版本管理（`ai_model` 表、model_id/embedding_dim/预处理版本） | ✅ |
-| 模型文件 SHA-256 校验与防覆盖安装 | ✅ |
-| 向量存储抽象 + SQLite 暴力检索（按 model_id 隔离） | ✅ |
-| 混合检索打分（语义 + 关键词，老照片不降权） | ✅ |
-| Recall@K 评测工具（离线标注集） | ✅ |
-| CLIP ONNX 推理（图片/文本向量） | 🚧 代码就绪，需 `--features ai` + 模型文件 |
-| 中文自然语言语义检索（真实模型效果） | 🚧 待模型与评测集验证 |
-| 视频关键帧语义搜索 + 时间点跳转 | ✅ 代码就绪（抽帧需 ffmpeg；帧向量需 `--features ai` + 模型文件） |
-| 100,000+ 素材性能验证 | ⏳ 未压测 |
-| 人脸/OCR/ASR/云同步 | ❌ 暂不开发 |
+| AI 模型注册与版本管理、SHA-256 校验、断点续传下载 | ✅ |
+| CLIP ONNX 图片/文本向量，按 model_id 隔离存储 | ✅ |
+| 混合检索打分（语义 + 关键词 + 元数据） | ✅ |
+| 视频关键帧语义搜索 + 时间点跳转 | ✅ |
+| 人脸检测（SCRFD-500M）+ 特征（MobileFaceNet）+ DBSCAN 聚类 | ✅ |
+| 人物命名 / 合并 / 移出 / 忽略 / 排序 | ✅ |
+| AI 自动标签（零样本 CLIP，可编辑词表）+ 标签编辑 | ✅ |
+| 中文语义检索的真实召回效果 | 🚧 待标注集评测验证 |
 
-> 没有 AI 模型时，应用可正常浏览与基础搜索；语义搜索不可用时不会伪装为已启用。
+### 未交付
+
+| 能力 | 状态 |
+|---|---|
+| 100,000+ 素材性能压测 | ⏳ 未压测 |
+| OCR / 语音转写（ASR） | ❌ 暂不开发 |
+| 云同步 | ❌ 暂不开发 |
+| 自动更新 / 签名公证安装包 | ⏳ 规划 v1.0 |
+
+> 没有 AI 模型时，应用可正常浏览与关键词/元数据搜索；语义、人脸、自动标签入口会明确提示
+> 不可用，不会伪装为已启用。
 
 ---
 
 ## 🗺️ 开发路线图
 
 ```
-v0.2 工程稳定性
+v0.2 工程稳定性                                            ✅ 已发布
 ├── 扫描 / 数据库 / 任务队列 / 多硬盘索引可靠性
 ├── 崩溃恢复、任务去重、暂停与重试
 └── Windows / macOS CI 构建与自动测试
 
-v0.3 AI 搜索闭环 —— 真正能"找到"素材
+v0.3 AI 搜索闭环                                           ✅ 已发布
 ├── OpenCLIP ViT-B/32 ONNX 集成（图片 + 文本）
-├── 向量生成写入 SQLite，按 model_id / 版本管理
+├── 向量写入 SQLite，按 model_id 管理
 ├── 混合检索：语义 + 关键词 + 元数据（老照片不降权）
-├── 中文检索
-└── Recall@10/20 评测集与报告
+└── Recall@K 离线评测工具
 
-v0.4 视频搜索（差异化重点）
+v0.4 视频搜索                                             ✅ 已发布
 ├── FFprobe 信息 + 镜头切分 / 稀疏抽帧
 ├── 关键帧去重 + 每帧 embedding
 ├── 结果按视频聚合，点击跳转时间点
-└── （暂不做语音转录 ASR）
+└── 字幕（外挂 + 内嵌）与 .nfo 电影信息
 
-v0.5 商业化 Beta
-├── 性能（1万/5万/10万素材压测）、多硬盘断连恢复
-├── 安装包、模型下载、授权与免费试用
-└── 10–20 名真实用户 Alpha 验证
+v0.5 检索体验                                             ✅ 已发布
+├── 自然语言 + 前缀语法解析、条件 chip
+├── 搜索历史（去重 / 前缀合并）
+└── 语义 / 关键词 / 元数据联合排序 + 分项分数
 
-v1.0 正式发布
-├── 收费、官网、自动更新、用户反馈闭环
-└── 暂不开发人脸/OCR/ASR/云同步
+v0.6 人物与智能集合                                        ✅ 已发布
+├── 人脸检测 + MobileFaceNet + DBSCAN 聚类
+├── 人物命名 / 合并 / 移出 / 忽略 / 排序
+└── 规则驱动的智能集合
+
+v0.7 AI 自动标签                                          ✅ 当前版本
+├── 零样本 CLIP 打标（复用索引期向量）
+├── 可编辑词表 / 相似度阈值 / 标签数量
+└── AI 与手动标签共存与编辑
+
+v1.0 正式发布                                             ⏳ 规划中
+├── 10 万素材压测、自动更新与签名安装包
+├── 官网、用户反馈闭环
+└── 暂不开发 OCR / ASR / 云同步
 ```
 
 ### 各阶段 Go / No-Go 验收线
@@ -438,6 +607,31 @@ v1.0 正式发布
 | Alpha 测试 | 10–20 人完成真实素材搜索 | 按反馈调整定位 |
 
 > 上述数字为项目验收线，最终以实测结果为准；README 中的 Top-K 命中率与耗时为 **目标值，非已测成绩**。
+
+---
+
+## 📝 更新日志
+
+完整安装包见 [Releases](https://github.com/xssdmx/MediaMind-AI/releases)。
+
+### v0.7.1
+- 修复老库升级时 `idx_asset_tag_source` 先于迁移建索引导致的启动崩溃
+  （`no such column: source`）；新库/老库升级均幂等
+
+### v0.7.0
+- 新增 **AI 自动标签**：零样本 CLIP 打标，复用索引期已存的图片向量
+- 新增 **标签编辑**：AI / 手动标签同表共存、单条删除、单素材重新生成
+- `asset_tag` 增加 `source` 列（schema v8，存量标签按 `manual` 处理）
+
+### v0.6.0
+- 新增 **人物**：人脸检测 + MobileFaceNet 特征 + DBSCAN 聚类，支持命名/合并/移出/忽略/排序
+- 新增 **智能集合**：媒体类型 / 标签 / 日期 / 目录 / 人物 / 字幕规则，实时求值
+- 新增性能模式：节能 / 均衡 / 极速
+
+### v0.5.0
+- 搜索支持自然语言时间词与前缀语法，条件以 chip 展示并可单独移除
+- 新增搜索历史（上限 100，去重 + 同前缀输入合并）
+- 排序改为语义 / 关键词 / 元数据联合评分，结果附带分项分数
 
 ---
 
@@ -462,13 +656,14 @@ e9e2eab feat(ui): React 19 + Tailwind 前端 UI (7 个页面 + 13 个组件)
 
 ## 🔒 隐私 & 安全
 
-- **无任何网络请求**: 核心功能不连外网
+- **核心功能不联网**: 索引、搜索、人脸、自动标签全部本地完成，唯一的外网访问是你主动触发的模型下载
+- **素材不上传**: 图片/视频、向量、人脸特征都只存在本机数据库
 - **数据库本地**: `~/.local/share/MediaMind-AI/`
 - **原始文件不变**: 只读扫描，永不移动/复制/删除
 - **AI 推理本地**: ONNX Runtime 跑在你的 CPU
 - **透明可审计**: 全开源代码
 
-如果未来加入可选同步功能 (v0.5)，会采用 **端到端加密 + 用户密钥**，密钥永远不上传。
+本项目暂无云同步计划，也不会上传任何用户数据。
 
 ---
 
