@@ -57,7 +57,13 @@ pub fn score_asset(
         .into_iter()
         .filter(|(_, score)| *score >= min_score)
         .collect();
-    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    // Highest score first; equal scores fall back to candidate order so the
+    // result never depends on HashMap iteration order.
+    ranked.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
     if max_tags > 0 {
         ranked.truncate(max_tags);
     }
@@ -216,28 +222,32 @@ pub fn retag_asset(
 mod tests {
     use super::*;
 
+    /// Candidates must be unit vectors: `cosine_similarity` is a plain dot
+    /// product because real CLIP outputs are L2-normalized already.
+    const DIAG: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
     fn candidates() -> Vec<(String, Vec<f32>)> {
         vec![
             ("beach".to_string(), vec![1.0, 0.0]),
             ("mountain".to_string(), vec![0.0, 1.0]),
-            ("food".to_string(), vec![1.0, 1.0]),
+            ("food".to_string(), vec![DIAG, DIAG]),
         ]
     }
 
     #[test]
     fn picks_top_above_threshold() {
-        let vectors = vec![vec![0.9, 0.1]]; // near beach
+        let vectors = vec![vec![0.9939, 0.1104]]; // unit vector near beach
         let labels = score_asset(&vectors, &candidates(), 0.5, 5);
-        assert_eq!(labels, vec!["beach", "food"]); // food (sqrt2 dir) vs (0.9,0.1): cos ~0.74 > 0.5
+        // beach 0.994 > food 0.781 > mountain 0.110
+        assert_eq!(labels, vec!["beach", "food"]);
     }
 
     #[test]
     fn best_vector_across_keyframes_wins() {
         // First frame matches mountain, second matches beach.
-        let vectors = vec![vec![0.1, 0.9], vec![0.9, 0.1]];
+        let vectors = vec![vec![0.1104, 0.9939], vec![1.0, 0.0]];
         let labels = score_asset(&vectors, &candidates(), 0.5, 1);
-        assert_eq!(labels.len(), 1);
-        assert!(labels[0] == "beach" || labels[0] == "mountain");
+        assert_eq!(labels, vec!["beach"]);
     }
 
     #[test]
@@ -248,8 +258,8 @@ mod tests {
 
     #[test]
     fn threshold_filters_weak_matches() {
-        let vectors = vec![vec![0.7, 0.7]];
-        // cosine to food (1,1) = 1.0, to beach = 0.707, to mountain = 0.707
+        let vectors = vec![vec![DIAG, DIAG]];
+        // cosine to food = 1.0, to beach / mountain = 0.707
         let labels = score_asset(&vectors, &candidates(), 0.8, 5);
         assert_eq!(labels, vec!["food"]);
     }

@@ -3504,11 +3504,20 @@ mod person_and_smart_collection_tests {
             media_types: vec!["photo".into()],
             tags: vec!["风景".into(), "海滩".into()],
             folder: Some("旅行".into()),
+            // Require both tags: only 旅行/海边.jpg carries 风景 + 海滩.
+            tag_match_all: true,
             ..Default::default()
         };
 
         assert_eq!(repo.count_matching(&rules).unwrap(), 1);
         assert_eq!(repo.matching_ids(&rules, -1, 0).unwrap(), vec![1]);
+
+        // Switching to "any tag" widens the set to every 旅行 photo.
+        let any_tag = SmartCollectionRules {
+            tag_match_all: false,
+            ..rules.clone()
+        };
+        assert_eq!(repo.count_matching(&any_tag).unwrap(), 2);
 
         let snapshot = repo.create("旅行风景", &rules, false).unwrap();
         assert_eq!(repo.snapshot_count(&snapshot.id).unwrap(), 1);
