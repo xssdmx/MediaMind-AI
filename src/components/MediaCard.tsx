@@ -66,17 +66,28 @@ const MediaCard: React.FC<MediaCardProps> = ({
     <div
       onClick={onClick}
       className={clsx(
-        'media-card relative rounded-lg overflow-hidden bg-surface-800 cursor-pointer group',
-        selected && 'ring-2 ring-primary-500',
+        'media-card relative rounded-[18px] overflow-hidden bg-surface-800 cursor-pointer group outline-none',
+        selected && 'ring-2 ring-primary-400 ring-offset-2 ring-offset-surface-950',
       )}
       style={{ aspectRatio: compact ? 'auto' : aspectRatio }}
+      role="button"
+      tabIndex={0}
+      aria-label={asset.filename}
+      aria-pressed={onToggleSelect ? selected : undefined}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onClick?.();
+        }
+      }}
     >
       {/* Thumbnail or placeholder */}
       {previewPath ? (
         <img
           src={previewPath}
           alt={asset.filename}
-          className="w-full h-full object-cover"
+          className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.045]"
           loading="lazy"
           decoding="async"
           onError={() => setSourceIdx((i) => i + 1)}
@@ -102,7 +113,7 @@ const MediaCard: React.FC<MediaCardProps> = ({
       {/* Video play button */}
       {isVideo && (
         <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-          <div className="w-12 h-12 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-primary-600/75 shadow-glow backdrop-blur-md transition-transform duration-300 group-hover:scale-110">
             <Play className="w-6 h-6 text-white ml-1" />
           </div>
         </div>
@@ -110,8 +121,8 @@ const MediaCard: React.FC<MediaCardProps> = ({
 
       {/* Duration badge for videos */}
       {isVideo && asset.duration_ms && (
-        <div className="absolute bottom-2 left-2 bg-black/70 text-white text-xs px-2 py-0.5 rounded backdrop-blur-sm flex items-center gap-1">
-          <Clock className="w-3 h-3" />
+        <div className={clsx('absolute left-2.5 flex items-center gap-1 rounded-full border border-white/10 bg-black/65 px-2 py-1 text-[10px] text-white backdrop-blur-md', compact ? 'bottom-2.5' : 'bottom-[4.25rem]')}>
+          <Clock className="h-3 w-3" />
           {formatDuration(asset.duration_ms)}
         </div>
       )}
@@ -124,7 +135,8 @@ const MediaCard: React.FC<MediaCardProps> = ({
           onInfo?.();
         }}
         title={t('Properties')}
-        className="absolute bottom-2 right-2 z-10 p-1.5 rounded-full bg-black/50 backdrop-blur-sm text-white/80 hover:text-white hover:bg-black/70 opacity-0 group-hover:opacity-100 transition-all"
+        aria-label={t('Properties')}
+        className="absolute bottom-2.5 right-2.5 z-10 rounded-full border border-white/10 bg-black/55 p-2 text-white/80 opacity-0 backdrop-blur-md transition-all hover:bg-primary-600 hover:text-white focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
       >
         <Info className="w-4 h-4" />
       </button>
@@ -137,7 +149,8 @@ const MediaCard: React.FC<MediaCardProps> = ({
             onAddToCollection();
           }}
           title={t('Add to collection')}
-          className="absolute top-2 right-10 p-1.5 rounded-full bg-black/40 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all hover:bg-black/60 text-white"
+          aria-label={t('Add to collection')}
+          className="absolute right-11 top-2.5 rounded-full border border-white/10 bg-black/50 p-2 text-white opacity-0 backdrop-blur-md transition-all hover:bg-primary-600 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
         >
           <Plus className="w-4 h-4" />
         </button>
@@ -149,7 +162,12 @@ const MediaCard: React.FC<MediaCardProps> = ({
           e.stopPropagation();
           if (asset.id) toggleFavorite(asset.id).catch(() => {});
         }}
-        className="absolute top-2 right-2 p-1.5 rounded-full bg-black/40 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all hover:bg-black/60"
+        title={favorite ? t('Unfavorite') : t('Favorite')}
+        aria-label={favorite ? t('Unfavorite') : t('Favorite')}
+        className={clsx(
+          'absolute right-2.5 top-2.5 rounded-full border border-white/10 bg-black/50 p-2 backdrop-blur-md transition-all hover:bg-primary-600 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100',
+          favorite ? 'opacity-100' : 'opacity-0',
+        )}
       >
         <Heart
           className={clsx(
@@ -170,10 +188,10 @@ const MediaCard: React.FC<MediaCardProps> = ({
           }}
           title={t('Select')}
           className={clsx(
-            'absolute top-2 left-2 z-10 w-5 h-5 rounded border flex items-center justify-center transition-all',
+            'absolute left-2.5 top-2.5 z-10 flex h-5 w-5 items-center justify-center rounded-md border backdrop-blur-md transition-all focus-visible:opacity-100 group-focus-within:opacity-100',
             selected
-              ? 'bg-primary-600 border-primary-400 opacity-100'
-              : 'bg-black/40 border-white/60 opacity-0 group-hover:opacity-100',
+              ? 'border-primary-300 bg-primary-600 opacity-100 shadow-glow'
+              : 'border-white/40 bg-black/45 opacity-0 group-hover:opacity-100',
           )}
         >
           {selected && <Check className="w-3.5 h-3.5 text-white" />}
@@ -183,8 +201,8 @@ const MediaCard: React.FC<MediaCardProps> = ({
       {/* File indicator */}
       <div
         className={clsx(
-          'absolute top-2 px-2 py-0.5 rounded bg-black/40 backdrop-blur-sm text-xs text-white/80 uppercase tracking-wide',
-          onToggleSelect ? 'left-9' : 'left-2',
+          'absolute top-2.5 rounded-full border border-white/[0.08] bg-black/45 px-2.5 py-1 text-[9px] font-medium uppercase tracking-[0.1em] text-white/75 backdrop-blur-md',
+          onToggleSelect ? 'left-9' : 'left-2.5',
         )}
       >
         {asset.media_type === 'video' ? t('Video') : t('Photo')}
@@ -192,9 +210,9 @@ const MediaCard: React.FC<MediaCardProps> = ({
 
       {/* Bottom info bar */}
       {!compact && (
-        <div className="absolute bottom-0 left-0 right-0 p-2 bg-gradient-to-t from-black/80 to-transparent">
-          <p className="text-xs text-white/90 truncate">{asset.filename}</p>
-          <p className="text-xs text-white/60">
+        <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/95 via-black/65 to-transparent px-3 pb-3 pr-11 pt-10">
+          <p className="truncate text-[11px] font-medium text-white/95">{asset.filename}</p>
+          <p className="mt-0.5 text-[10px] text-white/50">
             {asset.captured_at
               ? formatDate(asset.captured_at)
               : asset.modified_at
@@ -242,8 +260,8 @@ function formatDate(timestamp: number): string {
 
 function getPlaceholderColor(asset: MediaAsset): string {
   const hash = asset.id ?? asset.filename.length * 13;
-  const hue = (hash * 37) % 360;
-  return `linear-gradient(135deg, hsl(${hue}, 40%, 20%), hsl(${(hue + 60) % 360}, 40%, 15%))`;
+  const hue = 248 + (hash * 17) % 42;
+  return `linear-gradient(135deg, hsl(${hue}, 38%, 20%), hsl(${(hue + 24) % 360}, 32%, 11%))`;
 }
 
 export default MediaCard;

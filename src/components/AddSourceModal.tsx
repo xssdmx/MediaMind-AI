@@ -23,6 +23,15 @@ const AddSourceModal: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [selectedName, setSelectedName] = useState('');
 
+  React.useEffect(() => {
+    if (!showAddSource) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !scanning) toggleAddSource(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAddSource, scanning, toggleAddSource]);
+
   if (!showAddSource) return null;
 
   const handlePick = async () => {
@@ -78,15 +87,15 @@ const AddSourceModal: React.FC = () => {
       />
 
       {/* Modal */}
-      <div className="relative w-full max-w-md bg-surface-900 border border-surface-700 rounded-2xl shadow-2xl overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-labelledby="add-source-title" className="modal-enter relative w-full max-w-lg overflow-hidden rounded-[24px] border border-white/[0.09] bg-surface-900 shadow-panel">
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-surface-800">
+        <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.015] p-6">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-primary-500/20 flex items-center justify-center">
               <FolderPlus className="w-5 h-5 text-primary-400" />
             </div>
             <div>
-              <h2 className="text-white font-semibold">{t('Add Media Source')}</h2>
+              <h2 id="add-source-title" className="font-semibold tracking-[-0.02em] text-white">{t('Add Media Source')}</h2>
               <p className="text-surface-500 text-xs">
                 {step === 'select' ? t('Step 1 · Select a folder') : t('Step 2 · Confirm import')}
               </p>
@@ -94,19 +103,25 @@ const AddSourceModal: React.FC = () => {
           </div>
           <button
             onClick={() => toggleAddSource(false)}
-            className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white transition-colors"
+            className="icon-button border-transparent bg-transparent"
+            aria-label={t('Cancel')}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        <div className="flex gap-1.5 px-6 pt-5" aria-hidden="true">
+          <span className="h-1 flex-1 rounded-full bg-primary-500" />
+          <span className={`h-1 flex-1 rounded-full transition-colors ${step === 'confirm' ? 'bg-primary-500' : 'bg-surface-700'}`} />
+        </div>
+
         {/* Content */}
-        <div className="p-5 space-y-4">
+        <div className="space-y-4 p-6">
           {step === 'select' ? (
             <>
               <button
                 onClick={handlePick}
-                className="w-full flex items-center justify-center gap-3 bg-surface-800 hover:bg-surface-700 text-white py-3.5 rounded-xl font-medium transition-colors"
+                className="flex w-full items-center justify-center gap-3 rounded-2xl border border-primary-500/20 bg-primary-500/10 py-4 text-sm font-medium text-primary-200 transition-all hover:border-primary-500/40 hover:bg-primary-500/15"
               >
                 <HardDrive className="w-5 h-5" />
                 {t('Browse to a folder...')}
@@ -125,7 +140,7 @@ const AddSourceModal: React.FC = () => {
                   value={customPath}
                   onChange={(e) => setCustomPath(e.target.value)}
                   placeholder="/path/to/your/media/folder"
-                  className="w-full bg-surface-800 border border-surface-700 focus:border-primary-500 rounded-lg px-4 py-2.5 text-white outline-none transition-colors text-sm"
+                  className="w-full rounded-xl border border-white/[0.08] bg-surface-800/70 px-4 py-3 text-sm text-white outline-none transition-all placeholder:text-surface-600 focus:border-primary-500"
                 />
               </div>
 
@@ -138,7 +153,7 @@ const AddSourceModal: React.FC = () => {
                   value={selectedName}
                   onChange={(e) => setSelectedName(e.target.value)}
                   placeholder={t('My Vacation Photos')}
-                  className="w-full bg-surface-800 border border-surface-700 focus:border-primary-500 rounded-lg px-4 py-2.5 text-white outline-none transition-colors text-sm"
+                  className="w-full rounded-xl border border-white/[0.08] bg-surface-800/70 px-4 py-3 text-sm text-white outline-none transition-all placeholder:text-surface-600 focus:border-primary-500"
                 />
               </div>
 
@@ -187,11 +202,11 @@ const AddSourceModal: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 p-5 border-t border-surface-800 bg-surface-900/50">
+        <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] bg-black/10 p-5">
           {step === 'confirm' ? (
             <button
               onClick={() => setStep('select')}
-              className="px-4 py-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800 transition-colors"
+              className="rounded-xl px-4 py-2 text-sm text-surface-400 transition-colors hover:bg-white/[0.05] hover:text-white"
             >
               {t('Back')}
             </button>
@@ -201,7 +216,7 @@ const AddSourceModal: React.FC = () => {
           <div className="flex items-center gap-3">
             <button
               onClick={() => toggleAddSource(false)}
-              className="px-4 py-2 rounded-lg text-surface-400 hover:text-white hover:bg-surface-800 transition-colors"
+              className="rounded-xl px-4 py-2 text-sm text-surface-400 transition-colors hover:bg-white/[0.05] hover:text-white"
             >
               {t('Cancel')}
             </button>
@@ -209,7 +224,7 @@ const AddSourceModal: React.FC = () => {
               <button
                 onClick={handleNext}
                 disabled={!customPath.trim()}
-                className="bg-primary-600 hover:bg-primary-500 disabled:bg-surface-700 disabled:text-surface-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
+                className="primary-button disabled:bg-surface-700 disabled:text-surface-500 disabled:shadow-none"
               >
                 {t('Next')}
               </button>
@@ -217,7 +232,7 @@ const AddSourceModal: React.FC = () => {
               <button
                 onClick={handleAdd}
                 disabled={scanning}
-                className="flex items-center gap-2 bg-primary-600 hover:bg-primary-500 disabled:bg-surface-700 disabled:text-surface-500 text-white px-5 py-2 rounded-lg font-medium transition-colors"
+                className="primary-button disabled:bg-surface-700 disabled:text-surface-500 disabled:shadow-none"
               >
                 {scanning ? (
                   <>

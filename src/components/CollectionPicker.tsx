@@ -42,6 +42,14 @@ const CollectionPicker: React.FC<CollectionPickerProps> = ({ assetIds, onClose, 
     refresh();
   }, [refresh]);
 
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
+
   const addTo = async (collectionId: string, name: string) => {
     if (busy || assetIds.length === 0) return;
     setBusy(true);
@@ -74,11 +82,14 @@ const CollectionPicker: React.FC<CollectionPickerProps> = ({ assetIds, onClose, 
 
   return (
     <div
-      className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-6"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-6 backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="bg-surface-900 border border-surface-700 rounded-xl w-full max-w-md max-h-[70vh] flex flex-col"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('Add to collection')}
+        className="modal-enter flex max-h-[70vh] w-full max-w-md flex-col overflow-hidden rounded-[24px] border border-white/[0.08] bg-surface-900 shadow-panel"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between p-4 border-b border-surface-700">

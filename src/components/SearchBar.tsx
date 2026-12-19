@@ -35,6 +35,13 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   const isHero = variant === 'hero';
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+
+  React.useEffect(() => {
+    const focusSearch = () => inputRef.current?.focus();
+    window.addEventListener('mediamind-focus-search', focusSearch);
+    return () => window.removeEventListener('mediamind-focus-search', focusSearch);
+  }, []);
 
   const performSearch = React.useCallback(
     // Auto-search while typing counts as a real search: it updates the result
@@ -186,12 +193,12 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
       <form onSubmit={handleSubmit} className="relative">
         <div
           className={
-            'flex items-center gap-3 bg-surface-800 rounded-xl border border-surface-700 focus-within:border-primary-500 transition-all ' +
-            (isHero ? 'px-5 py-4 shadow-2xl shadow-primary-900/20' : 'px-4 py-2.5')
+            'group flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-surface-800/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.025)] backdrop-blur-xl transition-all focus-within:border-primary-500/60 focus-within:bg-surface-800 focus-within:shadow-[0_0_0_4px_rgba(108,92,231,0.1),0_14px_36px_rgba(0,0,0,0.2)] ' +
+            (isHero ? 'px-5 py-3.5' : 'px-4 py-2.5')
           }
         >
           {loading ? (
-            <Loader2 className="w-5 h-5 text-surface-500 animate-spin shrink-0" />
+            <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary-300" />
           ) : (
             <Search
               className={
@@ -204,6 +211,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
           <input
             ref={inputRef}
             type="text"
+            autoFocus={isHero}
             value={query}
             onChange={handleChange}
             onFocus={() => {
@@ -211,22 +219,32 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
               void loadHistory();
             }}
             onBlur={() => setShowHistory(false)}
-            placeholder={
-              isHero
-                ? t('Search for photos, videos, people, places...\nTry: sunset at the beach, my child playing in 2023')
-                : t('Search your media library...')
-            }
+            placeholder={t('Search your media library...')}
+            aria-label={t('Search your media library...')}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setShowHistory(false);
+                inputRef.current?.blur();
+              }
+            }}
             className={
-              'flex-1 bg-transparent outline-none text-white placeholder-surface-500 ' +
-              (isHero ? 'text-lg leading-7 whitespace-pre-line' : 'text-sm')
+              'min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-surface-500 focus:shadow-none ' +
+              (isHero ? 'text-base leading-7' : 'text-sm')
             }
           />
+
+          {!query && (
+            <kbd className="hidden shrink-0 rounded-md border border-white/[0.08] bg-white/[0.035] px-2 py-1 font-sans text-[10px] text-surface-500 sm:block" title={t('Search shortcut')}>
+              {shortcut}
+            </kbd>
+          )}
 
           {query && (
             <button
               type="button"
               onClick={handleClear}
-              className="p-1 rounded hover:bg-surface-700 text-surface-500 hover:text-white transition-colors"
+              aria-label={t('Clear')}
+              className="rounded-lg p-1.5 text-surface-500 transition-colors hover:bg-white/[0.06] hover:text-white"
             >
               <X className="w-4 h-4" />
             </button>
@@ -235,7 +253,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
           {isHero && (
             <button
               type="submit"
-              className="flex items-center gap-2 bg-primary-600 hover:bg-primary-500 text-white px-5 py-2.5 rounded-lg font-medium transition-colors"
+              className="primary-button shrink-0 px-5 py-2.5"
             >
               <Sparkles className="w-4 h-4" />
               {t('Search')}
@@ -245,12 +263,12 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
 
         {/* Search suggestions */}
         {suggestions.length > 0 && query && (
-          <div className="absolute top-full left-0 right-0 mt-2 bg-surface-800 border border-surface-700 rounded-xl shadow-xl overflow-hidden z-50">
+          <div className="glass-panel absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-2xl p-1.5 shadow-panel modal-enter">
             {suggestions.map((s, i) => (
               <button
                 key={i}
                 onClick={() => submit(s)}
-                className="w-full px-4 py-2.5 text-left text-sm text-surface-300 hover:bg-surface-700 transition-colors"
+                className="w-full rounded-xl px-4 py-2.5 text-left text-sm text-surface-300 transition-colors hover:bg-primary-500/10 hover:text-white"
               >
                 {s}
               </button>
@@ -261,7 +279,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
         {/* Recent searches */}
         {showHistoryPanel && (
           <div
-            className="absolute top-full left-0 right-0 mt-2 bg-surface-800 border border-surface-700 rounded-xl shadow-xl overflow-hidden z-50"
+            className="glass-panel absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-2xl p-1.5 shadow-panel modal-enter"
             onMouseDown={(e) => e.preventDefault()}
           >
             <div className="flex items-center justify-between px-3 py-2 border-b border-surface-700/60">
@@ -277,7 +295,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
             {history.map((entry) => (
               <div
                 key={entry.id}
-                className="group flex items-center hover:bg-surface-700 transition-colors"
+                className="group flex items-center rounded-xl transition-colors hover:bg-primary-500/10"
               >
                 <button
                   type="button"
@@ -336,7 +354,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
             <button
               key={suggestion}
               onClick={() => submit(t(suggestion))}
-              className="px-3 py-1.5 bg-surface-800/60 hover:bg-surface-700 text-surface-300 text-xs rounded-full border border-surface-700 transition-colors"
+              className="rounded-full border border-white/[0.07] bg-surface-800/60 px-3.5 py-1.5 text-xs text-surface-400 transition-all hover:border-primary-500/30 hover:bg-primary-500/10 hover:text-primary-200"
             >
               {t(suggestion)}
             </button>
@@ -363,7 +381,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
                 'px-3 py-1 rounded-full border transition-colors ' +
                 (Math.abs(minScore - value) < 0.001
                   ? 'bg-primary-500/20 text-primary-300 border-primary-500/40'
-                  : 'bg-surface-800/60 text-surface-400 border-surface-700 hover:text-surface-200')
+                  : 'border-white/[0.07] bg-surface-800/60 text-surface-400 hover:border-primary-500/25 hover:text-surface-200')
               }
             >
               {label}
@@ -392,7 +410,7 @@ const SearchBar: React.FC<{ variant?: 'inline' | 'hero' }> = ({ variant = 'inlin
                 'px-3 py-1 rounded-full border transition-colors ' +
                 (mediaFilter === value
                   ? 'bg-primary-500/20 text-primary-300 border-primary-500/40'
-                  : 'bg-surface-800/60 text-surface-400 border-surface-700 hover:text-surface-200')
+                  : 'border-white/[0.07] bg-surface-800/60 text-surface-400 hover:border-primary-500/25 hover:text-surface-200')
               }
             >
               {label}

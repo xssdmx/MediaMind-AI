@@ -245,8 +245,13 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   // Keyboard shortcuts: Esc close, F favorite, Enter open, arrows navigate.
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeAssetDetail();
-      else if (e.key === 'f' || e.key === 'F') handleToggleFavorite();
+      if (e.key === 'Escape') {
+        closeAssetDetail();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) return;
+      if (e.key === 'f' || e.key === 'F') handleToggleFavorite();
       else if (e.key === 'Enter' && filePath) handleOpenFile();
       else if (e.key === 'ArrowLeft' && hasPrev) onPrev?.();
       else if (e.key === 'ArrowRight' && hasNext) onNext?.();
@@ -281,17 +286,17 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
   const previewPath = isVideo ? (filePath ? fileUrl(filePath) : '') : imagePreview;
 
   return (
-    <div className="fixed inset-0 z-50 flex">
+    <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label={asset.filename}>
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/75 backdrop-blur-md"
         onClick={closeAssetDetail}
       />
 
       {/* Side panel */}
-      <div className="relative ml-auto w-full max-w-xl h-full bg-surface-900 border-l border-surface-800 flex flex-col shadow-2xl animate-in slide-in-from-right">
+      <div className="drawer-enter relative ml-auto flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-surface-900/95 shadow-panel backdrop-blur-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-surface-800">
+        <div className="flex items-center justify-between border-b border-white/[0.06] bg-surface-900/80 px-5 py-4 backdrop-blur-xl">
           <div className="flex items-center gap-2">
             {isVideo ? (
               <FileVideo className="w-5 h-5 text-primary-400" />
@@ -308,7 +313,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             <button
               onClick={onPrev}
               disabled={!hasPrev}
-              className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white disabled:opacity-30 transition-colors"
+              className="icon-button h-8 w-8 text-lg disabled:opacity-30"
               title={t('Previous (←)')}
             >
               ‹
@@ -316,14 +321,15 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
             <button
               onClick={onNext}
               disabled={!hasNext}
-              className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white disabled:opacity-30 transition-colors"
+              className="icon-button h-8 w-8 text-lg disabled:opacity-30"
               title={t('Next (→)')}
             >
               ›
             </button>
             <button
               onClick={closeAssetDetail}
-              className="p-2 rounded-lg hover:bg-surface-800 text-surface-400 hover:text-white transition-colors"
+              aria-label={t('Close')}
+              className="icon-button h-8 w-8"
             >
               <X className="w-5 h-5" />
             </button>
@@ -331,7 +337,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
         </div>
 
         {/* Preview area */}
-        <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
+        <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#0b0c10]">
           {previewPath ? (
             isVideo ? (
               <div className="relative w-full h-full flex items-center justify-center">
@@ -379,14 +385,14 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
         <div className="flex items-center gap-2 p-4 border-b border-surface-800">
           <button
             onClick={handleOpenFile}
-            className="flex-1 flex items-center justify-center gap-2 bg-primary-600 hover:bg-primary-500 text-white py-2.5 rounded-lg font-medium transition-colors"
+            className="primary-button flex-1"
           >
             <ExternalLink className="w-4 h-4" />
             {t('Open')}
           </button>
           <button
             onClick={handleReveal}
-            className="flex items-center justify-center gap-2 bg-surface-800 hover:bg-surface-700 text-white px-3 py-2.5 rounded-lg font-medium transition-colors"
+            className="secondary-button px-3.5"
             title={t('Show in file manager')}
           >
             <Folder className="w-4 h-4" />
@@ -395,7 +401,7 @@ const AssetDetail: React.FC<AssetDetailProps> = ({
           <button
             onClick={handleToggleFavorite}
             className={
-              'p-2.5 rounded-lg transition-colors ' +
+              'rounded-xl border border-white/[0.06] p-2.5 transition-all active:scale-95 ' +
               (isFav
                 ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
                 : 'bg-surface-800 text-surface-400 hover:text-white hover:bg-surface-700')

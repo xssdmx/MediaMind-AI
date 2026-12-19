@@ -188,11 +188,11 @@ const IndexingStatus: React.FC = () => {
   }
 
   return (
-    <div className="bg-surface-800/80 border-b border-surface-700 px-4 py-2.5 flex items-center gap-4">
+    <div className="flex items-center gap-4 border-b border-white/[0.06] bg-surface-900/70 px-5 py-3 backdrop-blur-xl">
       <button
         onClick={handleToggle}
         className={
-          'flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ' +
+          'flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition-all active:scale-[0.98] ' +
           (isRunning
             ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
             : 'bg-primary-500/20 text-primary-400 hover:bg-primary-500/30')
@@ -214,9 +214,9 @@ const IndexingStatus: React.FC = () => {
       {/* Scan status: shown while a source is being scanned/refreshed. */}
       {scanning && (
         <div className="flex items-center gap-2 text-xs shrink-0">
-          <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
-          <HardDrive className="w-3.5 h-3.5 text-blue-400" />
-          <span className="text-blue-300">
+          <Loader2 className="w-3.5 h-3.5 text-primary-300 animate-spin" />
+          <HardDrive className="w-3.5 h-3.5 text-primary-300" />
+          <span className="text-primary-200">
             {scanInfo
               ? scanInfo.phase === 'discovering'
                 ? t('Discovering files…')
@@ -282,7 +282,7 @@ const IndexingStatus: React.FC = () => {
 
       <button
         onClick={() => navigate('/tasks')}
-        className="flex items-center gap-1.5 text-xs text-surface-400 hover:text-white px-2 py-1.5 rounded-lg hover:bg-surface-700 shrink-0"
+        className="flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs text-surface-400 transition-colors hover:bg-white/[0.05] hover:text-white"
         title={t('Open the Task Center for per-file progress and errors')}
       >
         <ListChecks className="w-4 h-4" />
@@ -321,7 +321,7 @@ const IndexingStatus: React.FC = () => {
           {isRunning && (
             <button
               onClick={handleRetryFailed}
-              className="ml-2 text-xs px-2 py-0.5 rounded-md bg-surface-700 hover:bg-surface-600 text-surface-300"
+              className="ml-2 rounded-lg bg-surface-700 px-2.5 py-1 text-[11px] text-surface-300 transition-colors hover:bg-surface-600"
               title={t('Retry any previously-failed tasks')}
             >
               {t('Retry failed')}

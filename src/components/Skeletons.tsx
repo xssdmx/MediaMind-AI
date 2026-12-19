@@ -5,7 +5,7 @@ export const MediaGridSkeleton: React.FC = () => (
     {Array.from({ length: 18 }).map((_, i) => (
       <div
         key={i}
-        className="aspect-square rounded-lg shimmer"
+        className="aspect-square rounded-[18px] shimmer"
         style={{ animationDelay: `${i * 50}ms` }}
       />
     ))}
@@ -17,7 +17,7 @@ export const SearchResultsSkeleton: React.FC = () => (
     {Array.from({ length: 12 }).map((_, i) => (
       <div
         key={i}
-        className="aspect-video rounded-lg shimmer"
+        className="aspect-video rounded-[18px] shimmer"
         style={{ animationDelay: `${i * 80}ms` }}
       />
     ))}

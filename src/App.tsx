@@ -89,18 +89,43 @@ import {
   AssetSortBy,
 } from './api';
 import { MediaAsset, TaskCenter, TaskRow, FailedTask, VideoIndexSettings, StoragePaths, CleanupReport, FaceStats, PersonSummary, PersonDetail, SmartCollection, SmartCollectionWithCount, FaceAnalysisSettings, AutoTagSettings, AutoTagCandidate, PerformanceInfo, PerformanceMode } from './types';
-import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useNavigate, useParams, Link, useLocation } from 'react-router-dom';
 import { listen } from '@tauri-apps/api/event';
+import { Plus, Sparkles, ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
+import packageJson from '../package.json';
 
 // Layout component shared across pages
 const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { setSources } = useSourcesStore();
-  const { setStats, showAddSource, showAssetDetail, selectedAssetId, selectedFrameTimestampMs, openAssetDetail } = useUIStore();
+  const { setStats, showAddSource, showAssetDetail, selectedAssetId, selectedFrameTimestampMs, openAssetDetail, toggleSidebar } = useUIStore();
   const setFavoriteIds = useFavoritesStore((s) => s.setIds);
   const assetsList = useAssetsStore((s) => s.assets);
   const searchResults = useSearchStore((s) => s.results);
   const [selectedAssetInfo, setSelectedAssetInfo] = useState<{ asset: MediaAsset } | null>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        navigate('/search');
+        window.setTimeout(() => window.dispatchEvent(new Event('mediamind-focus-search')), 0);
+      } else if (event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [navigate, toggleSidebar]);
 
   // Load initial data
   useEffect(() => {
@@ -166,11 +191,11 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   }, [showAssetDetail, selectedAssetId]);
 
   return (
-    <div className="flex h-screen bg-surface-950 text-white overflow-hidden">
+    <div className="app-shell">
       <Sidebar />
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <IndexingStatus />
-        <main className="flex-1 overflow-auto">{children}</main>
+        <main ref={mainRef} className="app-main flex-1 overflow-auto">{children}</main>
       </div>
       {showAssetDetail && selectedAssetInfo && (() => {
         const navIds = (
@@ -424,41 +449,46 @@ const AllMediaPage: React.FC = () => {
   // First-run onboarding when the library has no sources yet.
   if (!isSearching && sources.length === 0 && !loading) {
     return (
-      <div className="p-6">
-        <div className="max-w-2xl mx-auto text-center py-20">
-          <div className="w-16 h-16 rounded-2xl bg-primary-500/20 flex items-center justify-center mx-auto mb-6">
-            <svg className="w-8 h-8 text-primary-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-            </svg>
+      <div className="page-shell">
+        <div className="relative mx-auto max-w-4xl overflow-hidden rounded-[28px] border border-white/[0.075] bg-surface-900/65 px-6 py-16 text-center shadow-panel sm:py-20">
+          <div className="pointer-events-none absolute -top-32 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-primary-600/20 blur-[90px]" />
+          <div className="pointer-events-none absolute inset-0 opacity-[0.055]" style={{ backgroundImage: 'radial-gradient(rgba(255,255,255,.8) 1px, transparent 1px)', backgroundSize: '22px 22px' }} />
+          <div className="relative">
+            <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-[20px] border border-primary-400/20 bg-primary-500/15 shadow-glow">
+              <Sparkles className="h-7 w-7 text-primary-300" />
+            </div>
+            <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-400/15 bg-emerald-400/[0.06] px-3 py-1 text-[11px] text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {t('nav.localFirst')}
+            </p>
+            <h1 className="mx-auto mb-4 max-w-xl text-4xl font-semibold leading-[1.08] tracking-[-0.045em] text-white sm:text-[42px]">
+              {t('Your photos and videos, searchable.')}
+            </h1>
+            <p className="mx-auto mb-2 max-w-lg text-sm leading-6 text-surface-400">
+              {t('MediaMind AI indexes your media entirely on this machine — nothing is uploaded.')}
+            </p>
+            <p className="mx-auto mb-8 max-w-lg text-xs leading-5 text-surface-600">
+              {t('Supports JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF and MP4, MOV, AVI, MKV, WEBM.')}
+            </p>
+            <button onClick={() => toggleAddSource(true)} className="primary-button px-6 py-3">
+              <Plus className="h-4 w-4" />
+              {t('+ Add your first folder').replace(/^\+\s*/, '')}
+            </button>
+            <p className="mt-6 text-xs text-surface-600">
+              {t('Try searching for “sunset at the beach” or “photos from 2023”.')}
+            </p>
           </div>
-          <h1 className="text-2xl font-semibold text-white mb-3">
-            {t('Your photos and videos, searchable.')}
-          </h1>
-          <p className="text-surface-400 mb-2 max-w-lg mx-auto">
-            {t('MediaMind AI indexes your media entirely on this machine — nothing is uploaded.')}
-          </p>
-          <p className="text-surface-500 text-sm mb-8">
-            {t('Supports JPG, PNG, HEIC, WebP, BMP, TIFF, AVIF and MP4, MOV, AVI, MKV, WEBM.')}
-          </p>
-          <button
-            onClick={() => toggleAddSource(true)}
-            className="bg-primary-600 hover:bg-primary-500 text-white px-6 py-3 rounded-xl font-medium transition-colors"
-          >
-            {t('+ Add your first folder')}
-          </button>
-          <p className="text-xs text-surface-600 mt-6">
-            {t('Try searching for “sunset at the beach” or “photos from 2023”.')}
-          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="p-6">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-white">{t('All Media')}</h1>
+    <div className="page-shell">
+      <div className="mb-6 flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
+        <div className="shrink-0">
+          <p className="eyebrow">{t('Media library')}</p>
+          <h1 className="page-title">{t('All Media')}</h1>
           <p className="text-surface-500 text-sm">
             {isSearching
               ? t('{n} search results', { n: displayedAssets.length })
@@ -475,7 +505,10 @@ const AllMediaPage: React.FC = () => {
                 })}
               </span>
               <button
-                onClick={() => setFilter({ sourceId: null })}
+                onClick={() => {
+                  setFilter({ sourceId: null });
+                  useSourcesStore.getState().setSelected(null);
+                }}
                 className="hover:text-white"
                 title={t('Clear source filter')}
               >
@@ -484,20 +517,26 @@ const AllMediaPage: React.FC = () => {
             </div>
           )}
         </div>
-        <SearchBar />
+        <div className="flex flex-1 items-center justify-end gap-3 xl:max-w-2xl">
+          <SearchBar />
+          <button onClick={() => toggleAddSource(true)} className="primary-button shrink-0" title={t('nav.addSource')}>
+            <Plus className="h-4 w-4" />
+            <span className="hidden sm:inline">{t('nav.addSource')}</span>
+          </button>
+        </div>
       </div>
 
       {!isSearching && (
-        <div className="flex flex-wrap items-center gap-2 mb-5">
+        <div className="glass-panel mb-6 flex flex-wrap items-center gap-2 rounded-2xl p-2">
           {filterTabs.map((tab) => (
             <button
               key={tab.label}
               onClick={() => setFilter({ mediaType: tab.value })}
               className={
-                'px-3 py-1.5 rounded-lg text-sm transition-colors ' +
+                'rounded-xl px-3.5 py-2 text-xs font-medium transition-all ' +
                 (filter.mediaType === tab.value
                   ? 'bg-primary-600 text-white'
-                  : 'bg-surface-800 text-surface-400 hover:text-white')
+                  : 'text-surface-400 hover:bg-white/[0.05] hover:text-white')
               }
             >
               {tab.label}
@@ -507,10 +546,10 @@ const AllMediaPage: React.FC = () => {
           <button
             onClick={() => setFilter({ hasFace: !filter.hasFace })}
             className={
-              'px-3 py-1.5 rounded-lg text-sm transition-colors ' +
+              'rounded-xl px-3.5 py-2 text-xs font-medium transition-all ' +
               (filter.hasFace
                 ? 'bg-primary-600 text-white'
-                : 'bg-surface-800 text-surface-400 hover:text-white')
+                : 'text-surface-400 hover:bg-white/[0.05] hover:text-white')
             }
             title={t('Only show assets with detected faces')}
           >
@@ -523,7 +562,7 @@ const AllMediaPage: React.FC = () => {
           <select
             value={filter.folder ?? ''}
             onChange={(e) => setFilter({ folder: e.target.value || null })}
-            className="bg-surface-800 text-surface-300 text-sm rounded-lg px-3 py-1.5 outline-none border border-surface-700 focus:border-primary-500 max-w-[220px]"
+            className="max-w-[220px] rounded-xl border border-white/[0.07] bg-surface-800/80 px-3 py-2 text-xs text-surface-300 outline-none transition-all focus:border-primary-500"
             title={t('Filter by folder')}
           >
             <option value="">{t('All folders')}</option>
@@ -538,7 +577,7 @@ const AllMediaPage: React.FC = () => {
           <select
             value={filter.sortBy}
             onChange={(e) => setFilter({ sortBy: e.target.value })}
-            className="bg-surface-800 text-surface-300 text-sm rounded-lg px-3 py-1.5 outline-none border border-surface-700 focus:border-primary-500"
+            className="rounded-xl border border-white/[0.07] bg-surface-800/80 px-3 py-2 text-xs text-surface-300 outline-none transition-all focus:border-primary-500"
             title={t('Sort by')}
           >
             {sortOptions.map((o) => (
@@ -552,7 +591,7 @@ const AllMediaPage: React.FC = () => {
             onClick={() =>
               setFilter({ sortOrder: filter.sortOrder === 'asc' ? 'desc' : 'asc' })
             }
-            className="bg-surface-800 hover:bg-surface-700 text-surface-300 text-sm px-3 py-1.5 rounded-lg border border-surface-700"
+            className="rounded-xl border border-white/[0.07] bg-surface-800/80 px-3 py-2 text-xs text-surface-300 transition-colors hover:bg-surface-700"
             title={filter.sortOrder === 'asc' ? t('Ascending') : t('Descending')}
           >
             {filter.sortOrder === 'asc' ? t('↑ Asc') : t('↓ Desc')}
@@ -611,7 +650,7 @@ const AllMediaPage: React.FC = () => {
       )}
 
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-surface-800/95 backdrop-blur border border-surface-700 rounded-xl px-4 py-2.5 shadow-2xl">
+        <div className="glass-panel fixed bottom-6 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl px-4 py-3 shadow-panel modal-enter">
           <span className="text-sm text-white font-medium mr-1">
             {t('{n} selected', { n: selectedIds.length })}
           </span>
@@ -667,7 +706,7 @@ const AllMediaPage: React.FC = () => {
           <button
             onClick={loadMore}
             disabled={loadingMore}
-            className="bg-surface-800 hover:bg-surface-700 disabled:opacity-60 text-white px-6 py-2.5 rounded-lg font-medium transition-colors"
+            className="secondary-button px-6"
           >
             {loadingMore ? t('Loading...') : t('Load more')}
           </button>
@@ -741,13 +780,18 @@ const SearchPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6">
-      <div className="max-w-4xl mx-auto">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-white mb-2">{t('AI Search')}</h1>
-          <p className="text-surface-500">{t('search.heroHint')}</p>
+    <div className="page-shell">
+      <div className="relative mx-auto max-w-4xl">
+        <div className="pointer-events-none absolute -top-24 left-1/2 h-64 w-96 -translate-x-1/2 rounded-full bg-primary-600/10 blur-[100px]" />
+        <div className="relative mb-9 pt-5 text-center">
+          <p className="mb-3 inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-primary-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            {t('nav.localFirst')}
+          </p>
+          <h1 className="mb-3 text-4xl font-semibold tracking-[-0.045em] text-white">{t('AI Search')}</h1>
+          <p className="mx-auto max-w-2xl text-sm leading-6 text-surface-500">{t('search.heroHint')}</p>
         </div>
-        <div className="max-w-3xl mx-auto mb-6">
+        <div className="relative mx-auto mb-8 max-w-3xl">
           <SearchBar variant="hero" />
         </div>
 
@@ -758,21 +802,21 @@ const SearchPage: React.FC = () => {
             <div className="flex flex-wrap justify-center gap-3">
               <button
                 onClick={() => browseAll(null)}
-                className="flex items-center gap-2 px-4 py-2.5 bg-surface-800 hover:bg-surface-700 rounded-xl border border-surface-700 transition-colors"
+                className="group flex min-w-[150px] flex-1 items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-surface-800/65 px-5 py-4 transition-all hover:-translate-y-0.5 hover:border-primary-500/30 hover:bg-primary-500/[0.07]"
               >
                 <span className="text-sm text-surface-200">{t('All media')}</span>
                 {stats && <span className="text-xs text-surface-500">{stats.asset_count}</span>}
               </button>
               <button
                 onClick={() => browseAll('photo')}
-                className="flex items-center gap-2 px-4 py-2.5 bg-surface-800 hover:bg-surface-700 rounded-xl border border-surface-700 transition-colors"
+                className="group flex min-w-[150px] flex-1 items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-surface-800/65 px-5 py-4 transition-all hover:-translate-y-0.5 hover:border-primary-500/30 hover:bg-primary-500/[0.07]"
               >
                 <span className="text-sm text-surface-200">{t('Photos')}</span>
                 {stats && <span className="text-xs text-surface-500">{stats.photo_count}</span>}
               </button>
               <button
                 onClick={() => browseAll('video')}
-                className="flex items-center gap-2 px-4 py-2.5 bg-surface-800 hover:bg-surface-700 rounded-xl border border-surface-700 transition-colors"
+                className="group flex min-w-[150px] flex-1 items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-surface-800/65 px-5 py-4 transition-all hover:-translate-y-0.5 hover:border-primary-500/30 hover:bg-primary-500/[0.07]"
               >
                 <span className="text-sm text-surface-200">{t('Videos')}</span>
                 {stats && <span className="text-xs text-surface-500">{stats.video_count}</span>}
@@ -828,19 +872,21 @@ const SearchPage: React.FC = () => {
           </div>
         )}
 
-        <MediaGrid
-          assets={results.map((r) => r.asset!).filter(Boolean)}
-          loading={loading}
-          onAssetClick={handleAssetActivate}
-          onAssetInfo={(a) => {
-            if (!a.id) return;
-            const hit = results.find((r) => r.asset?.id === a.id);
-            openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
-          }}
-          emptyMessage={t(
-            "Try searching for something like 'sunset at the beach' or 'photos from 2023'",
-          )}
-        />
+        {query && (
+          <MediaGrid
+            assets={results.map((r) => r.asset!).filter(Boolean)}
+            loading={loading}
+            onAssetClick={handleAssetActivate}
+            onAssetInfo={(a) => {
+              if (!a.id) return;
+              const hit = results.find((r) => r.asset?.id === a.id);
+              openAssetDetail(a.id, hit?.frame_timestamp_ms ?? null);
+            }}
+            emptyMessage={t(
+              "Try searching for something like 'sunset at the beach' or 'photos from 2023'",
+            )}
+          />
+        )}
         {/* We expose handleSearch via window event since no state-based search routing is needed */}
         <SearchHandler onSearch={handleSearch} />
       </div>
@@ -906,8 +952,8 @@ const TimelinePage: React.FC = () => {
   };
 
   return (
-    <div className="p-6">
-      <h1 className="text-2xl font-semibold text-white mb-6">{t('Timeline')}</h1>
+    <div className="page-shell">
+      <h1 className="page-title mb-6">{t('Timeline')}</h1>
       {loading ? (
         <div className="text-surface-500 text-sm">{t('Loading timeline...')}</div>
       ) : (
@@ -944,7 +990,7 @@ const TimelinePage: React.FC = () => {
               <button
                 onClick={loadMore}
                 disabled={loadingMore}
-                className="bg-surface-800 hover:bg-surface-700 disabled:opacity-60 text-white px-6 py-2.5 rounded-lg font-medium transition-colors"
+                className="secondary-button px-6"
               >
                 {loadingMore ? t('Loading...') : t('Load more')}
               </button>
@@ -1026,8 +1072,8 @@ const FavoritesPage: React.FC = () => {
   }, [favoriteIds]);
 
   return (
-    <div className="p-6">
-      <h1 className="text-2xl font-semibold text-white mb-6">{t('Favorites')}</h1>
+    <div className="page-shell">
+      <h1 className="page-title mb-6">{t('Favorites')}</h1>
       <MediaGrid
         assets={assets}
         loading={loading}
@@ -1087,9 +1133,9 @@ const CollectionsPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6">
+    <div className="page-shell">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <h1 className="text-2xl font-semibold text-white">{t('Collections')}</h1>
+        <h1 className="page-title">{t('Collections')}</h1>
         <div className="flex gap-2">
           <button
             onClick={() => setShowCreate(true)}
@@ -1333,12 +1379,12 @@ const SmartCollectionDetailPage: React.FC = () => {
     timestamp ? new Date(timestamp * 1000).toLocaleDateString() : '';
 
   return (
-    <div className="p-6">
+    <div className="page-shell">
       <div className="flex flex-wrap items-center gap-3 mb-2">
         <Link to="/collections" className="text-sm text-surface-400 hover:text-white">
           ← {t('Collections')}
         </Link>
-        <h1 className="text-2xl font-semibold text-white ml-2">
+        <h1 className="page-title ml-2">
           {collection?.collection.name ?? t('Smart collection')}
         </h1>
         {collection && (
@@ -1581,7 +1627,7 @@ const CollectionDetailPage: React.FC = () => {
   const existingIds = new Set(assets.map((a) => a.id));
 
   return (
-    <div className="p-6">
+    <div className="page-shell">
       <button
         onClick={() => navigate('/collections')}
         className="text-surface-400 hover:text-white text-sm mb-4"
@@ -1607,7 +1653,7 @@ const CollectionDetailPage: React.FC = () => {
           </div>
         ) : (
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-semibold text-white">{name}</h1>
+            <h1 className="page-title">{name}</h1>
             <button
               onClick={() => setRenaming(true)}
               className="text-surface-500 hover:text-white text-sm"
@@ -1659,8 +1705,8 @@ const CollectionDetailPage: React.FC = () => {
 
       {/* Asset picker modal */}
       {showPicker && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-6">
-          <div className="bg-surface-900 border border-surface-700 rounded-xl w-full max-w-4xl max-h-[80vh] flex flex-col">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-md">
+          <div className="modal-enter flex max-h-[80vh] w-full max-w-4xl flex-col overflow-hidden rounded-[24px] border border-white/[0.08] bg-surface-900 shadow-panel">
             <div className="flex items-center justify-between p-4 border-b border-surface-700">
               <h2 className="text-lg font-semibold text-white">{t('Add assets to collection')}</h2>
               <button
@@ -1789,8 +1835,8 @@ const DuplicatesPage: React.FC = () => {
   }, []);
 
   return (
-    <div className="p-6">
-      <h1 className="text-2xl font-semibold text-white mb-6">{t('Duplicates')}</h1>
+    <div className="page-shell">
+      <h1 className="page-title mb-6">{t('Duplicates')}</h1>
       {loading ? (
         <div className="text-surface-500 text-sm">{t('Scanning for duplicates...')}</div>
       ) : groups.length === 0 ? (
@@ -1912,10 +1958,10 @@ const SourcesPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6">
+    <div className="page-shell">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-semibold text-white">{t('Sources')}</h1>
+          <h1 className="page-title">{t('Sources')}</h1>
           <p className="text-surface-500 text-sm">{t('Folders indexed by MediaMind AI')}</p>
         </div>
         <button
@@ -2096,10 +2142,10 @@ const TaskCenterPage: React.FC = () => {
     totals.total > 0 && totals.pending === 0 && totals.running === 0;
 
   return (
-    <div className="p-6">
+    <div className="page-shell">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-semibold text-white">{t('Task Center')}</h1>
+          <h1 className="page-title">{t('Task Center')}</h1>
           <p className="text-surface-500 text-sm">
             {data?.is_running
               ? queueDrained
@@ -2970,8 +3016,12 @@ const SettingsPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6 max-w-3xl">
-      <h1 className="text-2xl font-semibold text-white mb-6">{t('Settings')}</h1>
+    <div className="page-shell max-w-5xl">
+      <div className="mb-7">
+        <p className="eyebrow">MediaMind AI · v{packageJson.version}</p>
+        <h1 className="page-title">{t('Settings')}</h1>
+        <p className="mt-2 text-sm text-surface-500">{t('Manage your media, privately and effortlessly.')}</p>
+      </div>
 
       <div className="space-y-6">
         {/* System Info */}
@@ -3044,7 +3094,7 @@ const SettingsPage: React.FC = () => {
             </div>
             <div className="bg-surface-900/50 rounded-lg p-3">
               <p className="text-surface-500 text-xs mb-1">MediaMind AI</p>
-              <p className="text-surface-300">v0.2.1</p>
+              <p className="text-surface-300">v{packageJson.version}</p>
             </div>
           </div>
         </section>
@@ -4178,9 +4228,9 @@ const PeoplePage: React.FC = () => {
   };
 
   return (
-    <div className="p-6">
+    <div className="page-shell">
       <div className="flex flex-wrap items-center gap-3 mb-5">
-        <h1 className="text-2xl font-semibold text-white">{t('People')}</h1>
+        <h1 className="page-title">{t('People')}</h1>
         {stats && (
           <span className="text-surface-500 text-sm">
             {t('Analyzed {faces} faces · {people} people', {
@@ -4467,7 +4517,7 @@ const PersonDetailPage: React.FC = () => {
   };
 
   return (
-    <div className="p-6">
+    <div className="page-shell">
       <div className="flex items-center gap-3 mb-5">
         <Link to="/people" className="text-sm text-surface-400 hover:text-white">
           ← {t('Back to people')}
@@ -4494,11 +4544,11 @@ const PersonDetailPage: React.FC = () => {
               }
               commitName();
             }}
-            className="ml-2 w-64 bg-surface-900 border border-surface-700 rounded-lg px-3 py-1 text-2xl font-semibold text-white outline-none focus:border-primary-500"
+            className="ml-2 w-64 bg-surface-900 border border-surface-700 rounded-lg px-3 py-1 page-title outline-none focus:border-primary-500"
           />
         ) : (
           <>
-            <h1 className="text-2xl font-semibold text-white ml-2">
+            <h1 className="page-title ml-2">
               {person?.name || t('Person {n}', { n: id })}
             </h1>
             {person && (

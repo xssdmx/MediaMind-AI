@@ -22,7 +22,26 @@ const messages: Record<string, { zh: string; en: string }> = {
   'nav.sources': { zh: '来源', en: 'Sources' },
   'nav.tasks': { zh: '任务中心', en: 'Task Center' },
   'nav.settings': { zh: '设置', en: 'Settings' },
-  'nav.localFirst': { zh: '本地优先搜索', en: 'Local-first Search' },
+  'nav.localFirst': { zh: '本地优先 · 私密安全', en: 'Local-first · Private by design' },
+  'nav.workspace': { zh: '工作区', en: 'Workspace' },
+  'nav.collapse': { zh: '收起侧边栏', en: 'Collapse sidebar' },
+  'nav.expand': { zh: '展开侧边栏', en: 'Expand sidebar' },
+  'nav.addSource': { zh: '添加来源', en: 'Add source' },
+
+  // Feedback
+  'feedback.entry': { zh: '反馈与建议', en: 'Feedback & ideas' },
+  'feedback.title': { zh: '一起让 MediaMind 更好用', en: 'Help us make MediaMind better' },
+  'feedback.subtitle': {
+    zh: '在 GitHub 分享你的使用体验，不会附带任何媒体文件。',
+    en: 'Share your experience on GitHub. No media files are ever attached.',
+  },
+  'feedback.issue': { zh: '问题反馈', en: 'Report an issue' },
+  'feedback.issueHint': { zh: '告诉我们哪里出了问题', en: 'Tell us what went wrong' },
+  'feedback.idea': { zh: '功能建议', en: 'Suggest a feature' },
+  'feedback.ideaHint': { zh: '分享你的想法和期待', en: 'Share an idea or improvement' },
+  'feedback.discussion': { zh: '社区讨论', en: 'Community discussions' },
+  'feedback.discussionHint': { zh: '与其他用户交流使用经验', en: 'Connect with other users' },
+  'feedback.version': { zh: '当前版本', en: 'Current version' },
 
   // Sidebar
   'sidebar.assets': { zh: '素材', en: 'Assets' },
@@ -429,6 +448,11 @@ const zhPhrases: Record<string, string> = {
 
   // ---- Settings ----
   'Settings': '设置',
+  'Media library': '媒体库',
+  'Manage your media, privately and effortlessly.': '轻松管理本地媒体，让每一份回忆都能找到。',
+  '+ Add source': '+ 添加来源',
+  'Search shortcut': '搜索快捷键',
+  'Feedback & ideas': '反馈与建议',
   'Checking...': '检查中…',
   'Available': '可用',
   'Not installed': '未安装',

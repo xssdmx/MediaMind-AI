@@ -16,7 +16,7 @@ import {
 const MEDIA_TYPES = ['photo', 'video', 'audio'] as const;
 
 const inputClass =
-  'w-full bg-surface-900 border border-surface-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-primary-500';
+  'w-full rounded-xl border border-white/[0.08] bg-surface-900/80 px-3.5 py-2.5 text-sm text-white outline-none transition-all placeholder:text-surface-600 focus:border-primary-500';
 
 interface SmartCollectionFormProps {
   /** Editing an existing collection; omitted when creating a new one. */
@@ -134,7 +134,7 @@ const SmartCollectionForm: React.FC<SmartCollectionFormProps> = ({
     person.name || t('Person {n}', { n: person.id });
 
   return (
-    <div className="bg-surface-800 border border-surface-700 rounded-xl p-5 mb-6 space-y-4">
+    <div className="glass-panel modal-enter mb-6 space-y-5 rounded-[20px] p-6">
       <div>
         <label className="block text-xs text-surface-400 mb-1">{t('Name')}</label>
         <input
@@ -157,7 +157,7 @@ const SmartCollectionForm: React.FC<SmartCollectionFormProps> = ({
               onClick={() => toggleMediaType(mediaType)}
               className={
                 mediaTypes.includes(mediaType)
-                  ? 'px-3 py-1.5 rounded-lg text-sm bg-primary-600 text-white'
+                  ? 'rounded-xl bg-primary-600 px-3.5 py-2 text-xs font-medium text-white shadow-glow'
                   : 'px-3 py-1.5 rounded-lg text-sm bg-surface-900 border border-surface-700 text-surface-300 hover:text-white'
               }
             >
@@ -232,7 +232,7 @@ const SmartCollectionForm: React.FC<SmartCollectionFormProps> = ({
                 onClick={() => togglePerson(person.id)}
                 className={
                   personIds.includes(person.id)
-                    ? 'px-3 py-1.5 rounded-lg text-sm bg-primary-600 text-white'
+                    ? 'rounded-xl bg-primary-600 px-3.5 py-2 text-xs font-medium text-white shadow-glow'
                     : 'px-3 py-1.5 rounded-lg text-sm bg-surface-900 border border-surface-700 text-surface-300 hover:text-white'
                 }
               >

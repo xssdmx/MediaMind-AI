@@ -270,7 +270,7 @@ export const useUIStore = create<UIState>((set) => ({
   showAssetDetail: false,
   selectedAssetId: null,
   selectedFrameTimestampMs: null,
-  sidebarCollapsed: false,
+  sidebarCollapsed: readPref('mm.sidebarCollapsed') === 'true',
   setStats: (stats) => set({ stats }),
   setCollections: (collections) => set({ collections }),
   toggleAddSource: (show) =>
@@ -284,5 +284,9 @@ export const useUIStore = create<UIState>((set) => ({
   closeAssetDetail: () =>
     set({ showAssetDetail: false, selectedAssetId: null, selectedFrameTimestampMs: null }),
   toggleSidebar: () =>
-    set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+    set((state) => {
+      const sidebarCollapsed = !state.sidebarCollapsed;
+      writePref('mm.sidebarCollapsed', sidebarCollapsed ? 'true' : '');
+      return { sidebarCollapsed };
+    }),
 }));
